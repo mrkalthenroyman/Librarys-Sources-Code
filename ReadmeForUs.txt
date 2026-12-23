@@ -2847,3 +2847,710 @@ Section 4 conclusion:
   own the base init/uninit calls.
 - Section 4 is REVIEWED at the documentation level. Implementation
   verification remains open; no source code was modified.
+
+======================================================================
+SECTION 5 REVIEW — ENGINE
+======================================================================
+
+Source:
+- Pinned source: miniaudio v0.11.26
+- File: Miniaudio Library- Source Code/miniaudio.h
+- Upstream source: https://github.com/mackron/miniaudio/blob/0.11.26/miniaudio.h#L1023-L1524
+- Reviewed documentation range:
+  - 5. Engine: approximately lines 1023-1524
+
+Review status:
+- Documentation review: REVIEWED.
+- Implementation trace of engine/device/resource-manager ownership,
+  sound initialization flags, spatialization, timing, callbacks and internal
+  graph behavior: NOT STARTED.
+- No library source or project build configuration was modified.
+
+A. ENGINE ROLE AND INTERNAL COMPOSITION
+---------------------------------------
+- ma_engine is the high-level API for managing and mixing sounds and
+  processing effects.
+- It encapsulates:
+  - a Resource Manager;
+  - a Node Graph.
+- ma_sound objects represent sound instances.
+- ma_sound_group objects represent mixing groups.
+- Both ma_sound and ma_sound_group are nodes in the engine's node graph.
+- The engine normally initializes a device internally, but it can also:
+  - use a device initialized and owned by the application;
+  - operate without a device.
+- Engineering implications:
+  - ma_engine is a complete high-level subsystem with device, resource and
+    graph relationships, not merely a convenient playback function.
+  - Decide separately whether to reuse its graph/mixing logic, its resource
+    manager, its device integration or only selected parts.
+  - Preserve the conceptual boundaries between device I/O, resource
+    management, PCM production, graph processing and game-level sound
+    simulation.
+  - The engine's built-in spatialization and playback controls are not
+    equivalent to the full acoustic-world simulation planned for Carnivores
+    Remastered.
+
+B. THREE DEVICE CONFIGURATION MODES
+----------------------------------
+
+1. Engine creates the playback device
+- ma_engine_init(NULL, &engine) uses the default configuration.
+- The documented default path initializes a playback device using the
+  operating system's default playback device.
+- This is the simplest configuration for ordinary playback.
+- The broader ownership/cleanup behavior must still be checked in the
+  implementation before using it inside a more complex engine lifecycle.
+
+2. Application supplies a pre-initialized device
+- The application can initialize a ma_device itself and set
+  engineConfig.pDevice to its address before ma_engine_init().
+- The device's data callback is controlled by the application.
+- The application must call ma_engine_read_pcm_frames() from that callback
+  to request processed frames from the engine.
+- Example callback behavior:
+    ma_engine_read_pcm_frames(&g_Engine, pOutput, frameCount, NULL);
+- Engineering implications:
+  - This mode permits us to retain control over device creation,
+    enumeration and platform/backend selection while using the engine as
+    the PCM processing/mixing source.
+  - Keep the device callback small and real-time safe.
+  - Do not assume the engine will fill the externally supplied device's
+    output unless the application callback explicitly reads from it.
+  - Verify who starts/stops the supplied device, who owns its storage, and
+    whether engine uninitialization touches it. The introductory paragraph
+    does not fully specify those ownership details.
+  - Ensure the engine's expected channels/sample rate/format are compatible
+    with the device callback's buffers; trace the exact negotiation and
+    conversion behavior before implementing this mode.
+
+3. Engine without a device
+- Set engineConfig.noDevice = MA_TRUE to initialize without a device.
+- When no device is attached, the application must explicitly set:
+  - engineConfig.channels;
+  - engineConfig.sampleRate.
+- Without a device, miniaudio cannot infer these properties from a device.
+- Audio processing/output is performed by calling
+  ma_engine_read_pcm_frames().
+- The manual identifies two uses:
+  - offline processing;
+  - using another audio system for playback, with SDL given as an example.
+- Attempting to start or stop an engine with no associated device returns
+  MA_INVALID_OPERATION.
+- Engineering implications:
+  - This mode cleanly separates the engine's PCM generation/mixing from the
+    actual audio device backend.
+  - It is a promising architecture for evaluating a platform-backend adapter
+    or alternate output APIs.
+  - It also permits deterministic/offline render workflows, provided the
+    source and graph operations are otherwise controlled.
+  - Do not call ma_engine_start()/ma_engine_stop() in no-device mode.
+  - Explicitly define the engine output format, channel count and sample
+    rate when creating a device-less instance.
+  - Do not confuse "no device" with "no audio processing"; the engine still
+    produces frames when read.
+
+C. MULTIPLE ENGINES AND SHARED RESOURCE MANAGER
+-----------------------------------------------
+- The engine initializes a Resource Manager internally by default.
+- An already initialized Resource Manager can be assigned through
+  engineConfig.pResourceManager.
+- The manual demonstrates two engines sharing the same Resource Manager.
+- The stated benefit is avoiding duplicate loading of the same file into
+  memory across engine instances.
+- The use case given is a local multiplayer game in which each player may
+  use a separate playback device/headphone set.
+- If each engine has an independent Resource Manager, shared files may be
+  loaded twice; a shared manager can load them once.
+- The manual's sample initializes two engines but does not check their
+  individual initialization return values. Production code must check every
+  initialization result and unwind already-created objects on failure.
+- Engineering implications:
+  - Shared resource storage and independent playback/output paths are
+    distinct concepts.
+  - This model may be relevant to local multiplayer or multiple audio
+    outputs, but we must determine whether the game's audio simulation
+    should truly use multiple independent engines or a single world mixer
+    with multiple output endpoints.
+  - Verify thread safety and concurrent use of a shared Resource Manager in
+    Section 6 and the implementation before relying on this arrangement.
+  - Verify ownership: whether a supplied Resource Manager must outlive all
+    engines using it, and whether ma_engine_uninit() leaves caller-owned
+    managers intact. Do not infer this from the sample alone.
+  - Verify whether shared manager resource identity is based on canonical
+    paths, hashes or other metadata before using it as our asset-cache key.
+
+D. ENGINE START/STOP AND MASTER VOLUME
+--------------------------------------
+- The engine is started automatically by default.
+- engineConfig.noAutoStart = MA_TRUE suppresses automatic start; the
+  application can then call ma_engine_start() manually.
+- ma_engine_stop() stops an engine associated with a device.
+- Starting/stopping is meaningful only when an engine has a device.
+- Calling start/stop without a device returns MA_INVALID_OPERATION.
+- Master volume is controlled through ma_engine_set_volume().
+- The volume is linear:
+  - 0 produces silence;
+  - values greater than 1 amplify the signal.
+- ma_volume_db_to_linear() can be used when the caller's control is in dB.
+- Engineering implications:
+  - Separate device lifecycle from engine graph processing in our own
+    lifecycle model.
+  - Do not expose engine start/stop as if they were universally valid
+    operations on a device-less renderer.
+  - A linear volume parameter is not the same representation as a decibel
+    setting; convert deliberately.
+  - Values above 1 imply headroom/clipping considerations later in the
+    processing/output path. Verify where clipping occurs rather than
+    assuming the engine clamps master volume to 1.
+
+E. LISTENERS AND COORDINATE SYSTEM
+----------------------------------
+
+1. Multiple listeners
+- engineConfig.listenerCount configures the listener count.
+- The maximum is MA_ENGINE_MAX_LISTENERS.
+- By default, a spatialized sound is evaluated relative to the closest
+  listener.
+- A sound can instead be pinned to one specific listener with
+  ma_sound_set_pinned_listener_index().
+- Listener indices are zero-based and valid from 0 to listenerCount - 1.
+- The meaning of each index is caller-defined.
+- Engineering implications:
+  - Listener identity and player identity are game-level mapping decisions.
+  - Explicitly map listener indices to players/cameras/audio viewpoints.
+  - Validate listener indices against the configured listener count.
+  - Closest-listener behavior is a built-in default, not necessarily the
+    desired gameplay rule for every sound.
+
+2. Listener properties
+- Listeners have:
+  - position;
+  - direction/forward vector;
+  - cone;
+  - velocity for Doppler.
+- Position, direction and velocity are specified in absolute coordinates.
+- The listener's up vector defaults to +Y.
+- It can be set with ma_engine_listener_set_world_up().
+- Listener cone attenuation is controlled with:
+  ma_engine_listener_set_cone(innerAngleInRadians,
+                               outerAngleInRadians, outerGain).
+- Inside the inner cone: no directional attenuation.
+- Outside the outer cone: attenuation reaches outerGain.
+- Between the two cones: attenuation is interpolated from 1 to outerGain.
+
+3. Coordinate-system convention
+- The engine uses the OpenGL coordinate convention:
+  - positive X points right;
+  - positive Y points up;
+  - negative Z points forward.
+- Engineering implications:
+  - Establish one canonical world-coordinate convention for Carnivores
+    Remastered and write explicit conversion functions at subsystem
+    boundaries if the game's coordinates differ.
+  - Verify handedness, forward axis, up axis, vector normalization and
+    angular units when integrating positions/directions/cones.
+  - The manual specifies cone angles in radians.
+  - The listener's default up direction (+Y) must be reconciled with the
+    game's coordinate system; do not assume the original game's axes match.
+  - Multiple listeners and sound pinning may support split-screen or
+    local-multiplayer output scenarios, but listener behavior must be tested.
+
+F. SOUND INSTANCE CREATION AND NODE USE
+---------------------------------------
+
+1. Fire-and-forget playback
+- ma_engine_play_sound() is the simplest and least flexible playback method.
+- The engine internally manages the ma_sound object.
+- Once playback finishes, the internal sound is put up for recycling.
+- Engineering implication:
+  - This API is convenient for transient effects but does not provide the
+    same explicit lifecycle/control as an application-owned ma_sound.
+  - Do not rely on it when the game needs a persistent voice handle,
+    independent scheduling, advanced spatial control or explicit teardown.
+
+2. Explicit ma_sound objects
+- ma_sound_init_from_file() creates an explicit sound instance.
+- ma_sound_uninit() is required when the object is no longer needed.
+- Each ma_sound object represents one playback instance.
+- Simultaneous playback of the same underlying sound requires separate
+  ma_sound objects.
+- If the Resource Manager is disabled, ma_sound_init_from_file() is
+  unavailable and the source must instead be initialized through
+  ma_sound_init_from_data_source().
+- Engineering implications:
+  - Separate a shared asset/resource from each playback voice.
+  - A sound asset may be referenced by many independent sound instances,
+    but each instance has its own playback state.
+  - Keep resource ownership and voice ownership distinct.
+
+3. ma_sound_init_ex() and source-less sounds
+- ma_sound_init_ex() is the most configurable initialization route shown.
+- It uses ma_sound_config_init() and supports configuration including:
+  - file path;
+  - data source;
+  - initial node attachment;
+  - input bus index;
+  - input channel count;
+  - output channel count.
+- channelsOut = 0 means use the engine's native channel count.
+- The manual demonstrates initialization with neither a file path nor a data
+  source. This is valid: the resulting sound acts as a node in the middle
+  of the node graph.
+- Other sounds can be connected to it; it can function like a sound group.
+- The manual says this is exactly the role of ma_sound_group.
+- Engineering implications:
+  - A ma_sound-like node need not always represent a file-backed playback
+    voice; the API can also represent a processing/routing node.
+  - This supports the conceptual separation between source nodes, grouping
+    nodes and effect/routing nodes.
+  - Inspect exact input/output bus semantics and channel conversion when
+    reviewing Section 7.
+  - Do not conflate a source-less node with a silent/empty sound resource.
+
+G. LOADING, DECODING AND STREAMING MODES
+---------------------------------------
+
+1. Default load behavior
+- With no loading flags, the sound is fully loaded into memory in the same
+  format in which it is stored on the file system.
+- The Resource Manager allocates a memory block and loads the file into it.
+- Audio data is decoded dynamically during reading/mixing.
+- The manual warns that this on-the-fly decode may be too expensive on the
+  audio thread.
+- Engineering implications:
+  - "Loaded into memory" does not mean "decoded into PCM".
+  - Encoded asset storage and decoded PCM storage are separate resource
+    states.
+  - Measure the decode cost of each supported codec and avoid unexpected
+    decode work on the real-time audio path.
+  - This default may be suitable for some assets, but it must not be assumed
+    to be optimal for every game sound.
+
+2. MA_SOUND_FLAG_DECODE
+- This flag decodes the sound before storing/using it in the in-memory path.
+- The maintainer presents this as a way to pay decoding cost earlier and
+  reduce processing on the audio thread.
+- Engineering implications:
+  - Pre-decoding moves CPU cost and memory use toward the loading stage.
+  - Decide per asset class whether memory cost or playback-time decode cost
+    is more important.
+  - Inspect how decoded buffers are allocated, retained and shared in
+    Section 6.
+
+3. MA_SOUND_FLAG_ASYNC and fences
+- By default, ma_sound_init_*() loads synchronously and does not return
+  until the sound is fully loaded.
+- MA_SOUND_FLAG_ASYNC allows initialization to return quickly while loading
+  continues.
+- The sound will not output until some audio data is available.
+- When MA_SOUND_FLAG_DECODE is also specified, playback may begin once some
+  audio has been decoded, before the complete sound has finished decoding.
+- A ma_fence can be supplied to track asynchronous completion.
+- The manual describes a fence as a synchronization object that blocks
+  while its internal counter has not yet reached zero.
+- ma_fence_init(), passing the fence to asynchronous initialization calls,
+  and ma_fence_wait() are shown as the basic workflow.
+- Engineering implications:
+  - Loading completion and playback readiness are not necessarily the same
+    event.
+  - A sound may be initialized but not yet have data available to output.
+  - Do not wait on a fence from an audio callback or other real-time path.
+  - The control/loading side can use fences where a blocking wait is
+    appropriate.
+  - Check every asynchronous initialization result and define cleanup for
+    partial failure; the manual's short loop is illustrative.
+  - Verify fence counter behavior when multiple jobs are submitted and when
+    one or more loads fail in Section 6.
+
+4. MA_SOUND_FLAG_STREAM
+- Streaming avoids loading the entire sound into memory.
+- The manual says two seconds worth of audio data is stored in memory for
+  the streaming path.
+- Streaming is described as useful for long music tracks.
+- The maintainer says it should work, but is inefficient for short sounds.
+- The Resource Manager reference-counting behavior described for files is
+  explicitly not used for streams.
+- Engineering implications:
+  - Consider streaming for long music/ambience assets where full decoded or
+    encoded file storage is costly.
+  - Prefer in-memory loading for short frequently triggered effects unless
+    later measurements show otherwise.
+  - The two-second amount is a documented behavior for this version, not a
+    universal fixed requirement for our own streaming implementation.
+  - Streaming needs separate lifetime, buffering and resource-sharing
+    analysis; do not assume file-backed cached sounds and streams follow
+    identical rules.
+  - Inspect stream refill jobs, underrun handling and thread interactions
+    in Section 6.
+
+H. RESOURCE MANAGER FILE REFERENCE COUNTING AND IDENTITY
+-------------------------------------------------------
+
+- When loading from a file path, the engine/Resource Manager reference-counts
+  the file so it need not be loaded repeatedly while already resident.
+- Uninitializing a sound decrements the reference count.
+- When the count reaches zero, the sound resource is unloaded from memory.
+- This reference-counting system is not used for streams.
+- The engine identifies file paths using a 64-bit hash of the file name.
+- The maintainer acknowledges a small possibility of hash collision.
+- If a collision is a problem, the manual suggests using a different name
+  for one colliding path or loading from a data source instead.
+- Engineering implications:
+  - This is a filename/hash-based cache identity in the documented path;
+    it is not proof of canonical filesystem identity or content-based
+    deduplication.
+  - Investigate path normalization, case sensitivity, relative/absolute
+    paths and hash collision handling in Section 6/source.
+  - Our own asset system may prefer stable asset IDs or content hashes,
+    independent of filenames.
+  - Do not treat the Resource Manager's reference counting as a complete
+    game asset lifetime system without reviewing its exact semantics.
+  - Do not assume stream resources gain the same deduplication behavior.
+
+I. SOUND COPYING AND GRAPH ATTACHMENT
+-------------------------------------
+
+1. ma_sound_init_copy()
+- This function can initialize a copy of another sound.
+- The manual restricts it to sounds initialized with
+  ma_sound_init_from_file() and without MA_SOUND_FLAG_STREAM.
+- Engineering implications:
+  - This is not a universal clone operation for arbitrary data sources,
+    streamed sounds or all sound node types.
+  - Verify what internal state/buffers are copied or shared before using it
+    for high-volume voice creation.
+  - For other source types, design explicit source/voice creation.
+
+2. Default graph attachment
+- If a sound is initialized with a sound group, it is automatically attached
+  to that group.
+- If the group argument is NULL, it is automatically attached to the
+  engine's endpoint.
+- MA_SOUND_FLAG_NO_DEFAULT_ATTACHMENT prevents automatic attachment.
+- The manual identifies this as useful for constructing a complex node
+  graph manually.
+- Engineering implications:
+  - Understand automatic attachment before adding custom graph connections;
+    otherwise duplicate or unintended graph paths may result.
+  - Use explicit no-default-attachment only when the application will
+    connect the node deliberately.
+  - Verify graph routing and attachment lifetime in Section 7.
+  - A sound group is a node in the graph, not merely a label or collection
+    in application metadata.
+
+J. SOUND CONTROLS
+-----------------
+
+1. Start/stop
+- Sounds are not started automatically after initialization.
+- Use ma_sound_start() to start and ma_sound_stop() to stop.
+- This is separate from engine auto-start behavior.
+- A started engine does not imply every initialized sound is playing.
+
+2. Volume
+- ma_sound_set_volume() controls per-sound linear volume, in the same
+  representation as the engine master volume.
+- Keep decibel-to-linear conversion explicit where needed.
+
+3. Panning
+- ma_sound_set_pan() controls stereo panning.
+- 0 = unpanned.
+- -1 = full shift left.
+- +1 = full shift right.
+- This is a stereo panning control; do not confuse it with world-space
+  3D positioning.
+
+4. Pitch
+- ma_sound_set_pitch() controls playback pitch.
+- Higher values produce a higher pitch.
+- Pitch must be greater than zero.
+- Engineering implication:
+  - Validate pitch values before passing them to the library.
+  - Distinguish pitch shifting from Doppler pitch change caused by motion.
+
+K. SPATIALIZATION
+-----------------
+
+1. Enable/disable behavior
+- Spatialization is enabled for sounds by default.
+- It can be disabled during initialization with
+  MA_SOUND_FLAG_NO_SPATIALIZATION.
+- It can also be dynamically enabled/disabled with
+  ma_sound_set_spatialization_enabled().
+- The manual recommends disabling it for sounds that do not need it.
+- Engineering implications:
+  - Do not pay for spatialization on non-spatial UI or other appropriate
+    sounds when the feature is genuinely unnecessary.
+  - Make the decision per sound/category where possible, not by disabling
+    spatialization globally without understanding the consequences.
+
+2. Listener selection
+- By default a sound is spatialized relative to the closest listener.
+- ma_sound_set_pinned_listener_index() pins it to a specific listener.
+- Engineering implication:
+  - Closest listener is a built-in policy. Our game may need other policies
+    for player-specific, AI-only or multiplayer sound perception.
+  - Ensure the selected listener index remains valid.
+
+3. Absolute and relative positioning
+- Sound positions are absolute by default.
+- ma_sound_set_positioning(..., ma_positioning_relative) switches to
+  listener-relative positioning.
+- The manual says relative positioning only makes sense with one listener,
+  or when the sound is pinned to a specific listener.
+- ma_sound_set_position() sets the sound position.
+- ma_sound_set_direction() sets its forward direction.
+- ma_sound_set_velocity() sets velocity for Doppler.
+- Engineering implications:
+  - Relative positioning is not generally defined when one sound is
+    simultaneously interpreted against multiple listeners.
+  - Keep world-space and listener-space positions distinct in our own data.
+  - Convert coordinate spaces deliberately and validate listener pinning.
+
+4. Directional cones
+- A sound has a direction and a cone for directional attenuation.
+- ma_sound_set_cone() takes inner/outer angles in radians and outer gain.
+- This is the sound-source cone, distinct from the listener cone.
+- Engineering implication:
+  - Verify angle ranges, interpolation and vector normalization in
+    implementation before relying on exact results.
+
+5. Distance attenuation
+- The default attenuation model is inverse.
+- The manual says this is equivalent to OpenAL's
+  AL_INVERSE_DISTANCE_CLAMPED.
+- Available models:
+  - none;
+  - inverse;
+  - linear;
+  - exponential.
+- ma_sound_set_attenuation_model() selects the model.
+- ma_sound_set_rolloff() controls how quickly sound falls off with distance.
+- ma_sound_set_min_gain() and ma_sound_set_max_gain() set spatialization
+  gain bounds.
+- ma_sound_set_min_distance() and ma_sound_set_max_distance() set the
+  minimum and maximum distance used in attenuation calculations.
+- Engineering implications:
+  - This is a relatively conventional distance-attenuation model.
+  - It does not model acoustic energy transmission through terrain,
+    obstacles, caves, tunnels, materials, atmospheric absorption or
+    diffraction.
+  - Keep these parameters as a baseline/reference, not as the complete
+    Carnivores acoustic environment model.
+  - Verify behavior at zero distance, clamped ranges and unusual parameter
+    combinations.
+
+6. Doppler
+- The engine supports Doppler effect.
+- Sound velocity and listener velocity contribute to the effect.
+- ma_sound_set_doppler_factor() controls the factor per sound.
+- Engineering implications:
+  - Verify units and sign conventions for velocity and the speed-of-sound
+    assumptions in implementation.
+  - Keep game physics velocity units consistent with the audio engine or
+    convert them explicitly.
+  - Do not apply Doppler to sources whose pitch must remain invariant.
+
+L. FADING AND GLOBAL ENGINE TIME
+--------------------------------
+
+1. Fade in/out
+- Sounds can fade using:
+  - ma_sound_set_fade_in_pcm_frames();
+  - ma_sound_set_fade_in_milliseconds().
+- The manual demonstrates using the same fade API for both fade-in and
+  fade-out.
+- Passing -1 as the starting volume means use the current volume as the
+  starting value.
+- Example semantics:
+  - fade from 0 to 1 over 1000 ms;
+  - later fade from current volume (-1) to 0 over 1000 ms.
+- Engineering implications:
+  - Fades are time-based control envelopes; they are not equivalent to
+    immediately changing volume.
+  - Verify whether later fade commands replace, reset or interact with
+    already scheduled fades in the implementation.
+  - Prefer frame-based timing where sample-accurate synchronization matters;
+    use milliseconds where that is the more appropriate control interface.
+
+2. Scheduled start and stop
+- The engine supports scheduling sound start/stop at absolute global
+  engine times using PCM-frame or millisecond APIs.
+- The time base is the engine's global clock.
+- The global clock increments automatically as audio data is read.
+- ma_engine_get_time_in_pcm_frames() retrieves the current global time.
+- ma_engine_set_time_in_pcm_frames() can reset the global time for
+  synchronization.
+- A scheduled start still requires an explicit ma_sound_start() call.
+- ma_sound_is_playing() takes scheduled start and stop times into account.
+- Engineering implications:
+  - The engine time is tied to audio-frame consumption, not necessarily the
+    game's simulation tick or wall clock.
+  - Establish a deliberate synchronization bridge between the game clock
+    and audio-frame clock.
+  - Resetting engine time can affect pending schedules; inspect and test
+    exact semantics before using it for resynchronization.
+  - Convert milliseconds to frames using the active engine sample rate and
+    handle rounding/overflow carefully.
+  - The scheduled time is an absolute engine time, not a relative duration
+    argument by itself.
+
+M. LOOPING, END DETECTION AND END CALLBACK
+------------------------------------------
+
+- Sounds do not loop by default.
+- ma_sound_set_looping() controls looping; ma_sound_is_looping() queries it.
+- ma_sound_at_end() detects whether a sound has reached its end.
+- The manual says a looping sound should never report at-end.
+- An end callback can be configured with ma_sound_set_end_callback(), or
+  through ma_sound_config when using ma_sound_init_ex().
+- The callback signature receives user data and the ma_sound pointer.
+- Critical thread rule: the end callback is fired from the audio thread.
+- The manual explicitly says the sound must not be uninitialized from this
+  callback.
+- Engineering implications:
+  - End callbacks must not perform destruction or other unsafe lifecycle
+    operations.
+  - Signal/queue an end event to a control or resource-management thread,
+    then uninitialize the sound there after safe synchronization.
+  - Do not block the audio thread while waiting for the control thread.
+  - Distinguish source-level default looping behavior from ma_sound's
+    documented default: Section 4 says data sources loop by default, while
+    this section says sounds do not loop by default. The sound-level policy
+    must therefore be treated separately and verified in implementation.
+  - Ensure that looping policy is explicit when creating game voices.
+
+N. UNDERLYING DATA SOURCE ACCESS
+--------------------------------
+- Internally, a ma_sound wraps a data source.
+- Convenience APIs expose underlying source operations:
+  - ma_sound_seek_to_pcm_frame();
+  - ma_sound_get_data_format();
+  - ma_sound_get_cursor_in_pcm_frames();
+  - ma_sound_get_length_in_pcm_frames().
+- Sound groups expose the same sound-style API family except operations
+  relating to an underlying data source are unavailable because groups have
+  no data source of their own.
+- Engineering implications:
+  - A sound is both a playback/control object and a wrapper over a data
+    source.
+  - A group is a graph/routing/mixing node, not a source-backed voice.
+  - Do not call/query source-position or source-length functions on groups
+    as if they owned audio data.
+  - The earlier Data Source range/loop/seek semantics may be relevant to
+    sound convenience functions; verify delegation in the implementation.
+
+O. DECODER EXTENSIBILITY
+-----------------------
+- Sound data is loaded through the ma_decoder API by default.
+- The built-in sound-file support is therefore limited to formats supported
+  by miniaudio's built-in decoders.
+- The manual says support for other file formats can be added with custom
+  decoders.
+- The documented route requires a self-managed Resource Manager configured
+  appropriately; details are deferred to Section 6.
+- Engineering implications:
+  - Do not assume ma_engine can load an arbitrary audio file format just
+    because it accepts a path.
+  - Custom decoders and external codec libraries must be integrated through
+    the documented resource-manager path or another verified data-source
+    route.
+  - Review licenses, build requirements, threading and callback behavior of
+    any external decoder separately.
+  - This is a key point for future support of the game's asset formats and
+    any additional codecs.
+
+P. IMPORTANT ARCHITECTURAL OBSERVATIONS FOR CARNIVORES REMASTERED
+-----------------------------------------------------------------
+
+1. Device ownership can be separated from engine processing. The device-less
+   engine and externally supplied device modes allow the engine's PCM
+   processing to be connected to a separate output/backend layer.
+
+2. The engine can support several output instances with a shared Resource
+   Manager, but whether the game should use multiple independent engines or
+   one shared world simulation with multiple outputs is a separate design
+   decision.
+
+3. Sound assets and sound instances are distinct. One asset may have many
+   concurrently playing voices, each with its own playback/cursor/position
+   state.
+
+4. Resource sharing does not mean sharing a mutable decoder instance. The
+   earlier Data Source section explicitly recommends independent sources
+   for concurrent playbacks.
+
+5. Resource loading mode is a memory-versus-CPU decision:
+   - default: load encoded file into memory, decode during playback;
+   - DECODE: pay decoding cost earlier;
+   - ASYNC: return before loading is complete, optionally tracked with fence;
+   - STREAM: keep a bounded streaming buffer (documented as two seconds).
+   These options must be evaluated per asset type and workload.
+
+6. The built-in spatialization can provide baseline position, direction,
+   attenuation and Doppler behavior, but does not implement the advanced
+   acoustic propagation and hearing simulation planned for the game.
+
+7. The audio engine's global frame clock may support sample scheduling, but
+   must be synchronized deliberately with gameplay events and simulation.
+
+8. Audio-thread callbacks are not safe places for resource destruction.
+   End-of-sound notification must be separated from object teardown.
+
+Q. FOLLOW-UP IMPLEMENTATION VERIFICATION
+----------------------------------------
+
+1. Trace ma_engine_init() for each mode: internal device, caller-supplied
+   device and noDevice.
+2. Establish exactly who owns, starts, stops and uninitializes a supplied
+   device and whether engine teardown touches it.
+3. Verify the required format/channel/sample-rate relationship between an
+   externally supplied device and engine_read_pcm_frames().
+4. Verify whether engine uninitialization destroys an internally created
+   Resource Manager and leaves a caller-supplied Resource Manager intact.
+5. Verify multi-engine shared Resource Manager concurrency, lifetime and
+   cleanup behavior.
+6. Trace engine noAutoStart behavior and confirm all start/stop error paths.
+7. Verify listener count validation, nearest-listener selection and pinned
+   listener behavior.
+8. Verify coordinate-system assumptions, vector normalization, cone angle
+   units and attenuation edge cases.
+9. Trace sound initialization flags and actual memory/decode behavior for
+   default, DECODE, ASYNC, STREAM and all relevant combinations.
+10. Inspect ma_fence counter accounting, failure paths and safe wait contexts.
+11. Inspect path hashing, cache identity, reference counts and collision
+    behavior in Resource Management.
+12. Verify exact restrictions and copy behavior of ma_sound_init_copy().
+13. Trace automatic node attachment and NO_DEFAULT_ATTACHMENT behavior.
+14. Inspect volume/pan/pitch ranges, interpolation and clipping behavior.
+15. Verify spatial attenuation equations, distance bounds, rolloff and Doppler
+    units and sign conventions.
+16. Verify fade replacement/overlap behavior and timing precision.
+17. Trace engine global clock advancement, reset and interaction with
+    scheduled start/stop operations.
+18. Verify end-callback thread context and safe deferred destruction pattern.
+19. Trace sound data-source convenience APIs and distinguish group behavior.
+20. Review custom-decoder integration and Resource Manager requirements in
+    Section 6.
+
+Section 5 conclusion:
+- ma_engine wraps a Resource Manager and a Node Graph and may own a default
+  device, use an application-supplied device or run without a device.
+- A device-less engine still processes audio via ma_engine_read_pcm_frames()
+  and requires explicit channel count and sample rate.
+- Multiple engines can share a Resource Manager to avoid duplicate file
+  loads, but the exact lifetime and concurrency contract requires source
+  verification.
+- The engine separates assets from sound instances and offers several
+  loading strategies: default in-memory load, pre-decoding, asynchronous
+  loading and streaming.
+- Its spatialization includes listeners, positions, direction, cones,
+  distance attenuation and Doppler, with a documented OpenGL coordinate
+  convention.
+- Sound scheduling uses a global PCM-frame clock advanced as audio data is
+  read; scheduled start still requires ma_sound_start().
+- End callbacks run on the audio thread and must not uninitialize sounds.
+- Section 5 is REVIEWED at the documentation level. All listed
+  implementation-verification items remain open; no source code was
+  modified.
