@@ -8608,6 +8608,18 @@ Documentation observations and cautions:
 10. The section does not define our engine's backend selection policy,
     fallback logging, stream ownership or cross-platform diagnostics.
 
+Additional target-platform gap:
+- Windows Phone and HarmonyOS are part of the wider platform ambitions
+  discussed for the project, but neither is named in this miniaudio
+  backend table or its platform-specific notes.
+- This is not sufficient evidence to claim that either platform is
+  impossible to support. It means this section does not document a ready
+  backend path for them.
+- Treat both as separate research items: investigate their native audio
+  APIs, toolchains, deployment constraints and whether a custom backend
+  or another integration layer would be required before adding either
+  target to an official support matrix.
+
 Implementation verification checklist:
 1. Inspect ma_backend, ma_backend_vtable and all backend enum values.
 2. Inspect the backend initialization code to confirm the default
