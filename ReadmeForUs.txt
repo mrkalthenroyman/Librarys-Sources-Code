@@ -808,3 +808,82 @@ Current state after this session:
   files were present in the inspected first-batch directory listing.
 - Upstream files have not been modified.
 
+
+
+======================================================================
+RELEASE-NOTE INTERPRETATION — miniaudio v0.11.26
+======================================================================
+
+The user highlighted that the maintainer's own release documentation already
+states the issues and fixes associated with the exact version under review.
+This is correct and should guide the review workflow: read the release notes
+and header documentation before independently searching for issues.
+
+The top section of the uploaded CHANGES.md (v0.11.26, dated 2026-10-31)
+explicitly records the following fixes and platform-specific changes:
+
+General/API/core:
+- ma_sound end-of-sound cutoff fixed.
+- Decoder initialization with null read or seek callbacks no longer crashes.
+- Node initialization error fixed.
+- MSVC Arm64EC build fixed.
+- Volume-smoothing glitches fixed, including SSE2 and multichannel paths.
+- Race while changing ma_sound and sound-group volume during playback fixed.
+- Scheduled node start-time handling fixed.
+- Repeated audio and possible ring-buffer overflow during duplex processing
+  with resampling fixed.
+- Data-converter input/output channel maps returned by queries no longer
+  swapped.
+- Miscellaneous compiler compatibility and warning fixes.
+
+Resource Manager:
+- Possible crash when a resource load fails fixed.
+- Races during asynchronous loading and teardown that could access freed
+  memory fixed.
+
+PulseAudio:
+- Format negotiation improved for the case where PulseAudio reports s24_32
+  as its native format.
+- Playback startup stalls fixed.
+- Device queries after server restarts fixed.
+- Initialization errors involving missing devices fixed.
+- Resource leaks in the described initialization paths fixed.
+
+AAudio:
+- Possible crash during device rerouting fixed.
+- Device settings are preserved when reopening streams.
+
+OpenSL:
+- Duplex-device draining fixed.
+- Buffer-queue query failure handling fixed.
+
+Web Audio / Emscripten:
+- AudioWorklet initialization fixed.
+- Unsafe stack cleanup fixed.
+- Emscripten ALLOW_MEMORY_GROWTH error fixed.
+- Emscripten 64-bit pointer handling issues fixed.
+
+Interpretation rules:
+1. These are maintainer-documented changes for v0.11.26 and must be recorded
+   as bugs or issues fixed in this release, not as unresolved defects.
+2. They are particularly useful regression targets. Where technically possible,
+   inspect the relevant implementation and add/retain tests that would fail
+   without the fix.
+3. The release notes do not claim that every possible defect in the release
+   has been enumerated. They document the changes the maintainer chose to list.
+   We must not infer that there are no remaining defects.
+4. The notes are not a substitute for source review. For every relevant entry,
+   trace the affected code and verify whether the correction is present in the
+   exact uploaded v0.11.26 source.
+5. Do not re-report any of these fixed issues as current bugs unless a distinct
+   reproduction demonstrates a regression in the reviewed source.
+6. Historical CHANGES.md entries from older releases are evidence of past
+   maintenance and possible regression areas, not proof of a current defect.
+
+Workflow update:
+- For each file/module, first record what the maintainer explicitly documents
+  (version notes, API contracts, limitations, known caveats, and fixes).
+- Then trace those statements into the code.
+- Then inspect for additional risks not documented by the maintainer.
+- Finally classify findings as: documented fixed issue, documented limitation,
+  currently reproduced defect, or unresolved question.
