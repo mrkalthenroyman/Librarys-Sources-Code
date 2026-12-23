@@ -2237,3 +2237,223 @@ Section 2 conclusion:
 - Section 2 is REVIEWED at the documentation level. Actual CMake mapping,
   compile commands and per-platform builds remain to be verified. No source
   code or build configuration was modified during this review.
+
+======================================================================
+SECTION 3 REVIEW — DEFINITIONS
+======================================================================
+
+Source:
+- Pinned source: miniaudio v0.11.26
+- File: Miniaudio Library- Source Code/miniaudio.h
+- Upstream source: https://github.com/mackron/miniaudio/blob/0.11.26/miniaudio.h#L720-L770
+- Reviewed documentation ranges:
+  - 3. Definitions: approximately lines 720-724
+  - 3.1 Sample: approximately lines 726-729
+  - 3.2 Frame / PCM Frame: approximately lines 731-737
+  - 3.3 Channel: approximately lines 739-746
+  - 3.4 Sample Rate: approximately lines 748-751
+  - 3.5 Formats: approximately lines 753-769
+
+Review status:
+- Documentation review: REVIEWED.
+- Implementation trace and format-conversion behavior: NOT STARTED; these
+  belong to the relevant implementation and later conversion sections.
+- This entry records the maintainer's terminology and derived arithmetic.
+  It does not add assumptions about compressed codecs or speaker layouts
+  beyond what the manual states.
+
+A. SECTION 3 — WHY THESE DEFINITIONS MATTER
+-------------------------------------------
+- The maintainer explicitly says audio terminology is often ambiguous and
+  that this section defines how miniaudio uses its terms.
+- The definitions below must be used consistently when reading subsequent
+  API documentation, calculating buffer lengths, handling PCM data and
+  interpreting decoder/converter interfaces.
+- In particular, never use "sample", "frame" and "channel" interchangeably.
+
+B. 3.1 — SAMPLE
+---------------
+- A sample is one individual unit/value of audio data.
+- For ma_format_f32, one sample is one 32-bit floating-point number.
+- A sample is not necessarily a complete multichannel time instant.
+- Example:
+  - A single left-channel value in a stereo PCM stream is one sample.
+  - The matching right-channel value is another sample.
+  - Together, those two samples make one stereo frame.
+- Engineering implications:
+  - When a function takes a sample count, do not automatically pass a
+    frame count.
+  - When calculating memory sizes, multiply frame count by channel count
+    before multiplying by bytes per sample for interleaved PCM.
+  - Use names such as sample_count, frame_count and channel_count rather
+    than an ambiguous variable called count.
+
+C. 3.2 — FRAME / PCM FRAME
+--------------------------
+- A frame is a group of samples whose count equals the number of channels.
+- Examples explicitly given by the manual:
+  - Mono: 1 sample per frame.
+  - Stereo: 2 samples per frame.
+  - 5.1: 6 samples per frame.
+- "Frame" and "PCM frame" are synonyms in miniaudio.
+- A PCM frame must not be confused with a compressed-data frame. If
+  miniaudio refers to a compressed frame, such as a FLAC frame, the
+  documentation explicitly qualifies it as a FLAC frame.
+- Engineering implications:
+  - Device callbacks and many PCM APIs count frames, not scalar samples.
+  - A frame represents one time position across all channels in the stream.
+  - Frame count is therefore the natural unit for PCM durations and buffer
+    processing.
+  - Do not apply PCM frame arithmetic to compressed packets/frames without
+    consulting the decoder/container format semantics.
+
+D. 3.3 — CHANNEL
+----------------
+- In miniaudio terminology, a channel is a monaural audio stream emitted by
+  one individual speaker in a speaker system, or received from one
+  individual microphone in a microphone system.
+- Stereo has two channels (left and right).
+- The manual uses 5.1 as an example with six channels.
+- The maintainer warns that some audio systems use "channel" to mean a
+  complex stream mixed with other channels to produce a final mix. That is
+  a different concept and must not be confused with miniaudio's definition.
+- Engineering implications:
+  - Keep PCM channel count separate from game audio categories, buses,
+    tracks, sound groups, voices, sources and processing nodes.
+  - "Music channel" or "SFX channel" in a game-design discussion must not be
+    represented as a PCM channel count unless it truly represents a
+    speaker/microphone stream.
+  - Do not infer the meaning or ordering of surround channels from the
+    channel count alone. Speaker positions, channel maps and channel
+    conversion are treated elsewhere in the manual and must be reviewed
+    separately.
+
+E. 3.4 — SAMPLE RATE
+--------------------
+- miniaudio expresses sample rate in Hz.
+- The sample rate is the number of PCM frames processed per second.
+- Examples in the manual include 44100 Hz and 48000 Hz.
+- Important distinction:
+  - Mono at 48000 Hz = 48000 PCM frames per second and 48000 scalar samples
+    per second.
+  - Stereo at 48000 Hz = 48000 PCM frames per second and 96000 scalar
+    samples per second.
+  - The frame rate stays 48000 in both examples; channel count changes the
+    number of scalar samples carried by each frame.
+- Engineering implications:
+  - Express PCM duration and time-to-frame conversion using the sample rate
+    and frame count.
+  - Do not multiply sample rate by channel count when calculating frames
+    per second.
+  - When calculating scalar samples per second, channel count is relevant.
+  - Keep sample-rate conversion distinct from channel conversion; they
+    change different properties of a PCM stream.
+
+F. 3.5 — SAMPLE FORMATS
+-----------------------
+The manual lists five built-in sample formats and states that all are
+native-endian:
+
+1. ma_format_f32
+   - 32-bit floating-point.
+   - Documented nominal range: [-1, 1].
+   - Storage size: 4 bytes per sample.
+
+2. ma_format_s16
+   - Signed 16-bit integer.
+   - Documented integer range: [-32768, 32767].
+   - Storage size: 2 bytes per sample.
+
+3. ma_format_s24
+   - Signed 24-bit integer, tightly packed.
+   - Documented integer range: [-8388608, 8388607].
+   - Storage size: 3 bytes per sample; do not assume it occupies a
+     32-bit/4-byte slot.
+
+4. ma_format_s32
+   - Signed 32-bit integer.
+   - Documented integer range: [-2147483648, 2147483647].
+   - Storage size: 4 bytes per sample.
+
+5. ma_format_u8
+   - Unsigned 8-bit integer.
+   - Documented integer range: [0, 255].
+   - Storage size: 1 byte per sample.
+
+- All formats use native byte order (endianness).
+- Engineering implications:
+  - The 24-bit format is tightly packed, so all byte-count and offset
+    calculations must use 3 bytes per sample, not sizeof(int32_t).
+  - Native-endian data is a host-memory representation. Do not treat a raw
+    in-memory PCM buffer as a portable, canonical on-disk or network format
+    without explicitly defining byte order and serialization.
+  - Keep the logical sample format and its storage width explicit in
+    conversion and buffer code.
+  - The listed numeric ranges describe the formats. Do not assume that
+    every processing stage clips or clamps to those ranges automatically;
+    investigate the conversion and mixer implementation before relying on
+    such behavior.
+  - The manual's f32 range is documented as [-1, 1], but the exact policy
+    for values outside this interval must be traced in the relevant
+    processing/conversion paths.
+
+G. DERIVED PCM SIZE AND RATE RULES
+----------------------------------
+The following formulas are derived directly from the definitions above
+for ordinary interleaved PCM:
+
+- Scalar sample count = PCM frame count * channel count.
+- Bytes per PCM frame = channel count * bytes per sample.
+- PCM buffer size in bytes = frame count * channel count * bytes per sample.
+- Scalar samples per second = sample rate * channel count.
+- Uncompressed PCM data rate in bytes/second =
+  sample rate * channel count * bytes per sample.
+
+Worked example:
+- Format: ma_format_f32 (4 bytes/sample).
+- Channels: stereo (2).
+- Sample rate: 48000 Hz.
+- One second contains 48000 PCM frames.
+- Scalar sample count per second = 48000 * 2 = 96000 samples.
+- Bytes per PCM frame = 2 * 4 = 8 bytes.
+- One second of PCM data = 48000 * 8 = 384000 bytes.
+- A 10 ms buffer at 48000 Hz contains 480 frames; at stereo f32 this is
+  480 * 2 * 4 = 3840 bytes.
+
+Important scope:
+- These are calculations for raw, uncompressed PCM buffers using the
+  indicated sample representation and interleaved channel layout.
+- They are not compressed-file sizes, decoder packet sizes, total resource
+  allocations or complete device-memory requirements; those may include
+  additional metadata, buffering, alignment or backend overhead.
+- For tightly packed s24, use 3 bytes per sample in the formulas.
+
+H. FOLLOW-UP VERIFICATION ITEMS
+-------------------------------
+1. Trace ma_format_get_bytes_per_sample() or the corresponding implementation
+   and verify the storage widths, especially tightly packed s24.
+2. Review Section 10 (Data Conversion) for format conversion, clipping,
+   dithering, channel conversion and resampling semantics.
+3. Review channel maps and speaker/channel ordering; do not infer layout
+   solely from a channel count such as 6.
+4. Verify which public APIs consume PCM frames versus scalar samples or
+   compressed data frames.
+5. Trace duration/time conversion helpers and check rounding behavior when
+   converting between milliseconds, frames and sample rates.
+6. Confirm endian handling at file/container boundaries and avoid writing
+   native-endian raw data as a portable format without serialization.
+7. When defining our internal audio types, use separate strongly named
+   fields/types for sample format, channel count, PCM frame count and sample
+   rate.
+
+Section 3 conclusion:
+- Sample = one scalar audio value.
+- Frame / PCM frame = one sample for each channel at a time position.
+- Channel = an individual speaker/microphone audio stream in miniaudio's
+  terminology, not a game audio bus or sound category.
+- Sample rate = PCM frames per second, not scalar samples per second.
+- The five listed formats are native-endian; s24 is tightly packed.
+- These definitions provide the basis for correct PCM duration, frame,
+  buffer-size and data-rate calculations.
+- Section 3 is REVIEWED at the documentation level. The listed
+  implementation/conversion checks remain open; no source code was modified.
