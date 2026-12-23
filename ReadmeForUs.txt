@@ -8210,3 +8210,489 @@ J. SECTION 14 CONCLUSION
   shutdown coordination must be designed at our engine level.
 - Section 14 is REVIEWED at the documentation level. No source code was
   modified; implementation verification remains open.
+
+
+======================================================================
+SECTION 15 — BACKENDS
+Status: REVIEWED (documentation level)
+======================================================================
+
+Source location:
+- Pinned source: miniaudio v0.11.26
+- File: Miniaudio Library- Source Code/miniaudio.h
+- Reviewed documentation range: section 15, approximately lines 3608–3701.
+- Source blob SHA: b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+A. SECTION OVERVIEW AND BACKEND SELECTION
+-----------------------------------------
+
+A backend is miniaudio's platform/system-specific layer for communicating
+with an audio implementation supplied by the operating system, runtime,
+or environment.
+
+The manual lists the supported backends in default priority order.
+When the application does not explicitly specify a backend while
+initializing a context or device, miniaudio attempts the available
+backends in that order.
+
+Important qualification:
+- Backends that are not usable for the build target are excluded from
+  that build.
+- The table is therefore not a promise that every compiled application
+  contains every listed backend.
+- The Windows example explicitly says that ALSA, being Linux-specific,
+  is not included in a Windows build.
+- Build configuration and platform selection determine which backend
+  implementations are actually present.
+
+The documented table, in its stated default priority order:
+
+1. WASAPI — ma_backend_wasapi — Windows Vista+
+2. DirectSound — ma_backend_dsound — Windows XP+
+3. WinMM — ma_backend_winmm — Windows 95+
+4. Core Audio — ma_backend_coreaudio — macOS and iOS
+5. sndio — ma_backend_sndio — OpenBSD
+6. audio(4) — ma_backend_audio4 — NetBSD and OpenBSD
+7. OSS — ma_backend_oss — FreeBSD
+8. PulseAudio — ma_backend_pulseaudio — cross-platform, but disabled on
+   Windows, BSD and Android
+9. ALSA — ma_backend_alsa — Linux
+10. JACK — ma_backend_jack — cross-platform, but disabled on BSD and
+    Android
+11. AAudio — ma_backend_aaudio — Android 8+
+12. OpenSL ES — ma_backend_opensl — Android API level 16+
+13. Web Audio — ma_backend_webaudio — Web through Emscripten
+14. Custom — ma_backend_custom — cross-platform
+15. Null — ma_backend_null — cross-platform, not used on Web
+
+The exact ordering above is the documented default fallback priority,
+not a recommendation that every application should rely on automatic
+selection. An application that needs a specific backend or deterministic
+platform behavior should inspect the explicit backend-selection API and
+the build's enabled-backend list.
+
+B. PLATFORM BACKEND AVAILABILITY AND BUILD IMPLICATIONS
+------------------------------------------------------
+
+1. Windows
+- The documented priority is WASAPI, then DirectSound, then WinMM.
+- The table associates WASAPI with Windows Vista and later, DirectSound
+  with Windows XP and later, and WinMM with Windows 95 and later.
+- This is the compatibility statement in the pinned manual; verify the
+  actual supported Windows versions and enabled implementations for our
+  compiler/build configuration.
+- A backend's presence in the source does not prove that it is enabled
+  in a particular build. The build switches and implementation guards
+  must be inspected.
+
+2. Apple platforms
+- Core Audio is the listed backend for macOS and iOS.
+- The table does not separately list iPadOS. Do not infer a separate
+  backend requirement from that omission; inspect the target/build
+  conditions and verify the intended iOS-family deployment.
+- The documentation table alone does not describe every Apple platform
+  capability, permission or device-selection rule.
+
+3. BSD family
+- sndio is documented as currently enabled only for OpenBSD builds.
+- audio(4) is documented for NetBSD and OpenBSD.
+- The manual warns that on OpenBSD it may be necessary to disable
+  sndiod before audio(4) can be used.
+- OSS is listed for FreeBSD.
+- Do not generalize one BSD backend's availability to all BSD variants.
+  Backend build guards and the actual target OS need to be checked.
+
+4. Linux and cross-platform backends
+- ALSA is listed for Linux.
+- PulseAudio is marked cross-platform but disabled on Windows, BSD and
+  Android in this version's table.
+- JACK is marked cross-platform but disabled on BSD and Android.
+- The table does not list PipeWire as a separate backend. Do not infer
+  that the named PulseAudio or ALSA backends represent a distinct native
+  PipeWire backend. Inspect the implementation and the host audio
+  compatibility layer before documenting any PipeWire behavior.
+
+5. Android
+- AAudio is listed for Android 8 and later.
+- OpenSL ES is listed for Android API level 16 and later.
+- The section gives separate operational constraints for these backends,
+  documented below.
+- Backend availability in a particular Android binary depends on build
+  options and runtime/platform support; verify the actual fallback and
+  failure behavior for each targeted API level.
+
+6. Web / Emscripten
+- Web Audio is the documented Web backend and is used through Emscripten.
+- The section lists special compiler-flag restrictions and browser
+  activation behavior.
+- Treat a Web/Emscripten build as a distinct platform integration rather
+  than assuming that a desktop backend can be reused unchanged.
+
+7. Custom and Null
+- Custom is listed as cross-platform.
+- Null is also listed as cross-platform, with the explicit exception
+  that it is not used on Web.
+- The table does not describe the detailed custom-backend contract or
+  the exact operational semantics of the Null backend. These need
+  separate implementation inspection.
+- Do not assume that Null provides audible output or that Custom is
+  automatically configured for a real device; inspect their actual
+  vtables, device behavior and intended use.
+
+C. WASAPI — WINDOWS-SPECIFIC SAMPLE-RATE BEHAVIOR
+------------------------------------------------
+
+The manual documents a special WASAPI shared-mode case:
+
+- Low-latency shared mode is disabled when the application supplies a
+  sample rate different from the device's native sample rate.
+- The documented cause is failure of
+  IAudioClient3_InitializeSharedAudioStream() when the
+  AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM flag is specified.
+- The documented workaround is setting
+  wasapi.noAutoConvertSRC to true in the device configuration.
+- With noAutoConvertSRC enabled, miniaudio uses its own internal
+  resampler instead. The manual says this allows low-latency shared
+  mode to be used in this case.
+
+Engineering interpretation:
+- The option changes where sample-rate conversion takes place: it
+  avoids relying on the described WASAPI automatic conversion path and
+  uses miniaudio's resampler.
+- This is not simply a generic "disable resampling" switch.
+- It creates a trade-off that must be measured: device/OS conversion
+  versus miniaudio's own conversion, with consequences for latency,
+  CPU usage, quality and consistency.
+- Do not enable it globally without testing the target device modes.
+- Verify the exact configuration field name and behavior against the
+  pinned declarations and WASAPI implementation.
+
+D. PULSEAUDIO — LINUX GLITCH NOTE
+---------------------------------
+
+The manual notes that users who experience glitches, noise, skips or
+crackling on Arch Linux may consult the Arch Wiki's PulseAudio
+troubleshooting guidance. It also suggests considering another backend,
+such as ALSA.
+
+This is troubleshooting guidance, not a claim that PulseAudio is
+generally unreliable or that ALSA is always superior.
+
+Engineering implications:
+- Record the actual backend selected at runtime when investigating
+  platform-specific audio problems.
+- Reproduce glitches with the same server, device, sample rate,
+  channel count and buffer settings before attributing the problem to
+  miniaudio or to a particular backend.
+- Compare alternate backends only when they are actually available and
+  enabled in the build.
+- Keep backend-specific troubleshooting separate from common engine DSP
+  and game-world audio logic.
+
+E. ANDROID BACKEND DETAILS
+--------------------------
+
+1. Capture permission
+- The manual reminds developers to add the RECORD_AUDIO permission to
+  the Android manifest for audio capture:
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
+- This is a manifest declaration requirement stated by the manual.
+- The section does not describe the complete Android runtime permission
+  flow. Verify the target Android versions' runtime permission and
+  application lifecycle requirements separately before implementing
+  capture.
+- Do not request recording permission for an output-only application
+  unless another feature actually needs microphone capture.
+
+2. OpenSL ES context restriction
+- Only one ma_context can be active at any given time when using OpenSL ES.
+- The manual attributes this to an OpenSL ES limitation.
+- This matters when designing multi-context applications or separate
+  engine subsystems.
+- Do not create independent OpenSL ES contexts for multiple engine
+  instances without first verifying the limitation and designing an
+  appropriate shared-context arrangement.
+- Verify whether multiple devices can coexist under one context and
+  what the exact lifecycle restrictions are.
+
+3. AAudio enumeration
+- The manual says AAudio enumerates only default devices.
+- The reason given is that AAudio has no device-enumeration API; the
+  device list is obtained through Java.
+- The application may perform its own enumeration in Java, assign the
+  desired ID to ma_device_id.aaudio, and pass that device ID to
+  ma_device_init().
+- This means native AAudio enumeration and application-level device
+  discovery are separate concerns in this documented version.
+- If our application needs device selection, plan the Java/native
+  boundary explicitly rather than assuming the C backend can enumerate
+  every device.
+- Verify the ID representation, lifetime and handoff rules in the
+  actual Android implementation.
+
+4. Resampling by the backend
+- The manual says the backend API performs resampling where possible.
+- The stated reason is to benefit from device-specific optimizations
+  that the driver may implement, instead of always using miniaudio's
+  built-in resampler.
+- This is a deliberate platform integration choice.
+- Do not assume that every platform performs conversion identically or
+  that the same resampling implementation is used on all devices.
+- Verify when conversion is performed by the backend, when miniaudio's
+  converter/resampler is used, and how actual device format/rate is
+  negotiated.
+- When comparing output quality or latency between platforms, record
+  the actual negotiated format, sample rate and conversion path.
+
+F. BSD BACKEND DETAILS
+----------------------
+
+- The manual says sndio is currently enabled only on OpenBSD builds.
+- audio(4) is documented for OpenBSD, but sndiod may need to be disabled
+  before it can be used.
+- OSS is listed in the backend table for FreeBSD.
+- These are distinct interfaces and should not be treated as one
+  generic "BSD backend".
+- Verify compile-time guards, device discovery and initialization
+  failures on every BSD target we decide to support.
+
+G. UWP DETAILS
+--------------
+
+The manual treats UWP separately from the main backend table:
+
+- UWP supports only the default playback and capture devices.
+- UWP requires the Microphone capability to be enabled in the
+  application's Package.appxmanifest for microphone capture.
+- The section does not identify a separate UWP backend enum in the
+  table. Do not invent one or assume that UWP's exact implementation
+  path is obvious from this paragraph.
+- Verify how UWP is selected in the source, which backend implementation
+  it uses, and whether playback and capture restrictions differ.
+- Keep the manifest capability requirement distinct from the Android
+  RECORD_AUDIO permission; they are platform-specific mechanisms.
+
+H. WEB AUDIO / EMSCRIPTEN DETAILS
+---------------------------------
+
+1. Compiler flags
+- For the Emscripten build, the manual says not to use -std=c* compiler
+  flags or -ansi.
+- It explicitly limits this restriction to Emscripten; do not carry it
+  over to native Windows, Linux, macOS, Android or iOS builds.
+- This is relevant to our C23 build configuration: the Web target needs
+  its own compiler-flag policy rather than blindly reusing the native
+  C23 flags.
+- Verify the exact current Emscripten compiler/toolchain requirements
+  and the source's conditional compilation before setting the Web build.
+
+2. Global JavaScript object
+- The first context initialization creates a global object named
+  "miniaudio".
+- The manual describes its primary purpose as a factory for device
+  objects.
+- This is an implementation detail of the documented Web Audio backend.
+  Avoid depending on undocumented internal properties of this global
+  object.
+- Verify object lifetime, repeated context initialization and behavior
+  when multiple application instances share the same page.
+
+3. ScriptProcessorNode
+- The pinned manual says the Web Audio backend currently uses
+  ScriptProcessorNode.
+- It also acknowledges that ScriptProcessorNode has been deprecated
+  and may need to be replaced in the future.
+- Treat this as a known maintenance/latency/compatibility concern for
+  the pinned version, not as a promise that a newer miniaudio revision
+  uses the same implementation.
+- Inspect the actual implementation before choosing this backend for a
+  long-lived Web deployment.
+- Evaluate the browser's supported audio callback mechanism and the
+  integration/real-time constraints of any future replacement.
+
+4. Browser user activation
+- The manual explains that browser policy may prevent automatic media
+  output before the page receives user input.
+- Starting the device may fail if playback is started before such an
+  interaction is handled.
+- Design the Web application so that an explicit user action can
+  initialize/resume or start audio as required by the browser.
+- Treat this as a browser lifecycle/activation constraint, not merely
+  an audio initialization bug.
+- Verify behavior across target browsers and versions; do not assume
+  that one browser's activation behavior proves all others behave the
+  same.
+
+I. ARCHITECTURAL IMPLICATIONS FOR CARNIVORES REMASTERED
+------------------------------------------------------
+
+1. Separate the platform backend from game audio semantics
+- A backend should provide the platform/device-facing input/output path.
+- Our own engine should retain ownership of game-specific sound events,
+  procedural sound generation, world acoustics, creature hearing,
+  listener logic, mixing policy and higher-level spatial behavior.
+- Do not make WASAPI, Core Audio, ALSA, AAudio or Web Audio the owner of
+  game-world simulation.
+- Keep platform-specific code behind a narrow adapter boundary so the
+  common engine does not depend on platform headers or APIs.
+
+2. Select one explicit device ownership path
+- The application should have a clear owner for the active output stream.
+- Avoid opening competing device streams from multiple libraries or
+  engine subsystems unless a deliberate routing/aggregation design
+  requires it.
+- Backend choice should be a platform integration decision, not a
+  mechanism for duplicating audio output accidentally.
+- Keep capture as a separate capability with its own permission and
+  lifecycle requirements.
+
+3. Do not assume identical backend behavior
+- Device enumeration, sample-rate conversion, low-latency behavior,
+  available devices, permissions and startup constraints differ by
+  backend.
+- The common engine should query/report negotiated device properties
+  instead of assuming every platform accepted the requested format.
+- Keep diagnostics for selected backend, device identity, requested and
+  actual format/rate/channel count, and initialization/start failure.
+
+4. Make fallback behavior observable
+- Automatic fallback is useful, but it can hide which backend is
+  actually running.
+- Record the chosen backend and initialization errors in diagnostics.
+- Provide explicit backend selection for controlled troubleshooting
+  where supported.
+- Do not mistake fallback success for proof that the preferred backend
+  worked.
+
+5. Treat Web and UWP as separate deployment profiles
+- Web has Emscripten compiler, browser activation and Web Audio
+  implementation constraints.
+- UWP has default-device and manifest capability restrictions.
+- Avoid forcing either profile through a desktop-only configuration.
+- Keep build presets, permissions/capabilities and runtime initialization
+  documented per target.
+
+6. Be deliberate with Android context and Java responsibilities
+- Account for the OpenSL ES one-active-context limitation.
+- Plan Java-side AAudio device enumeration if selecting non-default
+  devices is required.
+- Keep Java/native device identity handoff and lifecycle ownership
+  explicit.
+- Distinguish playback-only features from capture features so permission
+  requests are not unnecessarily broad.
+
+J. DOCUMENTATION LIMITATIONS AND FOLLOW-UP IMPLEMENTATION VERIFICATION
+----------------------------------------------------------------------
+
+Documentation observations and cautions:
+1. The table is a default fallback order, not a statement that all
+   backends are compiled for every target.
+2. The table is tied to the pinned v0.11.26 version and its stated
+   platform support; it must not be treated as a complete, timeless
+   platform compatibility matrix.
+3. iPadOS is not named separately in the table even though Core Audio is
+   listed for iOS; verify the actual target guards and supported build.
+4. PipeWire is not listed as a separate backend; do not claim native
+   PipeWire backend support based only on this section.
+5. UWP is described in a separate subsection but does not appear as a
+   separate row in the backend table; inspect the implementation path.
+6. The Null and Custom backend descriptions are only brief table labels;
+   their detailed semantics require separate source inspection.
+7. The Emscripten ScriptProcessorNode note is specifically about this
+   pinned version and may require re-evaluation before any future
+   library upgrade.
+8. The browser activation note is high-level; verify current behavior
+   for each supported browser and the exact device start/resume flow.
+9. Android's manifest permission reminder does not document the complete
+   runtime permission flow.
+10. The section does not define our engine's backend selection policy,
+    fallback logging, stream ownership or cross-platform diagnostics.
+
+Implementation verification checklist:
+1. Inspect ma_backend, ma_backend_vtable and all backend enum values.
+2. Inspect the backend initialization code to confirm the default
+   fallback order and how unavailable/disabled backends are filtered.
+3. Determine how explicit backend selection bypasses or interacts with
+   the default priority sequence.
+4. Inspect build macros and CMake/build-system options that enable or
+   disable each backend.
+5. Generate or inspect the actual enabled-backend list for each intended
+   target and architecture.
+6. Verify Windows backend guards and initialization paths for WASAPI,
+   DirectSound and WinMM.
+7. Inspect wasapi.noAutoConvertSRC declaration and confirm how it
+   changes WASAPI flags and miniaudio resampler usage.
+8. Verify low-latency shared-mode behavior with matching and mismatching
+   application/device sample rates, without assuming the documentation
+   covers every Windows configuration.
+9. Inspect Core Audio implementation and build conditions for macOS and
+   iOS-family targets, including the intended iPadOS build.
+10. Inspect PulseAudio and ALSA initialization, device enumeration,
+    fallback and failure reporting on Linux.
+11. Inspect JACK availability and whether its disabled platform list
+    matches the documented table.
+12. Inspect sndio, audio(4) and OSS build guards and platform selection
+    for each supported BSD.
+13. Verify the OpenBSD sndiod interaction and document any runtime
+    preconditions.
+14. Inspect Android OpenSL ES context ownership and prove the one-active-
+    context restriction in the actual implementation.
+15. Verify AAudio's device ID structure and how a Java-enumerated device
+    ID is passed through ma_device_init().
+16. Inspect Android backend sample-rate negotiation and determine when
+    backend-level resampling is preferred over miniaudio conversion.
+17. Verify Android manifest and runtime permission responsibilities for
+    capture in our app integration.
+18. Inspect the UWP compile-time selection and its relationship to the
+    backend enum/implementation.
+19. Verify UWP default-device-only behavior and Package.appxmanifest
+    capability requirements for capture.
+20. Inspect the Emscripten backend's actual use of ScriptProcessorNode
+    and identify its exact callback path and buffer behavior.
+21. Verify the Emscripten compiler flags accepted by the pinned build and
+    define a separate Web compiler configuration.
+22. Inspect creation, ownership and lifetime of the global JavaScript
+    "miniaudio" object.
+23. Verify how browser user activation interacts with context creation,
+    device start, suspend and resume.
+24. Inspect Custom backend vtable requirements and ownership/lifetime
+    contracts.
+25. Inspect Null backend semantics, including whether it is intended for
+    tests, silent processing, timing or another purpose.
+26. Record the actual selected backend and negotiated device properties
+    in a diagnostic test application for each platform.
+27. Test device initialization, start, stop, uninit, fallback and failure
+    paths on each target only at the appropriate project test stage.
+28. Keep source-level inspection and build-configuration verification
+    distinct from the later full Audio Engine runtime test phase.
+
+K. SECTION 15 CONCLUSION
+-----------------------
+
+- miniaudio supports multiple platform-specific backends and tries them
+  in documented priority order when no backend is explicitly selected.
+- Backends not usable for a target are excluded from that target's build.
+- The documented set spans Windows, Apple, BSD, Linux, Android, Web,
+  Custom and Null implementations.
+- Backend selection and behavior are not identical across platforms:
+  device enumeration, resampling, permissions, low-latency paths and
+  startup requirements vary.
+- WASAPI has a documented noAutoConvertSRC workaround for a particular
+  low-latency shared-mode sample-rate mismatch.
+- OpenSL ES has a documented one-active-ma_context limitation.
+- AAudio enumerates only default devices through the native backend in
+  the described implementation; Java-side enumeration can be used for
+  other devices.
+- Android capture requires the manifest permission, while the complete
+  runtime permission flow must be checked separately.
+- UWP supports only default playback/capture devices according to this
+  section and requires the Microphone manifest capability for capture.
+- The Emscripten backend has distinct compiler-flag restrictions, creates
+  a global JavaScript miniaudio object, uses ScriptProcessorNode in this
+  pinned version, and must account for browser user-activation policy.
+- The engine should isolate platform device I/O from game audio semantics
+  and should make backend selection and negotiated device properties
+  observable.
+- Section 15 is REVIEWED at the documentation level. No source code was
+  modified; implementation and per-platform build verification remain
+  open.
