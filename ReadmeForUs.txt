@@ -887,3 +887,303 @@ Workflow update:
 - Then inspect for additional risks not documented by the maintainer.
 - Finally classify findings as: documented fixed issue, documented limitation,
   currently reproduced defect, or unresolved question.
+
+
+======================================================================
+GITHUB ISSUE TRACKER INVESTIGATION — miniaudio v0.11.26
+======================================================================
+
+This is a separate evidence source from README.md, CHANGES.md and in-code
+documentation. The official upstream issue tracker contains user reports,
+reproduction programs, sanitizer traces, patches and maintainer responses
+that can identify defects in the exact release source.
+
+Upstream issue tracker:
+https://github.com/mackron/miniaudio/issues
+
+The following reports explicitly identify v0.11.26 or commit
+877ea4a7c2601c7b0f2a44e83dfac42e6470fea6. Status and content were checked
+on 2026-12-23. Issue reports are third-party reports unless the maintainer
+directly comments. We have not independently reproduced these reports yet.
+
+A. OPEN REPORTS RELEVANT TO THE PINNED RELEASE
+----------------------------------------------
+
+1. Issue #1234 — ARM short-enum atomic access / misalignment
+URL: https://github.com/mackron/miniaudio/issues/1234
+Status at review: OPEN
+Reported: 2026-12-22
+Affected version: 0.11.26
+Report:
+- ma_spatializer_set_positioning() and
+  ma_spatializer_set_attenuation_model() use 32-bit atomic functions on enum
+  members.
+- On targets using 1-byte enums (example: bare-metal ARM EABI with GCC
+  -fshort-enums), this can cause an unaligned atomic access/crash.
+- The 32-bit write may overwrite adjacent enum members.
+Maintainer response (mackron):
+- "The most logical solution is to just store them as uint32. Will address
+  this when I get back onto miniaudio."
+Classification:
+- Open source-level bug report with a maintainer response acknowledging a
+  likely fix direction.
+- Verify the exact struct field declarations and atomic calls in v0.11.26.
+- Reproduce with a compiler/target supporting short enums before patching.
+Priority: HIGH for portability; relevant to ARM targets.
+
+2. Issue #1223 — ma_device_stop early return and intermediary-buffer overflow
+URL: https://github.com/mackron/miniaudio/issues/1223
+Status at review: OPEN
+Reported: 2026-12-18
+Affected source: master at commit 877ea4a (v0.11.26), worker-thread backends
+Report:
+- A device can stop by itself and leave stopEvent signaled.
+- A later ma_device_stop() can consume the stale event and return before the
+  worker callback has actually completed.
+- Resetting intermediaryBufferLen concurrently can cause underflow/wrap and
+  a later out-of-bounds read from the intermediary buffer.
+Evidence in issue:
+- A custom-backend reproducer that does not require real audio hardware.
+- AddressSanitizer reports heap-buffer-overflow READ.
+- Follow-up comments discuss a compare-and-swap state transition and a loop
+  waiting for the stopped state. The reporter says the combined changes
+  passed repeated tests on Linux x86-64 with ASan/UBSan; not tested on other
+  platforms or real hardware.
+Classification:
+- High-severity concurrency/memory-safety report with a hardware-independent
+  reproducer. Not independently reproduced by our project yet.
+Priority: CRITICAL to investigate before using worker-thread Device I/O.
+
+3. Issue #1220 — AAudio stream reroute race during start/stop
+URL: https://github.com/mackron/miniaudio/issues/1220
+Status at review: OPEN
+Reported: 2026-12-16
+Affected version: 0.11.26, Android 12 / API 31 field reports
+Report:
+- Reroute job closes/reopens AAudio streams while holding rerouteLock.
+- ma_device_start__aaudio() and ma_device_stop__aaudio() access stream
+  pointers without taking that lock.
+- A resume can call waitForStateChange on a stream concurrently closed by
+  rerouting, producing a pure-virtual crash.
+- Reported on three devices; no standalone reproducer attached yet.
+Classification:
+- Platform-specific race report; needs source trace and Android reproduction.
+Priority: HIGH for Android.
+
+4. Issue #1217 — AudioUnit multi-stream output channel enumeration
+URL: https://github.com/mackron/miniaudio/issues/1217
+Status at review: OPEN
+Reported: 2026-12-13
+Affected version: 0.11.26
+Report:
+- Some Core Audio devices expose output channels as multiple streams.
+- The reported implementation appears to derive channel count from the first
+  stream, so a multi-channel device (example in report: ZOOM L-8) is exposed
+  as mono.
+- Reporter supplied a workaround patch using the device-side AudioUnit.
+Classification:
+- Device capability/enumeration report; verify Core Audio stream handling.
+Priority: MEDIUM/HIGH for macOS and multi-channel interfaces.
+
+5. Issue #1216 — libopus/libvorbis chained-file heap buffer overflows
+URL: https://github.com/mackron/miniaudio/issues/1216
+Status at review: OPEN
+Reported: 2026-12-13
+Affected version: 0.11.26 and dev at 65c1fd32
+Report:
+- Chained Ogg links may change channel count.
+- The libopus path may write beyond the output buffer when a later link has
+  more channels.
+- The libvorbis path may read beyond the channel pointer array when a later
+  link has fewer channels.
+- Reporter describes ASan reproductions for both mono-to-stereo Opus and
+  stereo-to-mono Vorbis, and supplies patches.
+Classification:
+- High-severity reports in optional extras/decoders, not necessarily in the
+  base decoder path. Must review these files when the extras/decoder batch is
+  obtained. Do not assume the core miniaudio.h decoder has this defect.
+Priority: CRITICAL for anyone including these optional decoder extensions.
+
+6. Issue #1213 — Linear resampler instability when sample rates are nearly equal
+URL: https://github.com/mackron/miniaudio/issues/1213
+Status at review: OPEN
+Reported: 2026-12-11
+Affected version: 0.11.26 and dev at 65c1fd3
+Report:
+- Example 48002 Hz to 48000 Hz, and 47999 Hz to 48000 Hz.
+- The low-pass cutoff approaches Nyquist; coefficient rounding may move a
+  biquad pole outside the unit circle.
+- Output grows rapidly and becomes infinity.
+- The reporter supplies a small reproducer and a patch clamping cutoff below
+  Nyquist, with before/after peak measurements.
+Classification:
+- Numerical stability report with reproducer and proposed patch.
+- Reproduce and evaluate filter stability and sound quality; do not apply the
+  patch without checking all rates, orders, formats and channel counts.
+Priority: HIGH.
+
+7. Issue #1209 — Wave64 malformed chunk causes extremely long CPU loop
+URL: https://github.com/mackron/miniaudio/issues/1209
+Status at review: OPEN
+Reported: 2026-12-09
+Affected version: 0.11.26 and dev at 65c1fd3
+Report:
+- A 35 KB Wave64 file with an unknown chunk size near 2^64 can make
+  ma_decoder_init_memory() perform billions of seek-forward iterations.
+- Reported duration is approximately 20 seconds in an optimized build and
+  longer under sanitizers.
+- No memory corruption is claimed; the issue is excessive CPU time / denial
+  of service potential when processing untrusted media.
+- The report identifies the WAV chunk-skip path and proposes bounds checks
+  against the known file size or remaining bytes.
+Classification:
+- Malformed-input robustness / algorithmic-complexity issue with a PoC.
+Priority: HIGH for any application loading untrusted or modded audio files.
+
+8. Issue #1206 — Intermittent Core Audio shutdown crash
+URL: https://github.com/mackron/miniaudio/issues/1206
+Status at review: OPEN
+Reported: 2026-12-03
+Affected version: 0.11.26 / macOS
+Report:
+- Playback works, but application shutdown intermittently crashes in the
+  node-processing path while Core Audio callback is active.
+- Stack includes ma_node_process_pcm_frames_internal,
+  ma_node_graph_read_pcm_frames, ma_engine_read_pcm_frames and Core Audio.
+Classification:
+- Shutdown/lifetime race report; needs a reproducer and teardown-order trace.
+Priority: HIGH for macOS and Engine/Node Graph use.
+
+9. Issue #1224 — -Wshadow warning in WAV decoder
+URL: https://github.com/mackron/miniaudio/issues/1224
+Status at review: OPEN
+Reported: 2026-12-19
+Affected version: 0.11.26
+Report:
+- A nested local declaration named fileSize shadows an earlier variable in
+  ma_dr_wav_init__internal().
+Classification:
+- Code-quality/compiler-warning issue, not currently reported as runtime bug.
+Priority: LOW/MEDIUM; relevant to strict warning policy.
+
+B. CLOSED REPORTS — CLOSURE DOES NOT ALWAYS MEAN FIXED
+------------------------------------------------------
+
+10. Issue #1204 — RF64/W64 huge frame-count heap buffer overflow
+URL: https://github.com/mackron/miniaudio/issues/1204
+Status at review: CLOSED
+Affected versions stated by reporter: 0.11.0 through 0.11.26 and dev.
+Report describes integer overflow while calculating decoded buffer size,
+followed by heap buffer overflow. The maintainer's visible comment says:
+"I'm no longer accepting AI generated bug reports."
+The issue was closed in that discussion. The closure is NOT evidence that the
+code defect was fixed. We must inspect the exact v0.11.26 source independently
+and decide whether the arithmetic issue remains.
+Priority: CRITICAL to inspect because the report describes memory corruption
+from crafted RF64/W64 metadata.
+
+11. Issue #1205 — Web Audio AudioWorklet capture reads absent channels
+URL: https://github.com/mackron/miniaudio/issues/1205
+Status at review: CLOSED
+Affected code: reported same code in 0.11.26 and dev.
+The report describes reading more channels than AudioWorklet input supplies,
+potentially reading uninitialized/adjacent stack data. The maintainer's
+comment says: "I'm not accepting AI generated bug reports."
+Closure does not establish a fix. Inspect the source and test only if the
+Web/Emscripten backend is within our target scope.
+
+12. Issue #1184 — Resource Manager job thread/cleanup on Engine init failure
+URL: https://github.com/mackron/miniaudio/issues/1184
+Status at review: CLOSED
+Affected version: 0.11.26.
+The report describes a resource-manager worker thread left alive and memory
+leaks when ma_engine_init() fails while starting its device, plus a related
+allocation leak when Resource Manager initialization itself fails.
+Maintainer response explicitly says: "This has been fixed in dev and dev-0.12."
+This is evidence of a fix in those branches, NOT proof that the tagged
+v0.11.26 release contains the fix. Compare the tagged source to the fix commit
+before deciding whether our pinned copy needs a patch.
+
+13. Issue #1185 — AAudio performanceProfile lost after reroute
+URL: https://github.com/mackron/miniaudio/issues/1185
+Status at review: CLOSED
+Affected version: 0.11.26.
+Maintainer says this was addressed in the dev branch. Treat as a possible
+release-vs-dev difference until the exact commit is identified and compared.
+
+14. Issue #1194 — WASAPI failed reroute leaves a started device with NULL client
+URL: https://github.com/mackron/miniaudio/issues/1194
+Status at review: CLOSED
+Report says the issue also exists in 0.11.26. Maintainer says it should be
+addressed in dev, and that dev-0.12 is unaffected. This does not prove the
+fix is in tagged v0.11.26. Identify and compare the relevant commit.
+
+15. Issue #1193 — FLAC seek division by zero / infinity-to-integer conversion
+URL: https://github.com/mackron/miniaudio/issues/1193
+Status at review: CLOSED
+Report identifies a division by zero yielding infinity and a subsequent
+out-of-range floating-point-to-unsigned-integer conversion in the FLAC
+binary-search seek path. The maintainer says it should be fixed in dev,
+dev-0.12 and upstream. Verify whether the fix commit is included in the
+exact v0.11.26 commit; do not infer from the issue's closed state alone.
+
+C. IMPORTANT LESSONS FROM THE ISSUE TRACKER
+-------------------------------------------
+
+1. CHANGES.md is not a complete inventory of reported defects. The issue
+   tracker contains release-specific reports that may post-date a release.
+2. Search issues by exact release version and exact commit SHA, not only by
+   feature name.
+3. For every report capture:
+   - issue number and URL;
+   - reported version and exact commit if supplied;
+   - environment and target backend;
+   - reproducibility and attached test evidence;
+   - maintainer response;
+   - issue closure reason;
+   - whether the proposed fix is included in our exact pinned source.
+4. Do not equate GitHub CLOSED with FIXED. A report may be closed as
+   unsupported, declined, stale, or fixed only in a later development branch.
+5. Do not equate an open third-party report with a proven defect in our build.
+   Trace the exact source and reproduce where possible.
+6. Keep internal reports factual and concise. The upstream maintainer has
+   explicitly asked contributors not to submit excessively detailed
+   AI-generated bug reports. Our internal engineering notes may be detailed
+   for our own use, but any external upstream report must follow maintainer
+   guidance and be authored responsibly.
+7. Issues in optional extras must be tracked separately from core-library
+   defects, and only become integration blockers if we choose to use those
+   extras.
+
+D. PRIORITY INVESTIGATION QUEUE
+-------------------------------
+P0:
+- #1223 worker-thread stop race / heap-buffer out-of-bounds read.
+- #1204 RF64/W64 frame-count arithmetic overflow (closed, but not confirmed
+  fixed in v0.11.26).
+- #1216 optional libopus/libvorbis chained-stream heap overflows if those
+  decoders are included.
+
+P1:
+- #1234 ARM short-enum atomic alignment/overwrite.
+- #1213 near-equal-rate linear resampler instability.
+- #1209 Wave64 huge-chunk CPU exhaustion.
+- #1220 AAudio reroute/start-stop race.
+- #1206 Core Audio shutdown crash.
+- #1184, #1185, #1194, #1193 compare later dev fixes against pinned release.
+
+P2:
+- #1217 Core Audio multi-stream channel enumeration.
+- #1224 strict -Wshadow warning.
+- #1205 Web Audio AudioWorklet capture bounds, if Web target is later included.
+
+No issue listed above has been independently reproduced by Carnivores Remastered
+in this review session. They are upstream reports with varying levels of
+evidence. They must be verified against the exact source before patching.
+
+Next action:
+- Continue the file-by-file source audit, but use these issue reports as
+  regression targets and trace each reported function/line to v0.11.26.
+- Start with #1223 and #1234 in core miniaudio.h, then investigate #1204
+  and #1209 in WAV/RF64/W64 parsing/resource allocation.
+- When extras/decoders are uploaded, inspect #1216 separately.
