@@ -1312,3 +1312,449 @@ Review methodology for this manual:
   VERIFICATION in the review log.
 - The manual has now been indexed by section and line range, but this does not
   mean every section has received a complete line-by-line technical review.
+
+======================================================================
+SECTION 1 REVIEW — INTRODUCTION, LOW LEVEL API, HIGH LEVEL API
+======================================================================
+
+Source:
+- Pinned source: miniaudio v0.11.26
+- File: Miniaudio Library- Source Code/miniaudio.h
+- Upstream source: https://github.com/mackron/miniaudio/blob/0.11.26/miniaudio.h#L13-L451
+- Reviewed documentation ranges:
+  - 1. Introduction: approximately lines 13-37
+  - 1.1 Low Level API: approximately lines 39-275
+  - 1.2 High Level API: approximately lines 277-451
+
+Review status:
+- Documentation review: REVIEWED.
+- Implementation trace: NOT STARTED. The points below are documented contracts and design observations, not independent claims that the implementation has already been audited.
+- No source code has been modified.
+
+A. SECTION 1 — INTRODUCTION: LIBRARY MODEL AND OBJECT LIFETIMES
+----------------------------------------------------------------
+
+1. Integration model
+- The documented simple integration is to include miniaudio.h and compile
+  miniaudio.c as part of the application.
+- Alternatively, miniaudio can be built and linked as a separate library.
+- ABI compatibility is NOT guaranteed between versions, including bug-fix
+  releases. This warning is especially important for shared-library builds.
+- Engineering implication for Carnivores Remastered:
+  - Pin the exact upstream revision used by our build.
+  - Prefer rebuilding the library and all dependent code together rather than
+    assuming binary compatibility across miniaudio versions.
+  - If we ever use a shared-library boundary, version and test that boundary
+    explicitly. Do not silently replace a shared miniaudio binary with a
+    different release.
+  - The current investigation baseline remains v0.11.26 / commit
+    877ea4a7c2601c7b0f2a44e83dfac42e6470fea6.
+
+2. Two API levels
+- Low Level API: intended for applications that perform their own mixing and
+  need a lightweight interface to an underlying audio device.
+- High Level API: intended for applications that need more complex mixing
+  and effects and want resource management, a node graph and an engine.
+- Engineering implication:
+  - These are alternative levels of abstraction over the device path, not
+    two names for the same API.
+  - We should not assume that using miniaudio's high-level engine is
+    mandatory in order to use miniaudio's device/backend functionality.
+  - Keep the decision to use ma_engine, or instead build our own mixer and
+    processing architecture over the low-level device interface, open until
+    the later Engine, Resource Management and Node Graph sections have been
+    reviewed in detail.
+  - Our game-specific acoustic simulation must remain an engine-level system;
+    the presence of a convenient audio API does not by itself provide the
+    gameplay/world simulation we intend to implement.
+
+3. Transparent structures and memory ownership
+- miniaudio objects are transparent C structures, not opaque handles.
+- The application must allocate storage for each object.
+- The object's address must remain unchanged during its lifetime.
+- Objects must not be copied after initialization. A copied initialized
+  structure is not a supported way to duplicate an object.
+- Stack allocation is only valid when the object's lifetime is fully
+  contained within that stack scope. Returning from the function invalidates
+  such an object.
+- Heap allocation is possible when a longer or dynamically managed lifetime
+  is needed.
+- The same address-stability concern is explicitly repeated for ma_context:
+  miniaudio tracks a context by its pointer.
+- Engineering implications:
+  - Define explicit ownership and lifetime rules for contexts, devices,
+    engines, sounds, resource managers and graph nodes.
+  - Do not place initialized objects in containers or structures that may
+    relocate them (for example, a growing array that moves its elements).
+  - Avoid copying initialized miniaudio structures through assignment,
+    memcpy, return-by-value or similar operations.
+  - Any wrapper/adapter we write must preserve the address of the contained
+    miniaudio object until its uninitialization is complete.
+  - Object lifetime and ownership should be documented per subsystem rather
+    than left to incidental call order.
+- The manual's stack examples are illustrative; they are not permission to
+  let an initialized object outlive the function-local storage that contains
+  it.
+
+4. Config/init pattern
+- The library consistently uses a configuration-then-initialization pattern:
+  create/fill a config object, then pass it to an init function.
+- Config initialization functions set logical defaults and allow new config
+  members to be added without requiring the application to manually
+  initialize every field.
+- The config object itself may be stack-allocated and does not need to remain
+  alive after the corresponding initialization call completes.
+- Engineering implications:
+  - Always call the matching config initializer (for example,
+    ma_device_config_init() or ma_engine_config_init()) before overriding
+    selected fields.
+  - Do not zero-initialize a config manually as a substitute for its
+    documented initializer.
+  - Distinguish the short-lived config object's lifetime from the longer
+    lifetime of the initialized object.
+  - During later source review, verify that every config structure and init
+    pair follows this pattern and identify exceptions, if any.
+
+B. SECTION 1.1 — LOW LEVEL API
+-------------------------------
+
+1. Purpose and supported device modes
+- The low-level interface exposes raw audio data associated with a device.
+- The documented modes are playback, capture, full-duplex and loopback.
+- The manual explicitly says loopback is WASAPI-only.
+- A device represents the selected physical input/output endpoint. The
+  application supplies a callback and miniaudio asynchronously delivers
+  audio data to or from that callback.
+- Device configuration can select the data format, channel count, internal
+  buffer settings and physical device ID.
+- This section is introductory; exact backend-specific behavior and the
+  complete configuration fields must be reviewed in their later sections.
+
+2. Callback contract and data layout
+- The callback receives:
+  - pOutput: output data buffer when the mode requires playback;
+  - pInput: input data buffer when the mode requires capture;
+  - frameCount: the number of audio frames available for this callback;
+  - pDevice: the device object, through which pUserData can be accessed.
+- Never process more than frameCount frames.
+- A frame is one sample for every channel. For stereo, one frame contains
+  the left and right samples.
+- Multi-channel data delivered by this device callback is interleaved:
+  samples belonging to each frame are adjacent in memory.
+- Device callback data layout must therefore be interpreted using the
+  configured channel count and sample format; frameCount is not a count of
+  individual scalar samples.
+- Device modes and buffer responsibilities:
+  - Playback: write pOutput; do not use pInput.
+  - Capture: read pInput; leave pOutput untouched. The manual says pOutput
+    is NULL for capture-only mode.
+  - Duplex: read pInput and write pOutput.
+  - Loopback: read pInput and leave pOutput untouched.
+- The playback/capture format and channel count are configured separately.
+  In full-duplex mode this allows, for example, mono capture and stereo
+  playback.
+- The manual states that the sample rate must be the same for playback and
+  capture in a full-duplex configuration.
+- If playback and capture use different data formats in full-duplex mode,
+  the application must convert the data itself; miniaudio provides
+  conversion functions discussed later in the manual.
+- Engineering implications:
+  - Keep an explicit distinction between frames, channels and scalar
+    samples throughout our audio code.
+  - Do not assume planar data from the low-level device callback.
+  - Do not assume input and output channel counts or formats are identical
+    in duplex mode.
+  - Any input-to-output bridge must handle format/channel conversion
+    deliberately and must respect frame counts and each side's layout.
+  - Verify the exact format-conversion and channel-conversion APIs in
+    Section 10 before implementing a duplex bridge.
+
+3. Device sample formats
+- The introductory table lists native-endian formats:
+  - ma_format_f32: 32-bit floating point, documented nominal range [-1, 1].
+  - ma_format_s16: signed 16-bit integer.
+  - ma_format_s24: tightly packed signed 24-bit integer.
+  - ma_format_s32: signed 32-bit integer.
+  - ma_format_u8: unsigned 8-bit integer.
+- The device channel count cannot exceed MA_MAX_CHANNELS.
+- Sample rate is normally 44100 or 48000 Hz, but the manual permits other
+  values and recommends staying within 8000 to 384000 Hz.
+- Leaving format, channel count and/or sample rate at their default values
+  requests the device's native configuration. The manual identifies this as
+  useful for avoiding miniaudio's automatic data-conversion overhead.
+- The ranges and recommendation above are documentation guidance; do not
+  treat the recommended sample-rate interval as proof of a hard validation
+  limit without checking implementation.
+- Engineering implications:
+  - Keep sample format and sample rate explicit in our internal audio
+    format model.
+  - Do not infer that every device supports every requested format/rate.
+  - Compare the cost and behavior of native device format versus a fixed
+    engine mixing format. This is a later architectural decision, not one to
+    settle from this introduction alone.
+  - Keep native-endian interpretation and the packed 24-bit representation
+    in mind when reviewing conversion, memory sizing and serialization code.
+
+4. Device configuration and lifecycle
+- Initialize device configs with ma_device_config_init().
+- ma_device_init() returns a result code; success is MA_SUCCESS.
+- A successfully initialized device begins in the stopped state.
+- Use ma_device_start() to start it; ma_device_stop() stops it; starting it
+  again resumes it.
+- ma_device_uninit() also stops the device.
+- Device type is selected through ma_device_config_init() and determines
+  which callback buffers are valid.
+- pUserData is assigned through the config and is available through
+  pDevice->pUserData; it is not a separate callback argument.
+- Critical callback restriction: never call any of the following from the
+  device callback:
+    ma_device_init()
+    ma_device_init_ex()
+    ma_device_uninit()
+    ma_device_start()
+    ma_device_stop()
+- The manual explicitly warns that calling these from the callback can
+  deadlock. It recommends setting a variable or signaling an event and
+  handling the requested operation from another thread.
+- The manual also warns that additional callback restrictions arise from
+  real-time processing requirements, but leaves those details outside this
+  introductory explanation.
+- Engineering implications:
+  - The callback must not own device lifecycle management.
+  - Route start/stop/reinitialization requests through a control path outside
+    the callback.
+  - Establish a documented callback-safety policy for our code. Blocking
+    operations, file I/O, allocation, waits and ordinary logging should be
+    investigated and treated conservatively in real-time code; this is our
+    engineering policy to verify, not an exhaustive list quoted from this
+    particular paragraph.
+  - Review callback thread-safety and real-time guidance in the later
+    Thread Safety section before finalizing synchronization primitives.
+
+5. Device selection and context
+- If no physical device ID is supplied, the default OS device is used.
+- To choose a particular device, first enumerate devices and pass the
+  selected ma_device_info.id into the playback and/or capture config.
+- ma_context is the abstraction above individual devices. The manual
+  describes one context to many devices.
+- A context represents the backend at a global level and is used for tasks
+  outside one device, especially runtime linking to backend libraries,
+  backend initialization and device enumeration.
+- ma_context_init() accepts:
+  - an optional array of ma_backend values to override the default backend
+    priority;
+  - the number of backend values in that array;
+  - an optional ma_context_config for logging, custom allocation callbacks,
+    user data and backend-specific configuration;
+  - the context object whose storage is supplied by the application.
+- If no backend array is supplied, miniaudio's default backend priority is
+  used.
+- ma_context_get_devices() is the simpler enumeration API;
+  ma_context_enumerate_devices() is the callback-based alternative.
+- ma_context_get_devices() returns pointers to internally managed arrays
+  of ma_device_info and counts. The manual explicitly says not to free the
+  returned arrays.
+- ma_device_info contains a device ID and a display name.
+- When an application has initialized its own context, it must pass that
+  context to ma_device_init(). Passing NULL causes miniaudio to create a
+  context internally instead.
+- The context's address must remain stable because it is tracked by pointer.
+- The example uninitializes the device before uninitializing the context.
+- Engineering implications:
+  - Prefer an explicitly owned context where we need backend selection,
+    enumeration, custom callbacks or coordinated multiple devices.
+  - Track whether a device uses our context or an internally created
+    context; do not accidentally mix the two ownership models.
+  - Keep context storage at a stable address.
+  - Do not free the device-info arrays returned by miniaudio.
+  - Follow the demonstrated teardown order: uninitialize devices before
+    uninitializing their context. Verify exact lifetime rules in the
+    implementation and later context/device documentation.
+  - Backend choice and fallback priority belong in a deliberate platform
+    configuration policy rather than being accidental behavior.
+
+C. SECTION 1.2 — HIGH LEVEL API
+--------------------------------
+
+1. Three high-level building blocks
+- Resource Manager (ma_resource_manager):
+  - loads sounds fully into memory or streams them;
+  - performs reference counting to avoid loading the same sound multiple
+    times unnecessarily.
+- Node Graph (ma_node_graph):
+  - connects nodes from outputs to inputs;
+  - each node may implement an effect;
+  - chaining nodes enables mixing and effect-processing pipelines.
+- Engine (ma_engine):
+  - wraps the Resource Manager and Node Graph into a simpler high-level API.
+- Engineering implications:
+  - Resource loading, graph processing and the engine facade are distinct
+    responsibilities even when the high-level API bundles them.
+  - We should preserve these conceptual boundaries in our own architecture.
+  - Later sections must be examined for thread ownership, loading behavior,
+    graph timing, locking and object lifetime before selecting which
+    components to reuse.
+
+2. ma_engine initialization and composition
+- ma_engine_init(NULL, &engine) creates an engine using default configuration.
+- In the documented default path, the engine initializes an internal device
+  and an internal resource manager.
+- The device is accessible through ma_engine_get_device().
+- The resource manager is accessible through
+  ma_engine_get_resource_manager().
+- The engine itself is a node graph (ma_node_graph); graph APIs can be used
+  with the appropriate cast, or through ma_engine_get_node_graph().
+- A custom ma_engine_config is initialized with ma_engine_config_init().
+- A custom resource manager can be supplied through
+  engineConfig.pResourceManager. This permits multiple engines to share one
+  resource manager, according to the manual.
+- ma_engine_uninit() must be called when the engine is no longer needed.
+- The manual's default engine is started after initialization, though no
+  sound is playing until a sound is initialized/played.
+- Engineering implications:
+  - ma_engine is not merely a collection of sound helper functions; it
+    owns or references a device, resource manager and node graph.
+  - Reusing ma_engine therefore also means accepting and auditing its
+    lifecycle and ownership interactions.
+  - Sharing one resource manager across engines is documented, but its
+    synchronization and lifetime constraints must be reviewed in Sections 6
+    and 7 before relying on that topology.
+  - The default engine device behavior is not automatically suitable for an
+    architecture in which a separate platform backend adapter owns device
+    lifetime. Keep this as an explicit integration decision.
+
+3. ma_sound instances and playback behavior
+- ma_engine_play_sound() is the simplest and least flexible way to play a
+  sound. The manual calls this an "inline" sound: it plays once and then
+  places the internal sound object up for recycling.
+- For more control, initialize a ma_sound with ma_sound_init_from_file()
+  and explicitly start it with ma_sound_start().
+- Each ma_sound represents one playback instance. To play the same file
+  simultaneously more than once, create a separate ma_sound for each
+  instance.
+- Uninitialize a sound with ma_sound_uninit().
+- Sounds are not started by default.
+- ma_sound_stop() does not rewind the sound. Use
+  ma_sound_seek_to_pcm_frame(&sound, 0) to return to the beginning.
+- Sound start/stop can be scheduled in PCM frames or milliseconds using
+  the four documented start/stop-time APIs.
+- Scheduling is based on the engine's absolute timer:
+  ma_engine_get_time_in_pcm_frames() retrieves the current global frame
+  time; ma_engine_set_time_in_pcm_frames() can change it for synchronization.
+- A scheduled start still requires ma_sound_start() to be called.
+- Engineering implications:
+  - Separate an asset/resource from a playback instance in our own data
+    model. One shared asset may have many independently controlled voices.
+  - Avoid treating ma_engine_play_sound() as a persistent voice handle.
+  - Our own event scheduler may need deterministic time semantics; compare
+    the engine's global frame clock with the game's simulation clock before
+    connecting them.
+  - Stop, pause, rewind and restart must remain separate operations in our
+    engine model.
+
+4. Loading, decoding and asynchronous behavior
+- In the described default ma_sound_init_from_file() path, the file is
+  synchronously loaded fully into memory without decoding first.
+- Without MA_SOUND_FLAG_DECODE, decoding occurs dynamically at mixing time.
+  The manual warns that this may be too expensive on the audio thread.
+- MA_SOUND_FLAG_DECODE causes the sound to be decoded before it is stored
+  in memory. The manual identifies doing this during a loading stage as a
+  way to pay the decode cost earlier.
+- MA_SOUND_FLAG_ASYNC makes initialization return quickly. Playback does
+  not begin until some audio has been decoded.
+- Engineering implications:
+  - Loading, decoding and mixing are separate costs and should be measured
+    and scheduled deliberately.
+  - Do not assume that "loaded" means "decoded".
+  - Avoid unplanned decoding work in the real-time mixing callback.
+  - We need to compare fully decoded assets, streamed assets and asynchronous
+    loading against our game asset sizes, memory budgets and expected voice
+    counts when Section 6 is reviewed.
+  - Verify interactions between the ASYNC and DECODE flags in the relevant
+    implementation before depending on any particular combination.
+
+5. Sound groups, effects and controls
+- A sound group organizes sounds and has its own effect processing and
+  volume control. The manual gives SFX, voice and music as example groups.
+- ma_sound_group_init() and ma_sound_group_init_ex() initialize groups.
+- Sounds and groups are nodes in the engine's node graph and can connect to
+  effect nodes.
+- Volume can be set with ma_sound_set_volume(); decibel values can be
+  converted to linear values with ma_volume_db_to_linear().
+- Panning and pitch are supported through ma_sound_set_pan() and
+  ma_sound_set_pitch().
+- MA_SOUND_FLAG_NO_PITCH can be used when pitch will never be changed
+  directly or through Doppler, as an optimization.
+- Sounds and groups have spatialization enabled by default.
+- MA_SOUND_FLAG_NO_SPATIALIZATION disables spatialization for a sound.
+- The documented spatialization features are:
+  - sound/listener positioning and orientation with cones;
+  - attenuation models: none, inverse, linear and exponential;
+  - Doppler effect.
+- The manual says HRTF and environmental occlusion are not supported in
+  this release, although upstream lists them as planned.
+- The manual also documents fade control through
+  ma_sound_set_fade_in_pcm_frames(), and status/query functions:
+  ma_sound_is_playing(), ma_sound_at_end(), ma_sound_set_looping() and
+  ma_sound_is_looping().
+- Engineering implications:
+  - Sound categories/groups are useful organizational and control concepts,
+    but the game's categories and reaction system may require a richer
+    model than volume groups alone.
+  - miniaudio's documented spatialization is basic and does not constitute
+    the planned world/terrain acoustic propagation model.
+  - Do not assume support here for HRTF, geometry-aware occlusion,
+    environment transmission, diffraction, reverberant spaces or the
+    detailed acoustic-region simulation planned for Carnivores Remastered.
+    Those capabilities need separate research and/or our own systems.
+  - Disabling pitch or spatialization is a per-sound optimization only when
+    the relevant feature is genuinely unnecessary.
+  - Verify fade semantics, spatialization calculations and group/node
+    routing in Sections 5 and 7 before designing adapters around them.
+
+D. DOCUMENTATION EXAMPLE OBSERVATION
+-------------------------------------
+- The scheduled-start code example near the end of Section 1.2 appears to
+  omit one closing ')' in the ma_sound_set_start_time_in_pcm_frames() call.
+- This appears to be a documentation-snippet syntax issue, not evidence of
+  an implementation defect.
+- If we reuse that snippet, correct the parenthesis and compile the example.
+  Do not alter upstream code on the basis of this observation.
+
+E. FOLLOW-UP VERIFICATION ITEMS
+--------------------------------
+These are deliberately left open until the relevant sections and source
+implementation are reviewed:
+
+1. Trace object init/uninit functions and verify the no-copy/address-stability
+   requirement for each object type we may use.
+2. Verify context/device ownership, multiple-device lifetime and teardown.
+3. Inspect callback execution/threading and all real-time restrictions.
+4. Inspect the exact behavior of default/native format negotiation and
+   automatic conversion.
+5. Inspect full-duplex conversion requirements and APIs in Section 10.
+6. Inspect ma_engine device ownership and the consequences of using a custom
+   resource manager.
+7. Inspect Resource Manager loading, reference counting, async jobs, streaming
+   and synchronization in Section 6.
+8. Inspect node graph routing, timing, locking and processing in Section 7.
+9. Inspect the exact supported spatialization and effect behavior in the
+   implementation; do not treat the simple introductory model as our final
+   acoustic design.
+10. Verify the scheduled-start documentation example if it is ever used.
+11. Compare the low-level device path and high-level engine path against our
+    intended platform-backend adapter architecture before selecting an
+    integration strategy.
+
+Section 1 conclusion:
+- miniaudio can provide both a low-level device interface and a high-level
+  playback/mixing framework.
+- The most important design constraints introduced here are object lifetime
+  and stable addresses, config/init discipline, asynchronous callback
+  processing, strict device-lifecycle separation from the callback, and the
+  distinction between resource assets and playback instances.
+- Its built-in spatialization is deliberately much narrower than the
+  world-aware acoustic simulation intended for Carnivores Remastered.
+- Section 1 is REVIEWED at the documentation level. The implementation
+  verification items above remain open; no code changes or fixes have been
+  made during this review.
