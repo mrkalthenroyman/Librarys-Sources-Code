@@ -7046,3 +7046,406 @@ M. SECTION 11 CONCLUSION
 - Section 11 is REVIEWED at the documentation level. Coefficient
   verification, frequency-response testing, stability testing and
   implementation tracing remain open; no source code was modified.
+
+
+======================================================================
+SECTION 12 — WAVEFORM AND NOISE GENERATION
+Status: REVIEWED (documentation level)
+======================================================================
+
+Source location:
+miniaudio.h, section 12, approximately lines 3339–3436 in the pinned
+v0.11.26 header.
+
+A. SECTION OVERVIEW
+-------------------
+
+This section documents two separate procedural PCM generators:
+
+1. ma_waveform:
+   - Generates sine, square, triangle and sawtooth waveforms.
+   - Exposes runtime setters for amplitude, frequency, waveform type and
+     sample rate.
+
+2. ma_noise:
+   - Generates white, pink and Brownian noise.
+   - Uses a simple LCG pseudo-random number generator.
+   - Accepts a configurable seed, including a documented default behavior
+     when the supplied seed is zero.
+   - Exposes runtime setters for amplitude and seed.
+   - Can generate independent channel values or duplicate the same random
+     value across channels.
+
+These APIs generate signal material. They do not, by themselves, implement
+sound assets, musical composition, envelopes, modulation systems, acoustic
+propagation, environmental simulation or game-world event logic.
+
+B. 12.1 — WAVEFORM GENERATION (ma_waveform)
+-------------------------------------------
+
+1. Supported signal types
+- The manual lists four waveform types:
+  - ma_waveform_type_sine
+  - ma_waveform_type_square
+  - ma_waveform_type_triangle
+  - ma_waveform_type_sawtooth
+- The API is initialized through ma_waveform_config_init(), then
+  ma_waveform_init().
+- PCM generation is requested through
+  ma_waveform_read_pcm_frames().
+
+2. Configuration parameters
+The documented configuration initializer receives:
+- PCM sample format;
+- channel count;
+- sample rate;
+- waveform type;
+- amplitude;
+- frequency.
+
+The section's example uses FORMAT, CHANNELS, SAMPLE_RATE, amplitude and
+frequency as placeholders. It does not state a universal supported-format
+list, valid amplitude range, valid frequency range, maximum channel count
+or behavior for invalid combinations. These must be inspected in the
+declarations and implementation before relying on them.
+
+3. Runtime parameter changes
+The manual explicitly documents these runtime setters:
+- ma_waveform_set_amplitude()
+- ma_waveform_set_frequency()
+- ma_waveform_set_type()
+- ma_waveform_set_sample_rate()
+
+This means the documented API is not limited to an immutable waveform
+configuration established at initialization. However, the documentation
+does not specify whether these setters are thread-safe, safe to call
+concurrently with frame generation, allocation-free, lock-free or free
+from audible discontinuities.
+
+Engineering implications:
+- Treat runtime changes as controlled parameter updates, not as proof that
+  arbitrary cross-thread updates are safe.
+- Inspect the implementation to determine whether each setter changes only
+  scalar state, recalculates internal values, resets phase/state, allocates
+  memory or takes locks.
+- Determine whether a sudden frequency, sample-rate or waveform-type
+  change can create a discontinuity or click.
+- If smooth transitions are required, design an explicit parameter
+  interpolation/crossfade policy in our own engine rather than assuming the
+  setter provides smoothing.
+- The generator's sample format, channel layout and initialization
+  lifetime must be understood before it is integrated into a processing
+  graph.
+
+4. Negative amplitude and waveform inversion
+- The manual states that setting amplitude to a negative value inverts the
+  waveform.
+- It gives the sawtooth ramp direction as an example: negative amplitude
+  can be used to select a positive or negative ramp.
+- Do not silently clamp negative amplitude to zero in an adapter; doing so
+  would discard a documented behavior.
+- Verify the exact amplitude arithmetic and numeric limits in the source.
+- Verify whether negative amplitude is treated identically for all four
+  waveform types and all output formats.
+
+5. What the documentation does not establish
+The short section does not explain:
+- phase initialization or phase-continuity guarantees;
+- frequency precision and allowed limits;
+- whether a waveform setter resets or preserves phase;
+- whether output is normalized or how amplitude maps to integer PCM;
+- aliasing behavior for high frequencies;
+- waveform-specific harmonics or band-limiting;
+- thread-safety and real-time guarantees;
+- whether multiple generators can share internal state (do not assume
+  that they can).
+
+These are implementation-review items, not confirmed defects.
+
+C. 12.2 — NOISE GENERATION (ma_noise)
+-------------------------------------
+
+1. Supported noise types
+The manual lists:
+- ma_noise_type_white
+- ma_noise_type_pink
+- ma_noise_type_brownian
+
+The API is initialized through ma_noise_config_init(), then ma_noise_init().
+PCM generation is requested through ma_noise_read_pcm_frames().
+
+The documentation names the three noise categories but does not explain
+their spectral slopes, filtering method, statistical distribution,
+normalization, frequency range or power characteristics. We must not
+assume the exact algorithm merely from the category names.
+
+2. Configuration parameters
+The documented initializer receives:
+- PCM sample format;
+- channel count;
+- noise type;
+- random seed;
+- amplitude.
+
+The documentation example sets duplicateChannels separately through the
+configuration structure. It does not specify the full valid ranges or
+supported PCM formats in this section.
+
+3. Pseudo-random generator and seed
+- The manual says the noise API uses a simple LCG (linear congruential
+  generator) for pseudo-random number generation.
+- A custom seed is supported.
+- A custom seed is specifically useful for reproducible automated tests.
+- Supplying seed zero selects MA_DEFAULT_LCG_SEED.
+- Runtime changes are documented for amplitude and seed through:
+  - ma_noise_set_amplitude()
+  - ma_noise_set_seed()
+
+Engineering implications:
+- Use an explicit nonzero seed in tests that need a known initial
+  pseudo-random sequence.
+- Record the seed alongside test parameters so that a generated test
+  signal can be reproduced.
+- Do not assume that matching seeds alone guarantee bit-identical output
+  across library versions, architectures, formats, channel counts,
+  generation call sizes or changes to the implementation. Verify the
+  precise sequence contract before using it for deterministic replay,
+  synchronization or network simulation.
+- Inspect the LCG constants, integer widths, overflow behavior and
+  conversion from generated integers to PCM values.
+- Inspect what ma_noise_set_seed() does to the current generator state:
+  whether it restarts the sequence immediately, changes only a seed field,
+  or affects each channel's generator in a particular way.
+- Do not treat this simple LCG as a cryptographic or security-grade
+  random-number generator. The section only documents it as a basic
+  procedural noise source.
+
+4. Channel behavior and duplicateChannels
+- By default, the noise API uses different random values for different
+  channels.
+- The manual's example describes the left and right channels of a stereo
+  stream receiving different values.
+- Setting config.duplicateChannels = MA_TRUE makes each channel use the
+  same random value instead.
+- This is a meaningful signal-layout option: the default produces
+  channel-specific random material, whereas duplicateChannels requests
+  shared per-channel values as documented.
+- The manual does not detail whether generator state is maintained
+  independently per channel, how the channel sequences are advanced, or
+  whether duplication is implemented by generating once and copying.
+  Inspect the implementation before depending on exact sequence alignment.
+
+Engineering implications:
+- Preserve duplicateChannels as an explicit configuration choice in any
+  wrapper or serialized generator profile.
+- Do not force all noise generators into independent-channel mode.
+- Test mono, stereo and multichannel outputs separately.
+- Verify whether changing channel count is possible only through
+  reinitialization and how per-channel state is established.
+- For stereo or spatial sound design, decide intentionally whether
+  independent channel noise or duplicated channel noise matches the
+  desired effect; neither mode is universally correct.
+
+5. Runtime setters and limitations
+- The manual documents runtime changes to amplitude and seed.
+- It does not document a runtime noise-type setter in this section.
+- Do not assume that the noise type can be changed on an initialized
+  generator without reinitialization; search the declarations and
+  implementation for the exact API.
+- As with waveform setters, thread safety, allocation behavior, locking,
+  state-reset behavior and audible transition behavior are not specified
+  by this documentation section.
+
+D. COMPARISON OF THE TWO GENERATORS
+-----------------------------------
+
+ma_waveform:
+- Deterministic mathematical signal shape selected from four listed types.
+- Has explicit frequency and sample-rate configuration.
+- Runtime setters cover amplitude, frequency, type and sample rate.
+- Negative amplitude is a documented inversion mechanism.
+
+ma_noise:
+- Pseudo-random signal generation using an LCG.
+- Supports white, pink and Brownian noise categories.
+- Uses a seed, with a defined default when the seed is zero.
+- Runtime setters documented for amplitude and seed.
+- Has an explicit option for duplicated versus differing channel values.
+
+Important distinction:
+- The documented waveform API exposes frequency directly.
+- The noise API's documented configuration does not expose a frequency
+  parameter; do not invent one in our abstraction unless a separate
+  processing stage or verified library capability supplies it.
+- The documentation describes a runtime waveform-type setter but does not
+  describe a corresponding runtime noise-type setter.
+- Do not force both generators into an identical configuration model when
+  their documented controls differ.
+
+E. ENGINEERING APPLICATIONS IN CARNIVORES REMASTERED
+----------------------------------------------------
+
+The following are possible uses to evaluate, not features that miniaudio
+automatically provides:
+
+Waveform generation:
+- Generating simple oscillator signals for test tones and signal-path
+  diagnostics.
+- Producing basic synthetic tones or tonal components for procedural
+  effects.
+- Supplying a controllable source to test filters, converters, resamplers,
+  mixers and output backends.
+- Creating a base signal that our own synthesis layer may combine with
+  envelopes, modulation, filtering or other components.
+
+Noise generation:
+- Producing controlled noise signals for DSP tests and diagnostics.
+- Providing raw noise material for experiments with wind-like, hiss-like,
+  rumble-like or other designed sound effects, subject to additional
+  processing and listening tests.
+- Comparing independent-channel and duplicated-channel behavior.
+- Generating reproducible input for automated signal-processing tests.
+
+Architectural boundaries:
+- These are low-level signal generators, not complete sound-design tools.
+- A generator does not decide when an in-world sound event occurs.
+- A generator does not model a creature, weapon, terrain material, cave,
+  tunnel, weather event or acoustic region.
+- It does not provide a game-specific amplitude envelope, modulation
+  system, event scheduler, spatial position or propagation path by virtue
+  of the features documented here.
+- Our engine should own game semantics and expose generator controls
+  through a higher-level data-driven model.
+- Any future use for ambient or environmental effects must be evaluated
+  for its perceptual realism; raw white, pink or Brownian noise is not by
+  itself a realistic environmental recording or complete sound effect.
+
+F. IMPLEMENTATION AND REAL-TIME DESIGN RECOMMENDATIONS
+------------------------------------------------------
+
+1. Keep generators as reusable primitives
+- Keep signal generation separate from game-world event logic.
+- A higher-level procedural sound system can compose generators with
+  envelopes, filters, modulation and spatial processing.
+- Avoid embedding game-specific branching into the low-level generator
+  implementation.
+
+2. Preserve configuration explicitly
+- Store waveform type, format, channel count, sample rate, amplitude and
+  frequency as applicable to waveform profiles.
+- Store noise type, format, channel count, seed, amplitude and
+  duplicateChannels as applicable to noise profiles.
+- Do not store unsupported or irrelevant fields in a way that suggests
+  the underlying API honors them.
+
+3. Define state ownership
+- Treat each active generator as stateful until implementation review
+  proves otherwise.
+- Give independently evolving sounds separate generator state.
+- Do not concurrently read from or mutate a shared generator without a
+  verified synchronization/ownership design.
+- Apply the general miniaudio object-lifetime rule established earlier:
+  keep initialized objects at stable addresses and do not copy or move
+  them as ordinary values.
+
+4. Separate control updates from audio generation
+- Determine which thread owns each generator.
+- If control/game threads need to change parameters while the audio thread
+  generates frames, use a defined command or parameter-publication
+  mechanism.
+- Do not infer that the setter functions are thread-safe simply because
+  they are named "set".
+- Avoid unbounded work, waits, file access or memory allocation in the
+  real-time frame-generation path unless implementation inspection proves
+  the operation is appropriate.
+
+5. Make deterministic tests precise
+- Use explicit seeds rather than relying on seed zero when a test requires
+  a known sequence.
+- Record the initial configuration and the exact frame-read pattern.
+- Compare generated samples and statistical properties, not only whether
+  the function returned successfully.
+- Verify whether reproducibility holds across separate runs, supported
+  architectures, compiler configurations and pinned library revisions.
+- Keep generator tests separate from the future full Audio Engine tests;
+  source-level and isolated utility checks can be planned according to
+  the project's testing policy.
+
+6. Evaluate quality and numerical behavior
+- Inspect waveform phase progression, frequency accuracy and aliasing.
+- Inspect the spectral characteristics and statistical distribution of
+  each noise type.
+- Check amplitude scaling, clipping, integer conversion and behavior at
+  extreme parameter values.
+- Test channel duplication and independence with sample-level comparisons.
+- Measure CPU cost for realistic channel counts and frame block sizes.
+
+G. FOLLOW-UP IMPLEMENTATION VERIFICATION
+----------------------------------------
+
+1. Inspect declarations and configuration structures for ma_waveform and
+   ma_noise, including exact field types and initializer behavior.
+2. Verify accepted PCM formats, channel counts and all configuration
+   validation rules for both generators.
+3. Trace ma_waveform_init(), ma_waveform_read_pcm_frames() and uninitialization
+   to understand allocation, ownership and object-state behavior.
+4. Trace the waveform phase accumulator and frequency-to-phase calculation.
+5. Verify waveform amplitude scaling, output ranges, clipping and behavior
+   for negative and extreme amplitudes.
+6. Verify the exact generated shape and phase behavior for sine, square,
+   triangle and sawtooth waveforms.
+7. Determine whether waveform generation is band-limited or can alias at
+   high frequencies.
+8. Trace each waveform setter and determine whether it preserves phase,
+   creates discontinuities, allocates memory or takes locks.
+9. Verify whether waveform setters can safely run concurrently with
+   ma_waveform_read_pcm_frames(); do not assume thread safety.
+10. Trace ma_noise_init(), ma_noise_read_pcm_frames() and uninitialization.
+11. Inspect the LCG recurrence, constants, integer widths, overflow and
+    conversion to PCM samples.
+12. Verify how a zero seed maps to MA_DEFAULT_LCG_SEED and whether the
+    default seed is fixed in the pinned source.
+13. Determine exactly how ma_noise_set_seed() changes generator state and
+    whether it restarts or continues each channel's sequence.
+14. Verify the statistical and spectral behavior of white, pink and
+    Brownian noise in the implementation.
+15. Inspect per-channel PRNG state and the exact duplicateChannels behavior.
+16. Determine whether a runtime noise-type setter exists; do not infer it
+    from the waveform API.
+17. Verify whether amplitude/seed setters are safe during frame generation
+    and whether they cause discontinuities, allocation or locking.
+18. Test deterministic output using fixed seeds and fixed read sequences.
+19. Test output for mono, stereo and multichannel configurations, including
+    duplicateChannels enabled and disabled.
+20. Profile generation cost at intended sample rates, channel counts and
+    callback block sizes on desktop and mobile targets.
+21. Decide whether these generators are useful production primitives,
+    development-only signal sources, or both after implementation review.
+
+H. SECTION 12 CONCLUSION
+------------------------
+
+- miniaudio provides two documented procedural signal generators:
+  ma_waveform and ma_noise.
+- ma_waveform generates sine, square, triangle and sawtooth signals.
+  Its documented runtime controls are amplitude, frequency, waveform type
+  and sample rate.
+- Negative waveform amplitude is explicitly supported as an inversion
+  mechanism, including control of sawtooth ramp direction.
+- ma_noise generates white, pink and Brownian noise through an LCG-based
+  pseudo-random generator.
+- A custom seed is supported for reproducibility; seed zero selects
+  MA_DEFAULT_LCG_SEED.
+- Noise amplitude and seed can be changed at runtime according to the
+  documented API.
+- Noise channels use different random values by default; setting
+  duplicateChannels to MA_TRUE requests the same random value across
+  channels.
+- The section does not specify all supported formats, numeric ranges,
+  phase behavior, spectral characteristics, thread-safety or real-time
+  guarantees. Those require source inspection.
+- These generators are signal-processing primitives. They do not replace
+  our own procedural sound system, game event model or environmental
+  acoustic simulation.
+- Section 12 is REVIEWED at the documentation level. The implementation
+  verification items above remain open; no source code was modified.
