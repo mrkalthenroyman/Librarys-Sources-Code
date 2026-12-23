@@ -9201,3 +9201,70 @@ C. FINAL SECTION CONCLUSION
 - Section 17 is REVIEWED at the documentation level. No source code was
   modified; the backend-routing and legacy-file-I/O implementation checks
   remain open.
+
+
+======================================================================
+MINIAUDIO OPENING MANUAL COMMENT — DOCUMENTATION REVIEW COMPLETE
+======================================================================
+
+Reviewed source:
+- Library: miniaudio
+- Pinned version: v0.11.26 (2026-10-31)
+- Upstream commit: 877ea4a7c2601c7b0f2a44e83dfac42e6470fea6
+- File: Miniaudio Library- Source Code/miniaudio.h
+- Reviewed opening documentation comment: section 1 through section 17,
+  approximately lines 13–3736.
+- Source blob SHA: b8f61372d97c88b54b97227a5d1d60902726b8e4
+- The original documentation comment closes with */ immediately after
+  section 17.
+
+Documentation review status:
+- Sections 1–17 have individual review records in this file.
+- The final ReadmeForUs.txt audit found review markers for all seventeen
+  sections; no section number was missing.
+- Each section records the documented behavior, engineering implications,
+  cautions/limitations and a follow-up implementation verification list
+  where applicable.
+- Documentation typos and ambiguities have been recorded as items to
+  verify, rather than silently treated as confirmed implementation facts.
+
+Important scope boundary:
+- This milestone is completion of the opening manual-comment
+  documentation review only.
+- It does not mean that every declaration, implementation path, backend,
+  concurrency guarantee, allocator behavior or API edge case has been
+  verified.
+- The implementation-verification items recorded throughout this file
+  remain open until checked against the pinned v0.11.26 declarations and
+  source implementation.
+- No miniaudio source code was modified as part of this documentation
+  review.
+- No Audio Engine runtime/integration test was performed as part of this
+  review.
+
+Recommended next research phase:
+1. Use the per-section verification lists in this file as the source of
+   truth for the questions to investigate.
+2. Inspect the actual declarations, structures, flags, enums, vtables and
+   function signatures in miniaudio.h.
+3. Trace the corresponding implementation in the pinned source, checking
+   behavior rather than inferring it from names or brief documentation.
+4. Resolve the recorded documentation typos and apparent inconsistencies
+   against the exact declarations and code.
+5. Record confirmed behavior separately from unresolved questions,
+   implementation-dependent observations and platform-specific caveats.
+6. Keep all findings tied to the pinned source revision. Re-check them
+   before carrying conclusions to a different miniaudio version.
+7. Preserve the project's testing policy: source inspection and narrowly
+   scoped structural/build checks are distinct from full Audio Engine
+   testing, which remains subject to the agreed project milestone.
+
+Final result:
+The entire opening documentation comment in the pinned miniaudio.h has
+now been read and documented section by section. The next phase is
+source-level verification of the recorded findings, not an assumption
+that the documentation pass alone proves implementation behavior.
+
+======================================================================
+END OF OPENING MANUAL COMMENT DOCUMENTATION REVIEW
+======================================================================
