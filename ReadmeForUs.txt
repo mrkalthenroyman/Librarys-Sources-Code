@@ -9046,3 +9046,158 @@ F. SECTION 16 CONCLUSION
   trade-offs must be measured on our target configurations.
 - Section 16 is REVIEWED at the documentation level. No source code was
   modified; the implementation and benchmark checklist remains open.
+
+
+======================================================================
+SECTION 17 — MISCELLANEOUS NOTES
+Status: REVIEWED (documentation level)
+======================================================================
+
+Source location:
+- Pinned source: miniaudio v0.11.26
+- File: Miniaudio Library- Source Code/miniaudio.h
+- Reviewed documentation range: section 17, approximately lines 3729–3736.
+- Source blob SHA: b8f61372d97c88b54b97227a5d1d60902726b8e4
+- This is the final section in the large opening documentation comment.
+  The comment closes immediately after the two notes reviewed here.
+
+A. AUTOMATIC STREAM ROUTING
+---------------------------
+
+The manual states:
+- Automatic stream routing is enabled on a per-backend basis.
+- It is explicitly enabled for WASAPI and Core Audio.
+- Other backends, with PulseAudio given as an example, may naturally
+  support it.
+- The manual cautions that not all such backends have been tested.
+
+Important boundaries:
+- The documentation does not define the exact meaning or scope of
+  "automatic stream routing" in this short note.
+- It does not describe the user-visible routing behavior, the trigger
+  for a route change, the data path, notification mechanism, or whether
+  the behavior is controlled by miniaudio or by the underlying OS/audio
+  service.
+- It does not promise support for every backend or every device.
+- PulseAudio is an example of a backend that may naturally support the
+  behavior; the wording is not confirmation that miniaudio has verified
+  and enabled the same feature there.
+- Do not confuse this platform/backend stream-routing concept with our
+  game's own routing of sounds among entities, listeners, buses, acoustic
+  regions or multiplayer participants.
+
+Engineering implications for Carnivores Remastered:
+- Treat backend stream routing as a platform integration capability,
+  separate from the engine's internal audio graph and game-world sound
+  routing.
+- Do not build gameplay, listener selection, environmental propagation
+  or sound-event semantics around an assumption that this feature exists.
+- If a platform's OS/audio stack can route a stream automatically, the
+  engine should continue to treat the output device/backend as the owner
+  of the final platform stream.
+- Keep the selected backend and any route/device change observable in
+  diagnostics if the implementation exposes that information.
+- Test route changes and device changes separately from the engine's
+  own graph/node routing.
+
+Follow-up implementation verification:
+1. Search the pinned header and implementation for the exact phrase
+   "automatic stream routing" and all related configuration fields,
+   backend flags and callbacks.
+2. Determine precisely what "stream" and "routing" refer to in this
+   miniaudio context; do not infer a definition from the name alone.
+3. Inspect WASAPI's implementation to identify where the behavior is
+   enabled, which OS interfaces are used, and which device/route changes
+   it covers.
+4. Inspect Core Audio's implementation for the corresponding routing
+   support and determine whether its semantics match WASAPI's.
+5. Inspect PulseAudio and other backend implementations to establish
+   whether support is absent, native/passive, conditional or simply
+   unverified in this manual.
+6. Determine whether route changes are reported to the application and
+   whether the device/context must be restarted or reconfigured.
+7. Identify what happens when the destination device disappears, changes
+   format, changes sample rate or becomes unavailable.
+8. Keep OS/backend routing separate from ma_node_graph routing and any
+   future game-world acoustic-routing system.
+9. Record only backend behavior demonstrated by the pinned source or
+   reproducible platform evidence; retain "untested/unknown" where the
+   source does not establish support.
+
+B. LEGACY VC6 AND 2 GB DECODING LIMIT
+-------------------------------------
+
+The manual states:
+- When compiling with VC6 and earlier, decoding is restricted to files
+  smaller than 2 GB.
+- The stated reason is that 64-bit file APIs are not available in those
+  compiler environments.
+
+Interpretation:
+- This is a compiler/toolchain-specific compatibility limitation in the
+  documented note.
+- It is not a general statement that miniaudio decoding is limited to
+  files smaller than 2 GB on all platforms or all compilers.
+- The wording applies to VC6 and earlier, not automatically to modern
+  Visual C++, GCC, Clang, Android NDK or other supported toolchains.
+- It concerns decoding files; do not generalize it without evidence to
+  every in-memory buffer, every custom decoder, every encoder, or every
+  resource-manager operation.
+- "Less than 2 GB" should be preserved as the documented strict wording;
+  inspect the implementation to determine exact boundary behavior and
+  integer/file-offset constraints.
+
+Engineering implications:
+- Our current modern C23-oriented toolchain is not the legacy VC6
+  environment described by this note. Do not introduce a universal
+  2 GB decoder limit into the engine based on this compatibility note.
+- If legacy VC6 compatibility is ever considered, large-file handling
+  must be reviewed explicitly and the documented limitation must be
+  surfaced.
+- Our own file, archive and asset pipeline should use appropriately
+  sized file-offset and length types, validate conversions and guard
+  against integer overflow independently of miniaudio's old-compiler
+  compatibility note.
+- For files at or above 2 GB, verify every relevant path separately:
+  file opening, seeking, decoding, custom VFS, resource management and
+  any application-side size calculations.
+
+Follow-up implementation verification:
+1. Find the compile-time conditions that identify VC6 and earlier.
+2. Inspect the file I/O abstraction and the exact APIs/types used for
+   file offsets and file lengths in those compiler configurations.
+3. Identify where the 2 GB restriction is enforced: compile-time guard,
+   file-open failure, seek limitation or decoder-level validation.
+4. Verify the exact boundary behavior around 2 GB and the maximum
+   representable file offset in the legacy path.
+5. Confirm that modern compiler/platform paths use the appropriate
+   64-bit file APIs where available.
+6. Check whether custom VFS implementations inherit any such limitation
+   or whether their offset type and implementation determine the limit.
+7. Keep decoder file-size limitations distinct from in-memory PCM buffer
+   sizes and from encoder output-file limitations.
+8. Ensure our own asset/archive code uses explicit-width offset and size
+   types and checks multiplication, addition and narrowing conversions.
+
+C. FINAL SECTION CONCLUSION
+---------------------------
+
+- The final manual section adds a backend-dependent note about automatic
+  stream routing: it is explicitly enabled for WASAPI and Core Audio,
+  while other backends such as PulseAudio may support it naturally but
+  were not all tested.
+- The precise meaning and lifecycle of automatic stream routing are not
+  defined in this short note and must be established from the relevant
+  backend implementations.
+- This backend capability must not be confused with the game's own
+  internal audio graph or world-acoustic routing.
+- The manual also records a legacy compatibility restriction: VC6 and
+  earlier builds limit decoding to files smaller than 2 GB because
+  64-bit file APIs are unavailable.
+- That legacy limit must not be generalized to current modern toolchains
+  without source evidence.
+- Our file/archive layers should still use safe wide offsets and explicit
+  overflow checks independently of the legacy compiler note.
+- Section 17 is REVIEWED at the documentation level. No source code was
+  modified; the backend-routing and legacy-file-I/O implementation checks
+  remain open.
