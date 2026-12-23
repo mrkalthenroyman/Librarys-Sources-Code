@@ -373,7 +373,7 @@ Classification: Development & Research / packaging support.
 ----------------------------------------------------------------------
 2.8 miniaudio.h
 Status: IN PROGRESS
-Reviewed line ranges: 1-3120 only (not the complete 90k-line header).
+Reviewed line ranges: 1-4800 only (not the complete 90k-line header).
 No complete review or code-level approval has been made.
 
 Header identity:
@@ -654,3 +654,83 @@ Updated unresolved work for miniaudio.h:
 - Inspect actual channel-map tables/initializers to resolve the 7-channel
   documentation anomaly.
 - Continue backend and low-level device implementation review.
+
+
+Additional findings from lines 3121-4800:
+
+K. Device backends and platform constraints
+- The documented default backend order includes Windows backends (WASAPI,
+  DirectSound, WinMM), Core Audio, BSD-specific backends, PulseAudio, ALSA,
+  JACK, AAudio, OpenSL ES, Web Audio, Custom and Null.
+- The backend table is a default priority list, not a promise that every backend
+  is compiled or usable on every OS. Build target/platform filtering applies.
+- On Android, AAudio is the preferred backend on Android 8+; OpenSL ES supports
+  older API levels. OpenSL ES permits only one active ma_context at a time.
+- AAudio does not provide full device enumeration in this interface; only
+  default devices are enumerated, and Java-side enumeration is suggested for
+  broader device selection.
+- Android capture requires RECORD_AUDIO permission in the app manifest.
+- WASAPI low-latency shared mode has a sample-rate conversion nuance when the
+  requested rate differs from the device native rate.
+- The Web Audio notes describe browser user-gesture restrictions and use of
+  ScriptProcessorNode in this release; this is not one of our current native
+  target platforms.
+- The docs list Core Audio for macOS and iOS; iPadOS is not separately named.
+  Treat iPadOS as a platform/toolchain verification task rather than assuming
+  every build configuration works without testing.
+
+L. Real-time performance notes and buffers
+- The device API may pre-clip output and pre-silence the callback buffer.
+  The docs expose noClip and noPreSilence options to disable those operations
+  only when the application already guarantees the corresponding behavior.
+- miniaudio's ring buffers are described as lock-free for a single producer and
+  a single consumer. They are not general multi-producer/multi-consumer queues.
+- ma_rb handles bytes; ma_pcm_rb handles PCM frames. The PCM ring buffer also
+  has a deinterleaved initialization path.
+- Ring-buffer acquire/commit is a two-phase API: acquire a contiguous region,
+  process it, then commit the number of frames/bytes actually consumed or
+  produced.
+
+M. Initial implementation declarations (reviewed code lines 3600-4800)
+- The version macros in the header identify 0.11.26.
+- The header has platform detection branches for Windows, DOS, and POSIX-like
+  targets, and identifies Linux, Apple, BSD, Android, Emscripten and several
+  console/embedded macros.
+- The code assumes POSIX for targets that are neither Win32 nor DOS. This
+  assumption is worth checking for any nonstandard future targets; it is not
+  currently a confirmed issue for our six native platforms.
+- MA_NO_PTHREAD_IN_HEADER is explicitly undocumented and warns that fixed-size
+  substitutes for pthread types may be too small on some platforms. Do not
+  enable it for our project without a demonstrated need and platform validation.
+- The API decoration defaults to extern. MA_DLL is explicitly described by
+  upstream as unsupported; do not assume a stable supported DLL ABI.
+- MA_SIMD_ALIGNMENT is 32 bytes.
+- MA_ATOMIC(alignment, type) applies alignment where supported. Atomic values
+  are wrapped in typed structures (ma_atomic_uint32, ma_atomic_int32,
+  ma_atomic_uint64, ma_atomic_float and ma_atomic_bool32) to reduce accidental
+  non-atomic access. Atomic pointer types use generated typed wrappers.
+- Thread, mutex, event and semaphore representations differ by POSIX and
+  Windows. The POSIX event/semaphore structures contain pthread mutex and
+  condition-variable objects.
+- MA_NO_THREADING is guarded by a compile-time error unless MA_NO_DEVICE_IO is
+  also defined.
+- MA_MAX_CHANNELS defaults to 254; MA_MAX_FILTER_ORDER defaults to 8.
+- The log-level documentation says DEBUG/INFO/WARNING are not normally called
+  from the data callback; ERROR can be called from the callback and causes the
+  device to stop. The ma_log structure contains a mutex when threading is
+  enabled, and stores allocation callbacks for logging buffers.
+- The callback and logging path needs deeper implementation review to determine
+  allocation, locking and user-callback behavior under error conditions.
+
+Potential investigation items (not confirmed bugs):
+- POSIX fallback detection for unusual targets.
+- Pointer-size detection macros on unusual ABIs.
+- Logging allocation/locking behavior when reporting errors from the audio
+  callback.
+- Whether the 7-channel default channel-map documentation anomaly matches the
+  actual map initializer.
+
+Updated miniaudio.h status:
+- Documentation portion reviewed through approximately line 3600.
+- Initial declarations and foundational types reviewed through line 4800.
+- No full implementation review, build, or runtime test has been completed.
