@@ -373,7 +373,7 @@ Classification: Development & Research / packaging support.
 ----------------------------------------------------------------------
 2.8 miniaudio.h
 Status: IN PROGRESS
-Reviewed line ranges: 1-1200 only (not the complete 90k-line header).
+Reviewed line ranges: 1-3120 only (not the complete 90k-line header).
 No complete review or code-level approval has been made.
 
 Header identity:
@@ -529,3 +529,128 @@ Not yet covered in this first batch:
 Next review step:
 Continue miniaudio.h from line 1201 onward in bounded sections. Update this
 record only when each range has actually been examined.
+
+
+Additional findings from lines 1201-3120:
+
+G. Sound instances and timing
+- Each ma_sound is an individual playback instance; simultaneous plays should use
+  separate sound objects.
+- ma_sound can be configured from a file or data source, or as a node attached to
+  a node graph without its own source.
+- The docs describe synchronous and asynchronous loading, pre-decoding, and
+  streaming. Streaming uses two pages of data per instance.
+- Asynchronous loading can be coordinated with fences or notification callbacks.
+  Notification objects must remain valid for the required lifetime.
+- The ma_sound end callback is called from the audio thread; it must not
+  uninitialize the sound from that callback.
+- Sound starts/stops can be scheduled against the engine's global PCM-frame clock.
+  A scheduled start still requires ma_sound_start().
+- Spatial parameters include listener selection, position, direction, cone,
+  velocity/Doppler, attenuation model, rolloff, min/max gain and distance.
+- File resource caching uses a 64-bit hash and is documented as case-sensitive
+  with a small collision possibility.
+
+H. Resource manager, jobs, VFS and streaming
+- ma_resource_manager can load encoded data into memory, pre-decode data, or
+  stream data. The data-source interface is compatible with ma_data_source APIs.
+- The resource manager can be configured to output a uniform decoded format,
+  channel count and sample rate, moving format conversion from mix time to load
+  time.
+- Its asynchronous work uses a job queue. The default is one internally managed
+  job thread; the application can instead set jobThreadCount to zero and process
+  jobs using its own job system.
+- The documented queue is multi-producer/multi-consumer and fixed-capacity, but
+  is not fully lock-free: it uses a spinlock. Job notification also uses a
+  semaphore/condition-variable path.
+- Streaming uses two pages per data stream. When data is read and a page is
+  consumed, a job to load the next page is posted from the same thread that
+  called the read function. This may be the audio thread.
+- A stream read can return MA_BUSY when no frames are available; partial reads
+  may return fewer frames than requested.
+- Stream teardown posts a job and waits for it to complete before returning.
+  This is a blocking lifetime operation and must not be performed from a
+  real-time audio callback.
+- The VFS interface allows a game to read audio assets from a custom archive or
+  virtual filesystem rather than ordinary file paths.
+- When asynchronous resource loading uses a custom VFS, it must be fully
+  thread-safe because multiple job threads can access it. The documentation
+  also states that a single file should only be accessed by one thread at a time.
+- Registered encoded/decoded data is not copied by the resource manager; the
+  caller must keep the backing memory valid until it is unregistered and no
+  longer used.
+- Data-buffer reuse is reference-counted. Uninitializing the last reference can
+  unload the buffer, so a later initialization may reload it.
+
+Project implications:
+- VFS integration is potentially useful for reading game audio from our asset
+  archives, but it requires a thread-safe access design and file-level ownership.
+- Never call resource-manager teardown or other potentially blocking lifecycle
+  functions from the audio callback.
+- The internal resource manager should not be assumed to satisfy strict
+  lock-free requirements. If we use it, we must isolate its job queue from the
+  real-time callback or verify the exact call paths and costs.
+- For a future engine-wide job system, compare the value of integrating the
+  resource manager's external job-processing mode against implementing our own
+  asynchronous resource pipeline.
+
+I. Node graph and synchronization
+- The graph uses nodes with multiple input/output buses. Inputs may mix several
+  attached outputs; channel counts are configured at initialization and cannot
+  be changed later.
+- Graph data is processed as floating-point audio. The data-source node requires
+  f32 output; sample-rate consistency remains the application's responsibility.
+- Custom nodes use a vtable and a processing callback. A custom node object embeds
+  ma_node_base as its first member. The vtable defines bus counts and flags.
+- Documented node flags include passthrough, continuous processing, allowing
+  null input, different processing rates and silent output.
+- The graph has global and local clocks. The global clock advances when graph
+  frames are read; a node's local clock advances when its processing callback
+  runs.
+- The documentation says graph audio reading is intended to be lock-free, but
+  attachment, detachment and node uninitialization use spinlocks.
+- Detaching an output bus may wait for the audio thread to finish processing the
+  affected node and recursively processing its inputs. A higher-level node can
+  therefore take longer to detach than an early source node.
+- Node attachment/detachment should be treated as control-thread operations with
+  explicit coordination; do not assume they are non-blocking.
+- Scheduled state changes made from another thread may not be perfectly exact
+  due to multithreading. Scheduling from a processing callback is suggested
+  when frame-exact timing is required.
+
+J. Decoding, encoding, conversion and resampling
+- Built-in decoders documented here are WAV, MP3 and FLAC. Custom decoder
+  backends can be registered through a vtable and implement the data-source
+  interface.
+- A custom decoder must clean up correctly on initialization failure; miniaudio
+  tries configured backends in the supplied order.
+- The built-in encoder supports WAV only. The encoder does not perform format,
+  channel or sample-rate conversion; convert before writing when required.
+- Data conversion supports sample-format, channel-count/channel-map and sample
+  rate conversion.
+- Input and output layouts for channel conversion and resampling are interleaved;
+  deinterleaved layouts are not supported by these interfaces.
+- The documented resampler input formats are s16 and f32. The built-in algorithm
+  is linear; custom algorithms can be supplied through a vtable.
+- The linear resampler is designed for speed and is lower quality than more
+  advanced algorithms; it applies configurable low-pass filtering around
+  upsampling/downsampling.
+- Resampling introduces latency, which can be queried. Sample rate can be
+  changed dynamically; format and channel count cannot.
+- The data converter combines sample format conversion, channel conversion and
+  resampling in one operation.
+
+Documentation item to verify against code:
+- In the default channel-map table for 7 channels, the displayed indices appear
+  to contain a duplicate index (and an inconsistent sequence). Treat this as a
+  possible documentation typo until the channel-map initialization code is
+  inspected. Do not assume the actual implementation is wrong.
+
+Updated unresolved work for miniaudio.h:
+- Continue the documentation review beyond line 3120.
+- Compare all relevant documentation statements with declarations and source
+  implementation, especially callback restrictions, job-queue behavior, VFS
+  contracts, node graph locking and object teardown.
+- Inspect actual channel-map tables/initializers to resolve the 7-channel
+  documentation anomaly.
+- Continue backend and low-level device implementation review.
