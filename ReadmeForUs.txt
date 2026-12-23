@@ -734,3 +734,77 @@ Updated miniaudio.h status:
 - Documentation portion reviewed through approximately line 3600.
 - Initial declarations and foundational types reviewed through line 4800.
 - No full implementation review, build, or runtime test has been completed.
+
+
+======================================================================
+5. REVIEW SESSION ADDENDUM — 2026-12-23
+======================================================================
+
+This addendum records the work performed in the current review session.
+Earlier notes above are preserved as historical entries; this addendum is the
+latest status and should be used when choosing the next review range.
+
+Files re-read or reviewed in this session:
+- README.md — full file.
+- CONTRIBUTING.md — full file.
+- LICENSE — full file.
+- miniaudio.c — full file.
+- miniaudio.pc.in — full file.
+- CMakeLists.txt — full file, from beginning to end.
+- CHANGES.md — full file, from v0.11.26 back to v0.1.
+- miniaudio.h — documentation sections and initial declarations, through
+  approximately line 4620 in this session.
+
+The existing review record above already contains notes extending the
+miniaudio.h review through line 4800. That prior record has been retained
+without claiming that this session re-read lines 4621-4800. The broader
+existing review status remains: foundational declarations were previously
+recorded through line 4800; the complete header and implementation have not
+been reviewed.
+
+Additional cross-checks and clarifications from this session:
+- The current README backend list does not include SDL or OpenAL. The CMake
+  reference to SDL2 is for an optional example; it is not a core miniaudio
+  backend.
+- miniaudio can run its high-level engine without owning an output device:
+  the application can call ma_engine_read_pcm_frames() and route the produced
+  PCM through another output system. This is a potentially useful integration
+  boundary, but it does not by itself establish that miniaudio's high-level
+  engine is suitable for our final architecture.
+- The data-source and device callbacks have explicit lifecycle restrictions.
+  Device initialization/start/stop/uninitialization must not be performed
+  inside the device data callback.
+- The documentation confirms that the Resource Manager's job queue is not
+  fully lock-free. It uses a spinlock and a semaphore/condition-variable
+  notification path. Streaming may post page-loading work from the thread
+  reading the stream, and teardown waits for pending work. This makes the
+  exact call path especially important if it can run from a real-time callback.
+- The node graph's PCM read path is designed to avoid locks, but node
+  attachment/detachment/uninitialization use spinlocks, and detachment may
+  wait for current audio processing to finish. These operations must not be
+  treated as universally non-blocking.
+- The header explicitly enforces the documented MA_NO_THREADING requirement:
+  MA_NO_THREADING without MA_NO_DEVICE_IO causes a compile-time #error.
+- The built-in resampler documented in this version is Linear or Custom.
+  Linear is optimized for speed and is described as lower quality than more
+  advanced algorithms. We must evaluate output quality and latency before
+  selecting it.
+- The channel-map table's apparent 7-channel index anomaly remains a
+  documentation investigation item only; the implementation has not yet been
+  checked to establish whether it is a typo or a functional defect.
+- No code defect was confirmed by the current documentation/header ranges.
+  No build, test or runtime validation was performed in this session.
+
+Current state after this session:
+- The seven smaller/supporting files in this first batch have been read in
+  full.
+- miniaudio.h remains IN PROGRESS. The existing record has foundational
+  declarations reviewed through line 4800; this session re-read documentation
+  and declaration content through approximately line 4620.
+- The next header review should continue after the already recorded
+  foundational range (approximately line 4801), then move into the remaining
+  declarations and implementation in thematic sections.
+- No tests/, examples/, extras/, external/, resources/, tools/ or .github/
+  files were present in the inspected first-batch directory listing.
+- Upstream files have not been modified.
+
