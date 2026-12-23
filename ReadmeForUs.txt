@@ -6597,3 +6597,452 @@ L. SECTION 10 CONCLUSION
 - Section 10 is REVIEWED at the documentation level. Implementation
   verification, numerical stability checks and conversion tests remain open;
   no source code was modified.
+
+======================================================================
+SECTION 11 REVIEW — FILTERING
+======================================================================
+
+Source:
+- Pinned source: miniaudio v0.11.26
+- File: Miniaudio Library- Source Code/miniaudio.h
+- Upstream source: https://github.com/mackron/miniaudio/blob/0.11.26/miniaudio.h#L3150-L3338
+- Reviewed documentation ranges:
+  - 11. Filtering: approximately lines 3150-3151
+  - 11.1 Biquad Filtering: approximately lines 3153-3192
+  - 11.2 Low-Pass Filtering: approximately lines 3194-3251
+  - 11.3 High-Pass Filtering: approximately lines 3253-3267
+  - 11.4 Band-Pass Filtering: approximately lines 3269-3284
+  - 11.5 Notch Filtering: approximately lines 3286-3295
+  - 11.6 Peaking EQ Filtering: approximately lines 3297-3306
+  - 11.7 Low Shelf Filtering: approximately lines 3308-3320
+  - 11.8 High Shelf Filtering: approximately lines 3322-3338
+
+Review status:
+- Documentation review: REVIEWED.
+- Implementation trace of coefficient generation, filter equations,
+  state/register behavior, stability, gain ranges and channel handling:
+  NOT STARTED.
+- No source code was modified.
+
+A. SECTION 11 — FILTERING OVERVIEW
+----------------------------------
+
+- miniaudio exposes a general biquad filter and several specialized filter
+  APIs:
+  - Low-pass;
+  - High-pass;
+  - Band-pass;
+  - Notch;
+  - Peaking EQ;
+  - Low shelf;
+  - High shelf.
+- These filters provide signal-processing building blocks; they do not by
+  themselves implement world acoustics, material absorption, terrain
+  occlusion, room simulation or environmental sound propagation.
+- Engineering implications for Carnivores Remastered:
+  - Treat filters as reusable DSP primitives within our processing
+    architecture.
+  - Separate filter algorithms from their game-specific control logic.
+  - A game acoustic/material system may select or automate filter parameters,
+    but it must remain responsible for determining why and when a filter
+    should be applied.
+  - Do not assume a single filter can represent a complex environment.
+  - Keep filter state per processing stream/node; stateful filters should
+    not share mutable histories between unrelated simultaneous voices.
+
+B. 11.1 — BIQUAD FILTERING
+-------------------------
+
+1. API and configuration
+- Biquad filtering uses the ma_biquad API.
+- The documented config initializer accepts:
+  - sample format;
+  - channel count;
+  - numerator coefficients b0, b1, b2;
+  - denominator coefficients a0, a1, a2.
+- Initialization is performed with ma_biquad_init().
+- Processing is performed with ma_biquad_process_pcm_frames().
+- The documented supported formats are:
+  - ma_format_s16;
+  - ma_format_f32.
+- Any other format must be converted before filtering.
+- Input and output frames are always interleaved.
+- Engineering implications:
+  - Validate coefficients and format before initialization.
+  - Keep a clear distinction between numerator and denominator
+    coefficients.
+  - The number of channels and sample format are initialization-time
+    properties, not freely mutable runtime settings.
+  - Use an explicit pre/post conversion stage for other PCM formats.
+
+2. Filter structure and arithmetic
+- The maintainer says the implementation uses transposed direct form II.
+- Numerator coefficients are b0, b1 and b2.
+- Denominator coefficients are a0, a1 and a2.
+- a0 is required.
+- The caller must not pre-normalize the coefficients.
+- When using s16, the filter uses fixed-point arithmetic.
+- When using f32, the filter uses floating-point arithmetic.
+- Engineering implications:
+  - Do not divide coefficients by a0 before passing them unless the
+    implementation contract is changed/verified; the manual explicitly
+    says not to pre-normalize.
+  - Understand the coefficient convention before importing equations or
+    coefficients from another DSP library; conventions can differ.
+  - Fixed-point and floating-point implementations may have different
+    precision, headroom, overflow and numerical behavior.
+  - Verify exact coefficient validation and stability checks in source;
+    the manual does not promise that arbitrary coefficients are safe.
+  - For game audio processing, f32 may be preferable for cascaded effects
+    and automation, but performance and target behavior must be measured.
+
+3. Interleaving and in-place processing
+- Input and output are interleaved.
+- In-place processing is supported by passing the same pointer for input
+  and output.
+- Engineering implications:
+  - Buffer layout must follow frame/channel interleaving.
+  - In-place support can avoid an extra temporary buffer where the
+    processing pipeline permits it.
+  - Do not infer that all custom filters or other conversion APIs support
+    in-place processing merely because ma_biquad does.
+
+4. Changing coefficients without resetting state
+- ma_biquad_reinit() can update coefficients while preserving the internal
+  register values.
+- This is intended for changing filter properties while avoiding glitches.
+- The manual explicitly says not to use ma_biquad_init() for this purpose:
+  full initialization clears registers to zero.
+- Changing sample format or channel count after initialization is invalid
+  and returns an error.
+- Engineering implications:
+  - Use the reinitialization path for coefficient automation when the
+    format/channel layout remains unchanged.
+  - Reinitializing fully can clear history and produce audible discontinuity.
+  - Preserve register state only when the new coefficient set is compatible
+    with the same underlying signal state; inspect exact behavior.
+  - Smooth parameter transitions may still require interpolation or staged
+    coefficient updates; ma_biquad_reinit() alone does not guarantee every
+    arbitrary coefficient jump is inaudible.
+  - Do not use reinit to change format or channel count.
+
+C. 11.2 — LOW-PASS FILTERING
+---------------------------
+
+1. Available APIs
+- ma_lpf1: first-order low-pass filter.
+- ma_lpf2: second-order low-pass filter.
+- ma_lpf: configurable higher-order Butterworth low-pass filter.
+- The initialization example uses:
+  - format;
+  - channel count;
+  - sample rate;
+  - cutoff frequency;
+  - filter order.
+- Processing uses ma_lpf_process_pcm_frames() for the general filter.
+- The manual says the corresponding format support is s16 and f32.
+- Input/output are interleaved.
+- In-place processing is supported.
+- Engineering implications:
+  - Use a first-order filter when its gentler roll-off is adequate and
+    efficiency/simplicity matter.
+  - Use a second-order filter for a stronger basic low-pass response.
+  - Use ma_lpf for configurable higher order when the application requires
+    a steeper response.
+  - Select cutoff relative to the signal sample rate and the intended
+    acoustic effect; validate allowed cutoff range in source.
+  - Do not confuse cutoff frequency with sample rate.
+  - Keep channel count and format fixed for the lifetime of the filter.
+
+2. Filter order
+- The maximum order is MA_MAX_FILTER_ORDER, documented as 8.
+- Higher order than the limit can be constructed by chaining first- and
+  second-order filter instances.
+- For an even order, the general ma_lpf implementation chains second-order
+  sections.
+- For an odd order, it uses a first-order section followed by second-order
+  sections.
+- If only first or second order is needed, ma_lpf1 or ma_lpf2 is lighter
+  and more efficient than the general higher-order object.
+- Engineering implications:
+  - Prefer the specialized first/second-order objects when their response
+    is sufficient.
+  - Higher order adds processing cost and state; choose the minimum order
+    that meets the response requirement.
+  - Cascading stages requires separate state per stage and careful
+    initialization/cleanup.
+  - Test gain and stability across the full cascade, not only each isolated
+    section.
+  - The documented maximum of 8 is this version's library limit; verify
+    MA_MAX_FILTER_ORDER in the pinned source.
+
+3. Dynamic reconfiguration
+- ma_lpf_reinit() updates configuration while preserving internal register
+  state.
+- The manual identifies dynamic sample-rate and cutoff-frequency changes
+  as use cases.
+- Changing sample format or channel count after initialization is invalid.
+- Engineering implications:
+  - Use reinit for supported dynamic cutoff/rate changes where preserving
+    filter history is desired.
+  - Do not fully initialize a running filter simply to automate cutoff;
+    that clears its registers.
+  - Verify coefficient transition behavior and possible transients under
+    large parameter jumps.
+  - Keep the format/channel contract invariant.
+
+D. 11.3 — HIGH-PASS FILTERING
+-----------------------------
+
+- Available APIs:
+  - ma_hpf1: first-order high-pass;
+  - ma_hpf2: second-order high-pass;
+  - ma_hpf: configurable higher-order Butterworth high-pass.
+- The manual says high-pass filters work the same way as low-pass filters,
+  with corresponding API names.
+- Engineering implications:
+  - Use high-pass filtering to reduce low-frequency content below a
+    selected cutoff.
+  - Possible game-audio uses include reducing low-frequency rumble or
+    simulating a playback/recording chain with reduced bass response.
+    These are prospective uses, not automatic game acoustic features.
+  - Observe the same supported formats, interleaved layout, in-place
+    processing, order and reinitialization constraints described for LPF.
+  - Verify exact cutoff and stability requirements in implementation.
+
+E. 11.4 — BAND-PASS FILTERING
+----------------------------
+
+- Available APIs listed:
+  - ma_bpf2: second-order band-pass;
+  - ma_bpf: higher-order band-pass.
+- The manual says its usage otherwise follows low-pass filtering.
+- Band-pass order must be even.
+- There is no first-order band-pass filter in the listed API.
+- Engineering implications:
+  - Band-pass can isolate a frequency region while attenuating lower and
+    higher frequencies.
+  - Potential game uses include specialized radio-like, muffled/filtered
+    or creature-vocal processing, but these require listening tests and
+    carefully chosen parameters.
+  - Respect the even-order requirement.
+  - Confirm exact ma_bpf API names, config structure and reinitialization
+    functions in declarations.
+- Documentation anomaly:
+  - The prose says the APIs are ma_bpf2 and ma_hpf, even though the heading
+    and table identify the higher-order band-pass API as ma_bpf.
+  - This is likely a documentation typo (ma_hpf instead of ma_bpf).
+  - Do not copy the incorrect name; verify the exact declaration and
+    implementation in the pinned header.
+
+F. 11.5 — NOTCH FILTERING
+------------------------
+
+- The manual lists ma_notch2 as the second-order notch filter.
+- This section does not provide a longer example or additional parameter
+  description.
+- Engineering implications:
+  - A notch filter is the narrow-band rejection counterpart useful when a
+    specific frequency region should be attenuated.
+  - Potential uses include removing a narrow tonal component or designing
+    a specific coloration effect.
+  - Do not infer exact Q/bandwidth/gain parameter semantics from the brief
+    heading; inspect the config initializer and coefficient calculation.
+  - Verify format/channel support, in-place behavior, reinitialization and
+    numerical stability in source.
+
+G. 11.6 — PEAKING EQ FILTERING
+------------------------------
+
+- The manual lists ma_peak2 as a second-order peaking filter.
+- The section does not provide further examples or details.
+- Engineering implications:
+  - A peaking EQ can increase or decrease gain around a selected frequency
+    region, depending on its configured parameters.
+  - It may be useful for sound coloration or balancing a designed effect.
+  - Inspect the exact config fields for center frequency, gain and Q/bandwidth.
+  - Verify gain units and sign convention; do not assume they match another
+    audio library's API.
+  - Verify supported formats, channel count, in-place processing and
+    coefficient stability.
+
+H. 11.7 — LOW SHELF FILTERING
+-----------------------------
+
+- The manual lists ma_loshelf2 as a second-order low-shelf filter.
+- The maintainer contrasts it with a high-pass filter:
+  - a high-pass can eliminate lower frequencies;
+  - a low shelf can reduce their level without eliminating them entirely.
+- Engineering implications:
+  - Use a low shelf when low-frequency energy should be attenuated or
+    boosted while retaining the band, rather than sharply removing it.
+  - This can represent a broad bass response change more naturally than a
+    high-pass when complete removal is not intended.
+  - Inspect the exact gain and frequency parameter units and valid ranges.
+  - Verify whether the implementation provides boost and cut symmetrically
+    and what happens at extreme settings.
+
+I. 11.8 — HIGH SHELF FILTERING
+------------------------------
+
+- The manual lists ma_hishelf2 as a second-order high-shelf filter.
+- It describes the high shelf as the equivalent of low shelf applied to
+  high frequencies.
+- The prose says to use "ma_hishelf" instead of "ma_loshelf" for the API,
+  while the table lists ma_hishelf2.
+- Engineering implications:
+  - A high shelf adjusts a broad high-frequency region without simply
+    eliminating all high frequencies.
+  - Potential applications include frequency coloration or simulating a
+    system with reduced high-frequency response.
+  - Verify the exact type/function names in the header; the documentation
+    distinguishes the table name ma_hishelf2 from prose shorthand
+    ma_hishelf.
+  - Inspect configuration, gain units, ranges and stability before use.
+
+J. CROSS-FILTER IMPLEMENTATION AND REAL-TIME RECOMMENDATIONS
+------------------------------------------------------------
+
+1. Stateful filter ownership
+- Biquad and specialized filter objects retain internal processing state
+  (register/history values).
+- Use independent filter state for independent audio streams/voices where
+  their histories must not interact.
+- Do not share a mutable filter object across unrelated concurrent streams
+  without an explicitly designed synchronization/processing model.
+
+2. Format and channel constraints
+- Biquad, LPF and the documented specialized filter APIs support s16 and
+  f32, with input/output interleaved.
+- Other sample formats require conversion before filtering.
+- Format and channel count cannot be changed after initialization.
+- Verify exact details for each specialized filter type rather than
+  assuming every implementation uses identical internals.
+
+3. In-place processing
+- The manual explicitly documents in-place operation for biquad and LPF.
+- It does not explicitly make the same statement for every other filter in
+  these brief subsections.
+- Verify in-place support for HPF/BPF/notch/peak/shelf implementations
+  before passing the same pointer as input and output.
+
+4. Parameter automation
+- Biquad and LPF have a documented reinitialization path that preserves
+  internal registers.
+- This is useful for changing filter properties without clearing history.
+- It does not automatically prove that large abrupt coefficient changes
+  are click-free or stable.
+- For smooth game-audio parameter changes, evaluate gradual parameter
+  interpolation, coefficient smoothing or crossfading between filter
+  instances where appropriate.
+
+5. Real-time operation
+- The documentation section describes processing APIs but does not fully
+  specify every operation's allocation, locking or real-time properties.
+- Verify initialization/reinitialization behavior and ensure expensive
+  configuration work is not accidentally performed inside the audio
+  callback.
+- Keep filter processing bounded and avoid file I/O, waits or resource
+  teardown in filter callbacks.
+- Profile chains of filters using realistic channel counts, sample rates
+  and voice counts.
+
+6. Filter selection guidance
+- LPF: attenuate content above a cutoff.
+- HPF: attenuate content below a cutoff.
+- BPF: preserve a band and attenuate content outside it.
+- Notch: attenuate a narrow frequency region.
+- Peaking EQ: adjust gain around a central frequency region.
+- Low shelf: adjust a broad low-frequency region.
+- High shelf: adjust a broad high-frequency region.
+- Biquad: general second-order filter primitive defined by coefficients.
+- Do not select an algorithm only by its name; evaluate its actual frequency
+  response, transient behavior, gain, phase and numerical stability.
+
+K. POSSIBLE APPLICATIONS IN CARNIVORES REMASTERED
+-------------------------------------------------
+
+The following are prospective game-engine applications, not built-in
+miniaudio acoustic simulation features:
+
+- Low-pass response for sounds whose high-frequency content is reduced by
+  an environmental/material model.
+- High-pass response for removing low-frequency energy in a designed
+  playback or transmission effect.
+- Band-pass response for radio-like, narrow-band or specialized creature
+  vocal effects.
+- Notch filtering for removing a narrow tonal component from an effect.
+- Peaking EQ for targeted sound coloration or asset balancing.
+- Low/high shelf filters for broad frequency changes associated with
+  designed playback characteristics.
+- Biquad nodes as the building block for custom equalizers or other
+  second-order DSP modules.
+
+Important boundary:
+- A low-pass filter alone does not represent terrain occlusion.
+- Filter selection and parameter values must be driven by a separate
+  acoustic model (for example, environmental material, obstruction or
+  transmission state) if used to simulate the game world.
+- Avoid hardcoding large collections of filter if-statements into the
+  processing callback. Prefer data-driven parameters and controlled
+  automation outside the callback.
+
+L. FOLLOW-UP IMPLEMENTATION VERIFICATION
+----------------------------------------
+
+1. Inspect declarations/config initializers for ma_biquad and all
+   specialized filters.
+2. Verify coefficient sign conventions, a0 handling and normalization
+   expectations for ma_biquad.
+3. Trace transposed direct form II state/register layout and numerical
+   precision for s16 and f32.
+4. Verify format/channel validation and supported channel limits.
+5. Verify in-place processing for every listed filter API.
+6. Trace ma_biquad_reinit() and ma_lpf_reinit() to confirm which parameters
+   may change and exactly how state is preserved.
+7. Inspect LPF/HPF order handling, MA_MAX_FILTER_ORDER and section chaining.
+8. Verify cutoff frequency validation relative to Nyquist and sample rate.
+9. Inspect exact high-pass, band-pass and notch coefficient-generation
+   algorithms and parameter ranges.
+10. Inspect peaking EQ and shelf filter gain/frequency/Q semantics and units.
+11. Verify exact API spellings around ma_bpf versus the mistaken ma_hpf
+    reference in the band-pass prose.
+12. Verify exact API/type names around ma_hishelf2 and the prose shorthand
+    ma_hishelf.
+13. Test frequency responses for each filter against analytical/reference
+    curves.
+14. Test impulse response, step response, phase, gain, transient behavior
+    and numerical stability.
+15. Test dynamic coefficient changes for clicks/glitches and state
+    continuity.
+16. Test extreme cutoff/gain/Q/order values and invalid config handling.
+17. Profile long cascades and multiple simultaneous voices across desktop
+    and mobile targets.
+18. Check whether any filter operation allocates or locks during processing.
+19. Decide the minimum useful filter set for the first engine version, while
+    preserving the ability to add further specialized nodes later.
+
+M. SECTION 11 CONCLUSION
+------------------------
+- miniaudio provides a general Biquad filter and specialized low-pass,
+  high-pass, band-pass, notch, peaking EQ and shelf filters.
+- The documented Biquad uses transposed direct form II, with b0/b1/b2 and
+  a0/a1/a2 coefficients; a0 is required and coefficients must not be
+  pre-normalized.
+- The documented Biquad/LPF processing supports s16 and f32 and uses
+  interleaved PCM.
+- Biquad and LPF support in-place processing and reinitialization paths
+  that preserve internal registers.
+- LPF/HPF provide first-order, second-order and higher-order Butterworth
+  variants; the documented maximum order is 8.
+- Band-pass supports even orders only and has no first-order variant.
+- Notch, peaking EQ and shelf APIs are listed briefly and need source-level
+  inspection for detailed config semantics.
+- The section contains likely API/documentation typos around the band-pass
+  function name and high-shelf name, which must be checked against the
+  header declarations.
+- Filters are DSP primitives; any mapping from game-world acoustics to
+  filter parameters must be implemented by our own acoustic simulation.
+- Section 11 is REVIEWED at the documentation level. Coefficient
+  verification, frequency-response testing, stability testing and
+  implementation tracing remain open; no source code was modified.
