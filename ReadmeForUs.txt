@@ -1,0 +1,531 @@
+READ ME FOR US
+Engineering Review Notes — miniaudio and supporting audio libraries
+Repository: mrkalthenroyman/Librarys-Sources-Code
+Created: 2026-12-23
+Language: Arabic
+Status: WORK IN PROGRESS
+
+======================================================================
+0. PURPOSE AND REVIEW RULES
+======================================================================
+
+هذا الملف هو سجل هندسي داخلي لمراجعة المكتبات التي ندرسها لاستخدامها المحتمل
+في مشروع Carnivores Remastered / Audio Engine.
+
+الهدف ليس دمج المكتبة كما هي، ولا افتراض أنها ستصبح محرك الصوت الأساسي.
+الهدف هو فهم المصدر والواجهات والبناء والاعتماديات والقيود والمخاطر، ثم اتخاذ
+قرار مدعوم بالأدلة حول الجزء الذي يمكن الاستفادة منه.
+
+قواعد المراجعة:
+- نراجع الملفات واحداً تلو الآخر، ولا نعتبر الملف مقروءاً لمجرد معرفة اسمه.
+- نميز بين: حقيقة موثقة، ملاحظة من الكود، احتمال يحتاج إلى تحقق، وقرار هندسي.
+- لا نسجل الاحتمال بوصفه خطأ مثبتاً.
+- لا نعدل نسخة upstream أثناء المراجعة.
+- أي تعديل مستقبلي على مكتبة خارجية يحتاج سبباً مثبتاً، وتوثيقاً، واختبارات،
+  مع الاحتفاظ بمرجع upstream وتسجيل الفرق.
+- لا ندعي أن اختباراً تم تشغيله إلا إذا نُفذ فعلياً وسجلت نتيجته.
+- حالات الملفات: NOT STARTED / IN PROGRESS / REVIEWED / NEEDS VERIFICATION.
+
+تصنيف المكونات:
+1. Production Component: مرشح للاستخدام في بناء الإصدار النهائي.
+2. Optional Backend: دعم اختياري لمنصة أو واجهة محددة.
+3. Development & Research: للتطوير والتجارب والاختبارات والتحقق.
+4. Needs Investigation: لا قرار قبل استكمال التحقيق.
+5. Not Required: لا حاجة له في التصميم الحالي.
+
+قاعدة التكامل الأساسية للمشروع:
+يجب أن يمتلك Audio Engine طبقة تكامل موحدة تتحكم في دورة الحياة والتوقيت
+والذاكرة والأخطاء وتدفق الصوت. لا يجوز أن تتنافس مكتبتان على امتلاك جهاز
+الإخراج أو التدفق الفعلي نفسه، ولا نكرر التحويل أو إعادة أخذ العينات دون حاجة.
+وجود عدة مكتبات في المشروع لا يعني أن جميعها تعمل كـ Device I/O backend
+للتدفق نفسه.
+
+======================================================================
+1. MINIAUDIO — SOURCE IDENTITY
+======================================================================
+
+Upstream repository:
+https://github.com/mackron/miniaudio
+
+Reviewed tag: 0.11.26
+Release date stated by source: 2026-10-31
+Upstream tag commit:
+877ea4a7c2601c7b0f2a44e83dfac42e6470fea6
+
+Tag reference verified through GitHub:
+https://api.github.com/repos/mackron/miniaudio/git/ref/tags/0.11.26
+
+User's source snapshot:
+https://github.com/mrkalthenroyman/Librarys-Sources-Code/tree/main/Miniaudio%20Library-%20Source%20Code
+
+Branch inspected: main
+Directory currently contains 8 files.
+The following Git blob SHAs and byte sizes were returned by GitHub for that
+directory. These are the identities of the files reviewed in this snapshot.
+
+File                         Size (bytes)   Git blob SHA
+CHANGES.md                   77662          74f58ab54912935334a4413f7afdc8b07d8c333b
+CMakeLists.txt               36812          e4f150b7ba7ec256027b65de760255ef33135e4d
+CONTRIBUTING.md              5309           f899a1288d771a5408f3eb27a2870d8c2b779419
+LICENSE                      2597           2f9423addfe68aa01449ba885d56d832f04b5e8e
+README.md                    6253           7d885375388c6d27507962d828f6dacd727dab70
+miniaudio.c                  56             afcddad04c8d20a79cecdd130264dc4934596c2f
+miniaudio.h                  4161918        b8f61372d97c88b54b97227a5d1d60902726b8e4
+miniaudio.pc.in              436            cae173bdb521c8a11000a594d566d17cf0753e0
+
+The eight SHAs matched the upstream v0.11.26 files in the earlier comparison.
+The current directory listing confirms that the same eight files are still present.
+This identity check does not by itself prove runtime correctness or build success.
+
+======================================================================
+2. FILE-BY-FILE REVIEW
+======================================================================
+
+----------------------------------------------------------------------
+2.1 CHANGES.md
+Status: REVIEWED
+----------------------------------------------------------------------
+Purpose:
+Chronological release history: fixes, additions, API changes and backend-specific
+changes.
+
+Important findings:
+- miniaudio evolved from a relatively small audio device I/O library into a
+  broader audio toolkit with conversion, resampling, decoding, encoding,
+  resource management, a node graph and a high-level engine API.
+- The history repeatedly records fixes involving data races, threading,
+  deadlocks, buffer handling, device start/stop, device rerouting, resource
+  lifetime, asynchronous loading and memory leaks.
+- v0.11.26 (2026-10-31) records fixes involving sound cutoffs, node initialization,
+  volume smoothing, races while changing volume during playback, scheduled node
+  start times, duplex/resampling ring-buffer behavior, resource-manager loading
+  and teardown, PulseAudio, AAudio, OpenSL, Web Audio and Emscripten.
+- v0.11.24 records static-analysis fixes, possible null pointer dereferences,
+  a PulseAudio context leak and Android pthread compatibility work.
+- v0.11.23 records undefined-behavior fixes, including integer/sample conversion,
+  random-number generation and a possible division-by-zero case.
+- v0.11.22 introduced miniaudio.c as a transition toward a separate .c/.h pair.
+  It also documents API deprecations and changes to ring-buffer behavior.
+- v0.11.0 introduced the node graph, resource manager and high-level engine.
+  It also made numerous breaking API changes.
+- Historically, OpenAL and SDL backends were removed from miniaudio. The current
+  README backend list does not present SDL or OpenAL as built-in miniaudio
+  backends. They must be evaluated as separate libraries/integrations.
+- The changelog documents the reason for fixing or changing behavior, but a
+  historical bug report is not proof that the same bug remains in v0.11.26.
+
+Project relevance:
+- Use the changelog to identify high-risk subsystems for deeper code review:
+  concurrency, device lifecycle, callback timing, routing, resampling, ring
+  buffers and resource-manager teardown.
+- Pin the exact upstream version and review API changes before upgrading.
+- Do not infer a bug in the current source merely because an older release fixed
+  a similar bug.
+
+Preliminary decision:
+Keep CHANGES.md as a permanent review reference.
+Classification: Development & Research reference.
+No defect in the current release was established from this file alone.
+
+----------------------------------------------------------------------
+2.2 CMakeLists.txt
+Status: REVIEWED
+----------------------------------------------------------------------
+Purpose:
+Official CMake build configuration for the library, its optional integrations,
+examples, tests, tools, package metadata and install targets.
+
+Build configuration:
+- Minimum CMake version declared: 3.13.
+- Project version is extracted from MA_VERSION_MAJOR, MA_VERSION_MINOR and
+  MA_VERSION_REVISION in miniaudio.h.
+- Default options disable examples, tests and tools; installation is enabled.
+- Provides options to compile as C++, force C89, treat warnings as errors,
+  include/exclude backends, remove APIs, disable SIMD paths and disable runtime
+  linking.
+- MINIAUDIO_BUILD_TESTS, MINIAUDIO_BUILD_EXAMPLES and MINIAUDIO_BUILD_TOOLS
+  are separate opt-in build options.
+- The core target is named miniaudio and is built from miniaudio.c and
+  miniaudio.h.
+
+Backend selection:
+- CMake options use names such as MINIAUDIO_NO_WASAPI and
+  MINIAUDIO_ENABLE_ONLY_SPECIFIC_BACKENDS.
+- These options are translated into preprocessor definitions such as
+  MA_NO_WASAPI, MA_ENABLE_ONLY_SPECIFIC_BACKENDS and MA_ENABLE_WASAPI.
+- When MINIAUDIO_ENABLE_ONLY_SPECIFIC_BACKENDS is enabled, individual
+  MINIAUDIO_ENABLE_* options select the permitted backends.
+- Do not confuse CMake option names (MINIAUDIO_*) with C preprocessor
+  definitions (MA_*).
+- Emscripten configuration forces Web Audio, disables runtime linking and
+  disables the C89 option.
+
+Platform and linking behavior:
+- On Apple platforms other than macOS/Darwin, miniaudio.c is compiled as
+  Objective-C or Objective-C++ because the mobile Apple implementation uses
+  Objective-C facilities.
+- macOS/Darwin follows the C path described in the build comments.
+- On Unix, the build searches for dl, pthread and m libraries.
+- 32-bit ARM may additionally need libatomic.
+- With runtime linking disabled, CMake searches for certain backend development
+  libraries, including PulseAudio, ALSA, sndio and JACK.
+- These are build/link configuration decisions; actual platform support must
+  still be verified in the header and backend source.
+
+Optional integrations:
+- Optional Vorbis and Opus decoder libraries can be found through pkg-config or
+  built from external source directories when those directories are present.
+- Extra node targets include channel_combiner, channel_separator, ltrim, reverb
+  and vocoder.
+- SDL2 is detected for an optional SDL example; this does not make SDL2 a
+  built-in miniaudio device backend.
+- Steam Audio is detected for an optional example/integration. The shown
+  architecture selection covers x86/x86_64 Windows and Linux paths.
+- Absence of these optional dependencies excludes the relevant optional target;
+  it does not mean the core miniaudio target requires them.
+
+Tests and examples:
+- CMake registers device I/O, conversion, filtering and generation tests, plus a
+  C++ device I/O test when C++ is enabled.
+- The build comments state that tests and examples compile as single translation
+  units, with no need to link the miniaudio target into each one.
+- Examples cover custom backends/decoders, duplex, node graph, resource manager,
+  playback/capture, loopback and spatialization.
+- CTest registration is not evidence that tests were executed in our environment.
+
+Items requiring further verification:
+- Several compiler-flag decisions use CMAKE_CXX_COMPILER_ID even though the
+  normal miniaudio source is C. Check whether this matters in toolchains where
+  C and C++ compiler IDs differ. This is a review question, not a confirmed bug.
+- Verify the exact platform generator/toolchain behavior for every target we
+  intend to support, especially iOS/iPadOS and Android.
+- Verify which optional directories/dependencies actually exist in the uploaded
+  snapshot before enabling related CMake targets.
+
+Project relevance:
+- The backend selection model is useful for building only the target platform's
+  backend(s), rather than compiling every backend into every target.
+- We should control miniaudio options centrally in our own build layer and avoid
+  uncontrolled defaults.
+- We should not adopt the high-level miniaudio engine or optional nodes just
+  because CMake can build them. Each component needs a separate design review.
+
+Preliminary decision:
+Keep CMakeLists.txt as the upstream build reference. Treat its backend-selection
+and platform logic as useful material for our own build design, not as a
+replacement for our project-level build system.
+Classification: Development & Research reference; optional backend support is
+subject to further review.
+
+----------------------------------------------------------------------
+2.3 CONTRIBUTING.md
+Status: REVIEWED
+----------------------------------------------------------------------
+Purpose:
+Defines the maintainer's contribution process and design philosophy.
+
+Important findings:
+- Bug reports should include reproducible steps, sample programs and files.
+- Contributors are asked to discuss significant work before doing it.
+- Pull requests should be based on the dev branch, split into logical commits,
+  and every commit should compile.
+- The stated coding style emphasizes C89, /* ... */ comments, declarations at
+  the start of code blocks and four-space indentation.
+- The stated core goals are a single-file library, no external dependencies and
+  public-domain availability.
+- Contributions must be released under the same licensing choice as the
+  project: public domain or MIT-0.
+- The document discourages adding third-party dependencies and splitting the
+  core library into multiple files.
+
+Project relevance:
+- If we patch or fork miniaudio, we are taking on responsibility for maintaining
+  a divergence from upstream.
+- Prefer a wrapper/adapter in our own code over invasive modifications to the
+  miniaudio core unless a specific source-level reason justifies a patch.
+- Preserve upstream source and document every patch separately.
+- C89 style is the upstream contribution convention; it does not force our own
+  engine code to use C89.
+
+Preliminary decision:
+Keep this file as the upstream contribution policy reference.
+Classification: Development & Research reference.
+
+----------------------------------------------------------------------
+2.4 LICENSE
+Status: REVIEWED
+----------------------------------------------------------------------
+The file offers a choice between:
+1. Public Domain dedication (Unlicense).
+2. MIT No Attribution (MIT-0).
+
+Both alternatives include an "AS IS" warranty disclaimer and limitation of
+liability. The license text identifies David Reid and includes a 2025 copyright
+line in the MIT-0 alternative.
+
+Project relevance:
+- Record which alternative is selected when using or redistributing the library.
+- Do not treat the two alternatives as cumulative licenses; the source presents
+  them as a choice.
+- Keep the license file with the source snapshot and preserve notices as
+  appropriate to the selected option.
+- A final distribution/legal review is separate from this engineering review.
+
+Preliminary decision:
+License file is essential and must be retained.
+Classification: Production requirement / legal reference if miniaudio is used.
+No final legal determination is made here.
+
+----------------------------------------------------------------------
+2.5 README.md
+Status: REVIEWED
+----------------------------------------------------------------------
+Purpose:
+Project overview, feature summary, usage examples, build instructions, supported
+platforms, backend list, security policy link and license summary.
+
+Documented feature groups:
+- Low-level audio device I/O.
+- High-level sound management, mixing, effects and basic optional 3D
+  spatialization.
+- Node graph and resource management.
+- Built-in WAV, FLAC and MP3 decoding; custom decoder support.
+- WAV encoding, data conversion, resampling, channel mapping, waveform/noise
+  generation and filters/effects.
+
+Important limits and build notes:
+- The README states that core miniaudio is written in C and has no dependency
+  beyond the standard library.
+- Preferred integration is adding miniaudio.c and miniaudio.h directly to the
+  source tree; ABI compatibility is not guaranteed between releases, including
+  bug-fix releases. Static integration is recommended over assuming a stable
+  shared-library ABI.
+- Linux/BSD may require pthread and math libraries; dl and atomic may be needed.
+- iOS must be compiled as Objective-C.
+- Supported platforms listed: Windows, macOS/iOS, Linux, FreeBSD/OpenBSD/
+  NetBSD, Android, Raspberry Pi and Emscripten/HTML5.
+- Other platforms may require a custom backend.
+- Backends listed include WASAPI, DirectSound, WinMM, Core Audio, ALSA,
+  PulseAudio, JACK, sndio, audio(4), OSS, AAudio, OpenSL ES, Web Audio, Null
+  and Custom. SDL and OpenAL are not in this current backend list.
+- The README says miniaudio's high-level spatialization is optional/basic. The
+  more detailed header documentation reviewed so far says HRTF and environmental
+  occlusion are not currently supported in this release.
+
+Project relevance:
+- miniaudio may be useful as a cross-platform low-level device/capture/playback
+  layer.
+- Its built-in high-level engine is not equivalent to the simulation-oriented
+  Audio Engine planned for Carnivores Remastered.
+- Do not assume its spatialization provides our planned environmental acoustic
+  model, terrain occlusion, acoustic regions, creature hearing profiles or
+  event history.
+
+Preliminary decision:
+Keep README.md as the entry-point and platform/build reference.
+Classification: Development & Research reference.
+
+----------------------------------------------------------------------
+2.6 miniaudio.c
+Status: REVIEWED
+----------------------------------------------------------------------
+Full content:
+    #define MINIAUDIO_IMPLEMENTATION
+    #include "miniaudio.h"
+
+Purpose:
+Defines the implementation in one translation unit by enabling
+MINIAUDIO_IMPLEMENTATION and including miniaudio.h.
+
+Project relevance:
+- Compile this source exactly once for the selected miniaudio build.
+- Do not also define MINIAUDIO_IMPLEMENTATION in another source file.
+- Application files should include miniaudio.h as a declaration/interface header.
+
+Preliminary decision:
+Required when using the documented .c/.h integration model.
+Classification: Production Component (implementation translation unit).
+
+----------------------------------------------------------------------
+2.7 miniaudio.pc.in
+Status: REVIEWED
+----------------------------------------------------------------------
+Purpose:
+Template used by CMake to generate the pkg-config metadata file.
+
+Fields:
+- Installation prefix, include directory and library directory.
+- Package name, description, URL and license label.
+- Version from the CMake project version.
+- Private package requirements and private linker dependencies.
+- Compiler include flags and compile-time definitions.
+- Library flags for linking miniaudio.
+
+Project relevance:
+- Relevant to Linux/BSD packaging and downstream pkg-config consumers.
+- It is metadata for build integration, not part of the runtime audio engine.
+- CMake derives the dependency and compiler-flag values before configuring it.
+
+Preliminary decision:
+Retain for upstream build/packaging parity. It is not a runtime dependency.
+Classification: Development & Research / packaging support.
+
+----------------------------------------------------------------------
+2.8 miniaudio.h
+Status: IN PROGRESS
+Reviewed line ranges: 1-1200 only (not the complete 90k-line header).
+No complete review or code-level approval has been made.
+
+Header identity:
+- File size reported by GitHub: 4,161,918 bytes.
+- Git blob SHA:
+  b8f61372d97c88b54b97227a5d1d60902726b8e4
+- Header version banner: v0.11.26 - 2026-10-31.
+
+Findings from the reviewed documentation portion (lines 1-1200):
+
+A. Object lifetime and API conventions
+- miniaudio uses transparent/public structures rather than opaque handles.
+- The application allocates object storage.
+- The address of each initialized object must remain stable during its lifetime.
+- Do not copy initialized miniaudio objects as ordinary value structures.
+- The library consistently uses config/init patterns; config objects can be
+  temporary after initialization.
+
+B. Low-level device API
+- ma_device supports playback, capture, full-duplex and loopback where the
+  backend supports it.
+- Data is exchanged asynchronously using a caller-supplied callback.
+- A PCM frame contains one sample per channel; multi-channel samples are
+  interleaved.
+- Formats described include f32, s16, packed s24, s32 and u8; formats are
+  native-endian.
+- Sample rate is expressed in Hz. The documentation recommends a practical
+  range of 8000-384000 Hz.
+- Playback and capture may use different formats/channel counts in duplex
+  configuration, but the sample rate is shared; conversion between differing
+  playback/capture formats may be the application's responsibility.
+- The documented callback restrictions explicitly prohibit calling
+  ma_device_init(), ma_device_init_ex(), ma_device_uninit(),
+  ma_device_start() or ma_device_stop() from inside the data callback because
+  this can deadlock.
+- Lifecycle changes must be requested from callback-safe signaling and handled
+  outside the callback.
+
+C. Context and device enumeration
+- ma_context sits above devices and manages backend-level operations and
+  enumeration.
+- A context object must also remain at a stable memory address.
+- Device-info arrays returned by ma_context_get_devices() are internally
+  managed; the caller must not free them.
+- A caller-created context should be passed to device initialization when
+  already created; passing NULL may cause miniaudio to create/manage a context.
+
+D. High-level engine
+- ma_engine wraps a resource manager and node graph, and normally creates an
+  internal playback device.
+- It can instead use a caller-provided device, or operate without a device for
+  offline processing; in the no-device case the caller provides channel count
+  and sample rate and calls ma_engine_read_pcm_frames().
+- A custom resource manager can be shared between multiple engine instances.
+- Decoding can be requested during loading with MA_SOUND_FLAG_DECODE; the
+  documentation warns that decoding at mix time may be too expensive for an
+  audio thread.
+- Asynchronous loading is available with MA_SOUND_FLAG_ASYNC.
+- The built-in engine supports listener positioning/orientation, cones,
+  attenuation models and Doppler.
+- The documented coordinate convention is +X right, +Y up and -Z forward.
+- The reviewed documentation states HRTF and environmental occlusion are not
+  currently supported in this release.
+
+E. Data-source abstraction
+- ma_data_source is a generic interface used by decoders, waveform/noise
+  generators and custom data sources.
+- APIs cover PCM-frame reads, seeking, format, cursor, length, ranges, looping
+  and chaining.
+- Some data sources have unknown or undefined lengths; querying length on a
+  stream of unknown length may never return.
+- Chaining setup is explicitly documented as not thread safe while the audio
+  thread may be reading the chain.
+- The documentation advises against seeking/reusing one data source for
+  simultaneous instances; separate data-source instances should be initialized.
+- A custom data source embeds ma_data_source_base as its first member, provides
+  a vtable, and initializes/uninitializes the base through miniaudio functions.
+
+F. Build options documented in the header
+- Backend filtering uses MA_NO_* and MA_ENABLE_ONLY_SPECIFIC_BACKENDS /
+  MA_ENABLE_* definitions.
+- MA_NO_DEVICE_IO removes context/device playback and capture APIs but leaves
+  other library areas available.
+- MA_NO_NODE_GRAPH also disables the high-level engine because of the dependency.
+- MA_NO_RESOURCE_MANAGER removes resource-manager functionality and several
+  engine file-loading helpers.
+- MA_NO_THREADING must be used with MA_NO_DEVICE_IO according to the docs.
+- SIMD feature disabling options include MA_NO_SSE2, MA_NO_AVX2 and MA_NO_NEON.
+- MA_USE_STDINT is described as a compiler flag and must not be defined before
+  including miniaudio.c.
+- MA_NO_RUNTIME_LINKING can be needed on targets that do not permit dlopen-style
+  runtime linking and for Apple's notarization-related constraints.
+- The Emscripten documentation describes optional AudioWorklets and required
+  toolchain flags.
+
+Project relevance:
+- Potentially useful low-level device I/O and backend abstraction, pending source
+  review and real platform verification.
+- The high-level engine/resource-manager/node-graph functionality must be
+  evaluated separately from the project's own simulation architecture.
+- Callback restrictions, stable object addresses and data-source thread-safety
+  are important integration constraints.
+- Do not assume miniaudio's spatializer covers advanced environmental acoustics.
+
+Unresolved work for this file:
+- Continue reading the rest of miniaudio.h in bounded, thematic ranges.
+- Compare documentation statements with actual declarations and implementation.
+- Inspect object lifecycle, callback dispatch, backend selection, threading,
+  synchronization, allocation, data conversion/resampling and error handling.
+- Examine every backend needed by our target platforms.
+- Inspect the final license notices and implementation configuration.
+- Verify whether any observed concern is a real defect, an upstream limitation,
+  or merely a design choice.
+
+======================================================================
+3. INITIAL PROJECT-LEVEL CONCLUSIONS (NOT FINAL INTEGRATION DECISIONS)
+======================================================================
+
+1. miniaudio's low-level device API is the strongest candidate for investigation
+   as a platform-specific audio I/O component.
+2. The high-level ma_engine is not automatically our engine. Its resource
+   manager, node graph, mixing model and basic spatialization need independent
+   review before any selective reuse.
+3. The library's backend build-selection approach is relevant to our
+   platform-specific build configuration.
+4. We must define a single owner for each real audio device stream. Other
+   libraries may be considered for separate roles only after their data flow,
+   timing, ownership and conversion responsibilities are specified.
+5. We should prefer wrapping miniaudio in our own integration layer over
+   modifying the upstream core without demonstrated necessity.
+6. No tests or builds were run as part of this source-reading session.
+
+======================================================================
+4. REVIEW PROGRESS
+======================================================================
+
+Completed:
+- CHANGES.md — full file read.
+- CMakeLists.txt — full file read.
+- CONTRIBUTING.md — full file read.
+- LICENSE — full file read.
+- README.md — full file read.
+- miniaudio.c — full file read.
+- miniaudio.pc.in — full file read.
+
+In progress:
+- miniaudio.h — lines 1-1200 reviewed; remaining content not yet reviewed.
+
+Not yet covered in this first batch:
+- No tests/, examples/, extras/, external/, resources/, tools/ or .github/
+  content is included in the current uploaded directory snapshot.
+
+Next review step:
+Continue miniaudio.h from line 1201 onward in bounded sections. Update this
+record only when each range has actually been examined.
