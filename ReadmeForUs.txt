@@ -1187,3 +1187,128 @@ Next action:
 - Start with #1223 and #1234 in core miniaudio.h, then investigate #1204
   and #1209 in WAV/RF64/W64 parsing/resource allocation.
 - When extras/decoders are uploaded, inspect #1216 separately.
+
+
+======================================================================
+PRIMARY IN-SOURCE PROGRAMMING MANUAL — miniaudio.h, lines 12-3736
+======================================================================
+
+Important clarification:
+The long block comment at the beginning of miniaudio.h is the maintainer's
+in-source programming manual for this exact release. It is divided into
+numbered sections 1 through 17 and is the primary authoritative guide to the
+public API, design assumptions, platform details, limitations, optimization
+conditions and miscellaneous caveats. It must be reviewed systematically
+before we infer behavior from implementation alone.
+
+Location:
+https://github.com/mackron/miniaudio/blob/0.11.26/miniaudio.h#L12-L3736
+
+The comment begins at approximately line 12 and closes at line 3736.
+
+Table of contents and line locations:
+1. Introduction — line 13
+   1.1 Low Level API — line 39
+   1.2 High Level API — line 277
+2. Building — line 453
+   2.1 Windows — line 469
+   2.3 Linux — line 503
+   2.4 BSD — line 509
+   2.5 Android — line 516
+   2.6 Emscripten — line 527
+   2.7 Build Options — line 547
+3. Definitions — line 720
+   3.1 Sample — line 726
+   3.2 Frame / PCM Frame — line 731
+   3.3 Channel — line 739
+   3.4 Sample Rate — line 748
+   3.5 Formats — line 753
+4. Data Sources — line 771
+   4.1 Custom Data Sources — line 939
+5. Engine — line 1023
+6. Resource Management — line 1525
+   6.1 Asynchronous Loading and Synchronization — line 1754
+   6.2 Resource Manager Implementation Details — line 1843
+       6.2.1 Job Queue — line 1881
+       6.2.2 Data Buffers — line 1926
+       6.2.3 Data Streams — line 1991
+7. Node Graph — line 2027
+   7.1 Timing — line 2366
+   7.2 Thread Safety and Locking — line 2417
+8. Decoding — line 2498
+   8.1 Custom Decoders — line 2591
+9. Encoding — line 2660
+10. Data Conversion — line 2716
+    10.1 Sample Format Conversion — line 2723
+        10.1.1 Dithering — line 2732
+    10.2 Channel Conversion — line 2765
+        10.2.1 Channel Mapping — line 2801
+    10.3 Resampling — line 2903
+        10.3.1 Resampling Algorithms — line 2992
+            10.3.1.1 Linear Resampling — line 2997
+        10.3.2 Custom Resamplers — line 3016
+    10.4 General Data Conversion — line 3058
+11. Filtering — line 3150
+    11.1 Biquad Filtering — line 3153
+    11.2 Low-Pass Filtering — line 3194
+    11.3 High-Pass Filtering — line 3253
+    11.4 Band-Pass Filtering — line 3269
+    11.5 Notch Filtering — line 3286
+    11.6 Peaking EQ Filtering — line 3297
+    11.7 Low Shelf Filtering — line 3308
+    11.8 High Shelf Filtering — line 3322
+12. Waveform and Noise Generation — line 3339
+    12.1 Waveforms — line 3342
+    12.2 Noise — line 3387
+13. Audio Buffers — line 3437
+14. Ring Buffers — line 3539
+15. Backends — line 3608
+    15.1 WASAPI — line 3639
+    15.2 PulseAudio — line 3648
+    15.3 Android — line 3654
+    15.4 UWP — line 3674
+    15.5 Web Audio / Emscripten — line 3688
+16. Optimization Tips — line 3702
+    16.1 Low Level API — line 3706
+    16.2 High Level API — line 3715
+17. Miscellaneous Notes — line 3729
+
+Important details from the final manual sections:
+- Backend table order is the default fallback priority when no backend is
+  specified. Backends unusable on a build target are excluded from that build.
+- WASAPI low-latency shared mode has a documented limitation when an
+  application-defined sample rate differs from the device native rate;
+  noAutoConvertSRC can move conversion into miniaudio's own resampler.
+- PulseAudio glitching/noise is documented as potentially environment-related;
+  the manual suggests checking system configuration or trying another backend.
+- Android OpenSL|ES permits only one active ma_context at a time.
+- AAudio enumeration exposes only default devices through this API because
+  AAudio lacks a device enumeration API; Java enumeration can be used to
+  obtain IDs.
+- UWP supports only default playback and capture devices.
+- Web Audio has documented ScriptProcessorNode deprecation concerns and
+  browser autoplay/user-interaction constraints.
+- Automatic stream routing is explicitly enabled for WASAPI and Core Audio;
+  other backends may support routing naturally, but not all were tested.
+- VC6 and earlier are restricted to decoding files smaller than 2 GB because
+  64-bit file APIs are unavailable.
+- Low-level noClip is only safe when the application has already clipped the
+  callback output correctly.
+- noPreSilence is only safe when the application always writes valid output
+  data to the complete callback output buffer.
+- High-level performance can be improved by disabling pitch processing or
+  spatialization for sounds that do not need those features, and by matching
+  the configured sample rate with asset sample rates to avoid conversion.
+
+Review methodology for this manual:
+- Treat each numbered section and subsection as a separate review unit.
+- For each unit, record the maintainer's exact documented contract and
+  limitations, then trace relevant APIs and claims into implementation.
+- Do not treat every limitation as a bug; some are platform/API constraints.
+- Do not skip prose caveats simply because they are comments. They may explain
+  when API calls are safe, what features are unsupported, and how backends
+  behave.
+- Mark each subsection as NOT STARTED / IN REVIEW / REVIEWED / NEEDS SOURCE
+  VERIFICATION in the review log.
+- The manual has now been indexed by section and line range, but this does not
+  mean every section has received a complete line-by-line technical review.
