@@ -8708,3 +8708,341 @@ K. SECTION 15 CONCLUSION
 - Section 15 is REVIEWED at the documentation level. No source code was
   modified; implementation and per-platform build verification remain
   open.
+
+
+======================================================================
+SECTION 16 — OPTIMIZATION TIPS
+Status: REVIEWED (documentation level)
+======================================================================
+
+Source location:
+- Pinned source: miniaudio v0.11.26
+- File: Miniaudio Library- Source Code/miniaudio.h
+- Reviewed documentation range: section 16, approximately lines 3702–3728.
+- Source blob SHA: b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+A. SECTION OVERVIEW
+-------------------
+
+This short section gives optimization advice for two API layers:
+
+1. Low Level API:
+   - Avoid miniaudio's output clipping pass when the application has
+     already guaranteed that its callback data is clipped.
+   - Avoid pre-silencing the output buffer when the callback guarantees
+     that it writes valid output data.
+
+2. High Level API:
+   - Avoid pitch-processing work for sounds that do not need Doppler or
+     pitch shifting.
+   - Avoid spatialization work for sounds that do not need spatialization.
+   - Use a consistent sample rate across sounds and the engine/resource
+     manager where possible to avoid sample-rate conversion.
+
+The section is brief and intentionally conditional: each optimization is
+recommended only when the application can guarantee the condition stated
+by the manual. These options should not be enabled globally just because
+they appear to reduce CPU work.
+
+B. LOW LEVEL API OPTIMIZATION
+-----------------------------
+
+1. noClip
+- The manual describes the data callback output as being clipped by
+  miniaudio before the data is copied into the output buffer.
+- If the application's callback has already clipped the data, the
+  application may set the device configuration option noClip to true.
+- This disables miniaudio's built-in clipping function.
+- The optimization removes redundant clipping work only when the
+  application's own output path has already enforced the required
+  clipping behavior.
+
+Safety requirements:
+- Establish exactly where clipping occurs in the complete signal path.
+- Ensure that every sample written to the device output satisfies the
+  intended numeric range when noClip is enabled.
+- Do not assume that clipping performed early in the chain remains
+  sufficient if later mixing, gain, filtering or other processing can
+  increase the signal level again.
+- If later stages can change the amplitude, make sure the final stage
+  before device output provides the necessary protection.
+- Test positive and negative overload, boundary values, all supported
+  output formats and every callback path.
+- Do not enable noClip when some callback paths bypass the application's
+  clipping stage or when clipping guarantees are uncertain.
+
+2. noPreSilence
+- The manual says miniaudio pre-silences the data callback's output
+  buffer by default.
+- If the application knows it will always write valid data to the output
+  buffer, it may set noPreSilence to true in the device configuration.
+- This disables the pre-silencing operation.
+
+Critical correctness condition:
+- The callback must write all output frames that the device expects on
+  every invocation, not merely the portion for which the application has
+  source data.
+- The guarantee must hold on every branch: normal processing, no active
+  voices, missing/late data, underrun, error handling, early return and
+  shutdown transitions.
+- If a section of the output buffer is not written, it must not be assumed
+  to contain silence. Its contents are not guaranteed by the disabled
+  pre-silencing behavior.
+- The application must explicitly fill unused output regions with valid
+  samples (usually silence) when appropriate.
+- A callback that sometimes writes fewer frames, leaves a tail untouched,
+  or exits early must not enable noPreSilence unless it has a separate,
+  complete output-initialization path.
+
+Engineering interpretation:
+- noPreSilence removes a default safety initialization step and transfers
+  responsibility for complete output-buffer initialization to the
+  application.
+- It is a correctness-sensitive option, not merely a harmless speed flag.
+- The engine should have a provable callback output-coverage rule before
+  considering this option.
+
+3. The two options are independent
+- noClip affects clipping work.
+- noPreSilence affects initialization of the output buffer to silence.
+- Neither option implies the other.
+- An application may need one, both or neither depending on its output
+  pipeline and correctness guarantees.
+- Their exact defaults, fields and code paths must be verified in the
+  pinned device configuration and callback implementation.
+
+C. HIGH LEVEL API OPTIMIZATION
+------------------------------
+
+1. MA_SOUND_FLAG_NO_PITCH
+- The manual recommends initializing a sound with MA_SOUND_FLAG_NO_PITCH
+  when that sound does not require Doppler or pitch shifting.
+- The intent is to avoid pitch-related processing for sounds that do not
+  need it.
+- This is a per-sound initialization choice in the documented example,
+  not a statement that all engine sounds should disable pitch.
+- Sounds that rely on Doppler, dynamic pitch changes or other pitch
+  variation must retain the required pitch capability.
+- Verify exactly which pitch-related nodes/state/processing are omitted
+  by this flag in the pinned implementation.
+- Verify whether later pitch-related setter calls are rejected,
+  ignored or otherwise constrained for a sound initialized with this
+  flag. Do not guess from the flag name alone.
+
+2. MA_SOUND_FLAG_NO_SPATIALIZATION
+- The manual recommends initializing a sound with
+  MA_SOUND_FLAG_NO_SPATIALIZATION when spatialization is not required.
+- This disables spatialization for that sound at initialization.
+- The manual explicitly says spatialization can be re-enabled later by
+  calling ma_sound_set_spatialization_enabled().
+- Therefore, the documented behavior is not necessarily an irreversible
+  choice for the entire lifetime of the sound.
+- Verify which spatial processing operations are bypassed by the flag,
+  whether any associated nodes or state are omitted, and the cost of
+  re-enabling spatialization after initialization.
+- Do not assume the flag removes every spatial-related property or that
+  it has no effect on later position/orientation/cone/Doppler processing
+  without inspecting the implementation.
+
+Potential use categories to evaluate:
+- Sounds that are intentionally global or non-positional, such as UI
+  cues or some non-world interface sounds, may be candidates.
+- Music or other non-positional content may also be candidates depending
+  on how the engine routes and mixes it.
+- In-world creature, weapon and environmental sounds generally need an
+  explicit decision based on whether they should have a world position,
+  listener-relative behavior or spatial attenuation.
+- These are engine design examples, not a claim that miniaudio classifies
+  these sound categories automatically.
+
+3. Consistent sample rate
+- The manual says that if all sounds use the same sample rate, the engine
+  sample rate should be configured to match those sounds.
+- For an application using a self-managed Resource Manager, it suggests
+  setting the decoded sample rate to match the sounds as well.
+- The stated benefit is avoiding sample-rate conversion.
+- This is a data-pipeline consistency optimization: avoid introducing a
+  conversion stage when all relevant content can already share one rate.
+
+Important limitations:
+- This recommendation is conditional on the sounds actually using a
+  common sample rate.
+- If source assets have different sample rates, conversion may still be
+  needed unless they are normalized during asset preparation or decode.
+- The final output device may negotiate a different native sample rate.
+  This section does not promise that matching the engine to source
+  sounds eliminates every possible conversion between engine and device.
+- Do not assume that setting the engine/resource manager rate changes
+  the native device's supported rate.
+- Verify the actual configured engine rate, decoded resource rate,
+  device rate and every converter/resampler stage.
+- Compare CPU, latency and audio quality with the selected conversion
+  path; never change rates solely from the nominal assumption that a
+  particular rate is always faster.
+
+D. ENGINEERING IMPLICATIONS FOR CARNIVORES REMASTERED
+-----------------------------------------------------
+
+1. Make optimization flags profile-driven
+- Keep noPitch and noSpatialization decisions explicit in sound
+  definitions/profiles rather than scattering arbitrary flag choices
+  through gameplay code.
+- Each sound category should declare whether it requires pitch behavior,
+  Doppler and spatial processing.
+- Preserve the ability to use different policies for different sound
+  classes.
+- Do not disable spatialization globally: our world-audio design depends
+  on positional behavior for many in-world sources and listeners.
+
+2. Define callback output completeness
+- Establish a strict rule that the low-level callback produces a complete
+  output block for every call.
+- Define what happens when no sound is active, a source is unavailable,
+  a ring buffer is empty, or a decoder/worker is late.
+- Fill the relevant output ranges deliberately; do not rely on a previous
+  callback's memory contents.
+- Only consider noPreSilence after this rule is implemented and
+  demonstrated for every path.
+
+3. Define clipping ownership at one known stage
+- Document which layer owns final output clipping/limiting.
+- Avoid duplicate clipping stages when a single final stage is
+  sufficient and verified.
+- Do not disable miniaudio clipping if the application has no equivalent
+  protection where it is needed.
+- Distinguish a hard clipper from a limiter or dynamic-range processor;
+  the manual's clipping optimization does not claim those processes are
+  interchangeable.
+
+4. Keep pitch capability per sound
+- Preserve Doppler and pitch changes for sound classes that need them.
+- Consider NO_PITCH only for sounds whose design and runtime behavior do
+  not require those operations.
+- Verify the effect of this flag on sound nodes and setter behavior
+  before using it as a standard profile property.
+
+5. Keep spatialization capability per sound
+- Non-spatial content may use NO_SPATIALIZATION if it does not need
+  position/listener processing.
+- Spatial world sounds should retain the required spatialization path.
+- Since the manual permits re-enabling spatialization later, decide
+  whether a sound can change class dynamically and what that transition
+  costs.
+
+6. Normalize sample rates intentionally
+- Inventory source asset rates before selecting a common engine rate.
+- Decide whether normalization happens in asset import, resource-manager
+  decode or runtime conversion.
+- Keep the chosen sample-rate policy explicit and consistent.
+- Verify the negotiated device rate separately from the asset/engine
+  rate.
+- Do not convert source assets destructively without preserving the
+  original media and recording the conversion policy.
+
+7. Measure before standardizing
+- The manual identifies possible sources of unnecessary work; it does
+  not quantify the savings on our target hardware.
+- Benchmark callback CPU time, voice count, sample rate, channel count
+  and block size before and after each optimization.
+- Measure for representative content on Windows, Linux, macOS and
+  Android targets, with other targets added when supported.
+- Record both performance and correctness results. A faster callback
+  that produces incomplete or clipped output incorrectly is not a valid
+  optimization.
+
+E. DOCUMENTATION LIMITATIONS AND FOLLOW-UP VERIFICATION
+-------------------------------------------------------
+
+Documentation observations:
+1. The section gives conditional recommendations, not measured
+   performance figures or universal defaults.
+2. The low-level tips concern the device data callback and its output
+   buffer; do not confuse them with arbitrary application-side buffers.
+3. noClip is safe only when the application's callback output is already
+   clipped appropriately at the correct point in the signal chain.
+4. noPreSilence requires complete output initialization by the callback
+   for every invocation and every execution path.
+5. MA_SOUND_FLAG_NO_PITCH is recommended only when Doppler and pitch
+   shifting are unnecessary.
+6. MA_SOUND_FLAG_NO_SPATIALIZATION is recommended only when spatial
+   processing is unnecessary; the manual explicitly documents that it
+   can be re-enabled with ma_sound_set_spatialization_enabled().
+7. Matching engine and sound sample rates can avoid a conversion stage,
+   but the manual does not promise to eliminate conversion required by
+   a device with a different native rate.
+8. The section does not provide benchmark results, numerical savings,
+   latency measurements or an ordering of which optimization is most
+   valuable.
+
+Implementation verification checklist:
+1. Inspect ma_device_config and confirm exact noClip/noPreSilence field
+   names, types and default values.
+2. Trace the low-level device callback to find exactly where output
+   pre-silencing occurs.
+3. Trace the clipping stage and confirm when it is bypassed by noClip.
+4. Determine the output formats and callback configurations for which
+   clipping/pre-silencing are applied.
+5. Verify the exact callback frame-count guarantee and whether every
+   invocation must fill the entire requested output block.
+6. Build a callback output-coverage audit covering normal processing,
+   no active sounds, source underruns, errors, short reads and shutdown.
+7. Verify that every output region is initialized when noPreSilence is
+   enabled, including explicit silence where no source data is available.
+8. Inspect MA_SOUND_FLAG_NO_PITCH declaration and initialization path.
+9. Trace which pitch/Doppler processing components are omitted by
+   MA_SOUND_FLAG_NO_PITCH.
+10. Check behavior of pitch and Doppler setters after initializing with
+    MA_SOUND_FLAG_NO_PITCH.
+11. Inspect MA_SOUND_FLAG_NO_SPATIALIZATION and verify exactly which
+    spatial stages it omits.
+12. Trace ma_sound_set_spatialization_enabled() and establish whether
+    re-enabling spatialization allocates, locks, reconnects nodes or
+    changes processing cost.
+13. Check behavior when the flag is combined with other sound flags and
+    initialization modes.
+14. Inspect engine sample-rate configuration and the self-managed
+    Resource Manager decodedSampleRate setting.
+15. Trace all places where engine, sound, resource manager and device
+    rates may differ and determine when conversion is inserted.
+16. Verify whether the backend may negotiate or convert to a device rate
+    different from the requested rate.
+17. Measure the CPU cost of clipping enabled/disabled using identical
+    callback workloads and output data.
+18. Measure pre-silencing enabled/disabled while verifying every output
+    sample is initialized in both cases.
+19. Compare pitch-enabled and NO_PITCH sound instances with representative
+    voice counts, including required Doppler cases.
+20. Compare spatialization-enabled and NO_SPATIALIZATION sounds for
+    representative positional and non-positional workloads.
+21. Measure resampling cost for mixed-rate assets versus normalized
+    assets at a common engine rate.
+22. Record the exact build, hardware, backend, sample rate, channel count,
+    block size, voice count and test data for each benchmark.
+23. Keep these focused optimization checks distinct from the future full
+    Audio Engine integration test phase, according to the project's
+    agreed testing policy.
+
+F. SECTION 16 CONCLUSION
+------------------------
+
+- The Low Level API offers noClip to bypass miniaudio's clipping step
+  when the application already clips the callback output correctly.
+- It offers noPreSilence to bypass pre-silencing when the callback
+  guarantees that it writes a complete valid output block on every call.
+- noPreSilence transfers a correctness responsibility to the application;
+  incomplete output writes must never rely on an untouched buffer region
+  being silent.
+- The High Level API offers MA_SOUND_FLAG_NO_PITCH for sounds that do
+  not need Doppler or pitch shifting.
+- MA_SOUND_FLAG_NO_SPATIALIZATION can avoid spatial processing for
+  sounds that do not need it and can be re-enabled through
+  ma_sound_set_spatialization_enabled().
+- Matching engine/resource-manager decoded sample rates to a common
+  sound sample rate can avoid sample-rate conversion where rates would
+  otherwise differ.
+- None of these recommendations is a universal optimization to enable
+  indiscriminately. Each depends on a correctness or content requirement.
+- The section gives no numerical performance results; the savings and
+  trade-offs must be measured on our target configurations.
+- Section 16 is REVIEWED at the documentation level. No source code was
+  modified; the implementation and benchmark checklist remains open.
