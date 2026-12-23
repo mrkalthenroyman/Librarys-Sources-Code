@@ -1758,3 +1758,482 @@ Section 1 conclusion:
 - Section 1 is REVIEWED at the documentation level. The implementation
   verification items above remain open; no code changes or fixes have been
   made during this review.
+
+======================================================================
+SECTION 2 REVIEW — BUILDING
+======================================================================
+
+Source:
+- Pinned source: miniaudio v0.11.26
+- File: Miniaudio Library- Source Code/miniaudio.h
+- Upstream source: https://github.com/mackron/miniaudio/blob/0.11.26/miniaudio.h#L453-L719
+- Reviewed documentation ranges:
+  - 2. Building: approximately lines 453-467
+  - 2.1 Windows: approximately lines 469-475
+  - 2.2 macOS and iOS: approximately lines 477-500
+  - 2.3 Linux: approximately lines 503-507
+  - 2.4 BSD: approximately lines 509-514
+  - 2.5 Android: approximately lines 516-525
+  - 2.6 Emscripten: approximately lines 527-545
+  - 2.7 Build Options: approximately lines 547-719
+
+Review status:
+- Documentation review: REVIEWED.
+- Actual build configuration and platform verification: NOT STARTED as part
+  of this section review.
+- The section documents requirements and options; it does not prove that our
+  current CMake presets already implement all of them.
+
+A. GENERAL BUILD MODEL
+----------------------
+
+1. Dependency model
+- The maintainer says miniaudio should work out of the box without downloading
+  or installing dependencies.
+- This means the library does not normally require external audio packages
+  merely to compile its standard implementation. It does NOT mean every
+  target has no system libraries/frameworks to link.
+- Platform-specific linker requirements are documented separately below.
+
+2. Source integration and linking model
+- The preferred integration described by the maintainer is adding miniaudio
+  directly to the application's source tree.
+- Building it as a normal library is also supported.
+- Shared-library integration requires caution because ABI compatibility is
+  not guaranteed between releases, including bug-fix releases.
+- The maintainer recommends static linking.
+- Engineering implications:
+  - Keep the exact miniaudio revision pinned and visible in our build.
+  - Prefer static linking for our current project integration.
+  - Avoid promising ABI compatibility across library updates.
+  - Rebuild miniaudio and dependent code together after a version change.
+  - If a shared library is considered later, treat its ABI as an explicitly
+    versioned interface and test every update.
+
+3. SIMD compilation
+- GCC and Clang require target compiler flags such as -msse2 or -mavx2 to
+  enable the corresponding SIMD optimizations.
+- These flags are examples for particular instruction sets; they are not
+  universal flags to apply indiscriminately to every architecture.
+- The build-option list separately provides MA_NO_SSE2, MA_NO_AVX2 and
+  MA_NO_NEON to disable those optimized paths.
+- Engineering implications:
+  - Select SIMD flags according to the target CPU/architecture and the
+    minimum hardware we intend to support.
+  - Do not compile a generic binary with an instruction-set requirement
+    that excludes supported machines.
+  - Keep architecture-specific optimization choices in per-target build
+    configuration rather than global settings for every platform.
+  - Validate the runtime/compile-time feature assumptions when we later
+    inspect the implementation.
+
+4. Atomic runtime linker requirement
+- If the linker reports undefined references such as
+  __sync_val_compare_and_swap_8 or __atomic_load_8, the maintainer says to
+  link with -latomic.
+- This is a conditional requirement triggered by the toolchain/target, not
+  a universal dependency for all builds.
+- Linux and BSD sections specifically mention that 32-bit ARM may require
+  -latomic.
+- Engineering implication:
+  - Add libatomic only to the target configurations that need it and verify
+    it with the actual compiler/linker. Do not assume every ARM target or
+    every 64-bit target has the same requirement.
+
+B. PLATFORM-SPECIFIC BUILD NOTES
+--------------------------------
+
+1. Windows
+- The regular Windows build is documented as compiling with popular
+  compilers without extra include paths or linked libraries.
+- UWP may require mmdevapi.lib if the linker reports an unresolved
+  ActivateAudioInterfaceAsync() symbol.
+- MA_FORCE_UWP is a separate build option affecting only the WASAPI backend;
+  the manual says UWP is normally auto-detected and this option is mainly
+  useful for debugging.
+- Engineering implications:
+  - Keep ordinary desktop Windows and UWP build configurations distinct.
+  - Do not add mmdevapi.lib to every Windows target without a reason; add it
+    when the UWP path/toolchain requires it.
+  - Do not force the UWP code path in normal desktop builds.
+
+2. macOS and iOS
+- The macOS build is documented to work without extra downloaded
+  dependencies, libraries or frameworks in the normal configuration.
+- The iOS build must compile miniaudio as Objective-C and link the required
+  Apple frameworks.
+- For command-line builds, the documentation calls out -lpthread and -lm.
+- Apple runtime framework linking can cause an application to fail Apple's
+  notarization process in some circumstances.
+- The manual documents two possible approaches:
+  A. Disable runtime linking with MA_NO_RUNTIME_LINKING and link:
+       -framework CoreFoundation
+       -framework CoreAudio
+       -framework AudioToolbox
+     If AudioToolbox produces linker errors, the manual suggests trying
+     AudioUnit instead; it notes this may arise with older iOS versions.
+  B. Keep runtime linking and add the following entitlements:
+       com.apple.security.cs.allow-dyld-environment-variables = true
+       com.apple.security.cs.allow-unsigned-executable-memory = true
+- Engineering implications:
+  - The iOS source language requirement is a real build-system requirement;
+    the target must compile the implementation as Objective-C, not merely
+    compile all project files as plain C.
+  - Keep Apple platform compile-language and framework-link settings in the
+    Apple-specific build configuration.
+  - Treat notarization as a packaging/signing validation stage, not merely a
+    compile test.
+  - Do not add the two entitlements automatically. They alter executable
+    security policy and must be evaluated against Apple's current signing,
+    sandbox and distribution requirements before use.
+  - Prefer investigating the explicit framework-linking route first when
+    runtime linking conflicts with notarization; validate the correct
+    frameworks for each supported Apple OS/SDK.
+  - iPadOS is not separately discussed in this passage; confirm its build
+    behavior through the iOS toolchain and actual target configuration.
+
+3. Linux
+- The documented link libraries are:
+    -ldl
+    -lpthread
+    -lm
+- No extra development packages are said to be required.
+- 32-bit ARM may require -latomic.
+- Engineering implications:
+  - Represent these as Linux target link requirements in CMake.
+  - Keep libatomic conditional on the actual architecture/toolchain result.
+  - Confirm whether the chosen libc/toolchain needs each linker item rather
+    than copying flags blindly to unrelated operating systems.
+
+4. BSD
+- The documented link libraries are -lpthread and -lm.
+- Backend mapping stated by the manual:
+  - NetBSD: audio(4)
+  - OpenBSD: sndio
+  - FreeBSD: OSS
+- 32-bit ARM may require -latomic.
+- BSD is not currently one of the stated primary Carnivores Remastered
+  targets. Preserve this information as a possible portability reference,
+  but do not expand current build scope solely because the library supports
+  it.
+
+5. Android
+- AAudio has the highest backend priority on Android.
+- The manual says AAudio works without special compiler configuration and
+  is supported from Android 8 onward.
+- Older Android versions fall back to OpenSL|ES, which requires API level
+  16 or later.
+- The maintainer reports that OpenSL|ES can fail to initialize on some
+  devices because dlopen() cannot open libOpenSLES.so.
+- The documented workaround for that situation is to define
+  MA_NO_RUNTIME_LINKING and link with -lOpenSLES.
+- Engineering implications:
+  - Keep AAudio as the preferred backend for supported Android versions.
+  - Treat OpenSL|ES as a compatibility fallback, not as an equal-priority
+    default for modern devices.
+  - Test both the normal runtime-linking path and the documented fallback
+    on actual devices/emulators where possible.
+  - Apply MA_NO_RUNTIME_LINKING only when required and review its other
+    platform/compiler caveats before making it a global Android setting.
+  - Android API-level support and backend availability must be explicit in
+    the platform matrix; the mere presence of Android support does not mean
+    all backends exist on every Android version.
+
+6. Emscripten / Web Audio
+- The Emscripten build is documented to emit Web Audio JavaScript and
+  normally compile without additional dependencies.
+- The manual explicitly says not to use -std=c* or -ansi compiler flags for
+  Emscripten builds.
+- AudioWorklet support is opt-in through MA_ENABLE_AUDIO_WORKLETS and
+  requires:
+    -sAUDIO_WORKLET=1
+    -sWASM_WORKERS=1
+    -sASYNCIFY
+- Local execution is shown through emrun.
+- Emscripten is not currently part of our primary target list. Keep this
+  as a future-portability note, not a current build requirement.
+- If Web is added later, its compiler options must be isolated from the
+  ordinary native C23 build flags. Do not blindly reuse the same -std flag
+  set for Emscripten.
+
+C. BUILD OPTIONS — BACKEND SELECTION
+------------------------------------
+
+The manual says the options can generally be defined before including
+miniaudio.c or supplied as compiler flags. These are compile-time controls
+for the miniaudio implementation and should be centralized in our build
+configuration.
+
+1. Disable individual backends
+- MA_NO_WASAPI: disable WASAPI.
+- MA_NO_DSOUND: disable DirectSound.
+- MA_NO_WINMM: disable WinMM.
+- MA_NO_ALSA: disable ALSA.
+- MA_NO_PULSEAUDIO: disable PulseAudio.
+- MA_NO_JACK: disable JACK.
+- MA_NO_COREAUDIO: disable Core Audio.
+- MA_NO_SNDIO: disable sndio.
+- MA_NO_AUDIO4: disable audio(4).
+- MA_NO_OSS: disable OSS.
+- MA_NO_AAUDIO: disable AAudio.
+- MA_NO_OPENSL: disable OpenSL|ES.
+- MA_NO_WEBAUDIO: disable Web Audio.
+- MA_NO_CUSTOM: disable custom backends.
+- MA_NO_NULL: disable the null backend.
+
+2. Whitelist only selected backends
+- MA_ENABLE_ONLY_SPECIFIC_BACKENDS disables all backends by default.
+- When it is enabled, the desired backends must be explicitly re-enabled
+  through their corresponding MA_ENABLE_* options.
+- Documented matching enable options:
+  MA_ENABLE_WASAPI, MA_ENABLE_DSOUND, MA_ENABLE_WINMM, MA_ENABLE_ALSA,
+  MA_ENABLE_PULSEAUDIO, MA_ENABLE_JACK, MA_ENABLE_COREAUDIO,
+  MA_ENABLE_SNDIO, MA_ENABLE_AUDIO4, MA_ENABLE_OSS, MA_ENABLE_AAUDIO,
+  MA_ENABLE_OPENSL, MA_ENABLE_WEBAUDIO, MA_ENABLE_CUSTOM and MA_ENABLE_NULL.
+- The manual says these MA_ENABLE_* options are used together with
+  MA_ENABLE_ONLY_SPECIFIC_BACKENDS.
+- Engineering implications:
+  - A per-platform backend whitelist can reduce unused backend code and
+    make backend selection deliberate.
+  - Build one clear backend set per target OS rather than enabling every
+    backend everywhere.
+  - Ensure the selected backend set still includes the fallback behavior
+    we intend to support.
+  - Verify CMake's actual option-to-compile-definition mapping before
+    relying on these names in our CMake presets. The C preprocessor macro
+    names in this manual and CMake cache option names are not necessarily
+    identical.
+  - Keep custom and null backends intentional: do not remove them without
+    checking whether they are useful for testing, offline processing or
+    future adapter work.
+
+D. BUILD OPTIONS — FEATURE/API REDUCTION
+----------------------------------------
+
+1. Decoding and encoding
+- MA_NO_DECODING disables decoding APIs.
+- MA_NO_ENCODING disables encoding APIs.
+- MA_NO_WAV disables the built-in WAV decoder and encoder.
+- MA_NO_FLAC disables the built-in FLAC decoder.
+- MA_NO_MP3 disables the built-in MP3 decoder.
+- These options operate at different levels: general API families versus
+  specific built-in formats.
+- Engineering implications:
+  - Decide supported media formats deliberately.
+  - Do not disable MA_NO_WAV if we still need the built-in WAV encoder or
+    decoder.
+  - Do not confuse removal of a built-in format implementation with removal
+    of all decoding/encoding APIs.
+  - Review asset formats and any custom decoder requirements before
+    reducing these features.
+
+2. Device I/O
+- MA_NO_DEVICE_IO disables playback and recording and removes ma_context and
+  ma_device APIs.
+- The manual describes this as useful when miniaudio is used only for data
+  conversion and/or decoding.
+- Engineering implication:
+  - This option is incompatible with using miniaudio as our physical device
+    backend. Do not enable it for a build that needs playback or capture.
+
+3. Resource Manager
+- MA_NO_RESOURCE_MANAGER disables the Resource Manager.
+- When used with the Engine, the manual says it also disables:
+    ma_sound_init_from_file()
+    ma_sound_init_from_file_w()
+    ma_sound_init_copy()
+    ma_engine_play_sound_ex()
+    ma_engine_play_sound()
+- The remaining way to initialize a ma_sound is from a data source.
+- Engineering implications:
+  - Disabling the Resource Manager does not mean that every possible ma_sound
+    use disappears; data-source-based initialization remains documented.
+  - This may be relevant if we later choose to own asset loading and lifetime
+    management ourselves.
+  - The cost/benefit cannot be decided until Sections 4, 5 and 6 have been
+    reviewed.
+
+4. Node Graph and Engine
+- MA_NO_NODE_GRAPH disables the Node Graph API and also disables the Engine,
+  because the Engine depends on the Node Graph.
+- MA_NO_ENGINE disables the Engine API.
+- Engineering implications:
+  - MA_NO_NODE_GRAPH is a broader reduction than MA_NO_ENGINE.
+  - If we want miniaudio's engine but not its node graph, the documented
+    dependency means that combination is not available.
+  - If we want only the low-level device API, disabling the high-level
+    graph/engine facilities is a possible build choice, but this must be
+    decided after reviewing the relevant sections and architecture.
+
+5. Threading
+- MA_NO_THREADING disables miniaudio's ma_thread, ma_mutex, ma_semaphore
+  and ma_event APIs.
+- The manual says some API families require threading and therefore
+  MA_NO_DEVICE_IO must also be set when MA_NO_THREADING is used.
+- Engineering implication:
+  - MA_NO_THREADING is not a valid shortcut for making a normal device-driven
+    real-time audio engine single-threaded.
+  - It is intended for limited uses such as data conversion, decoding and/or
+    encoding where the dependent threaded API families are not needed.
+  - Do not combine MA_NO_THREADING with our expected device-I/O configuration
+    without contradicting the documented requirement.
+
+6. Generation and SIMD switches
+- MA_NO_GENERATION disables waveform and noise generation APIs, including
+  ma_waveform and ma_noise.
+- MA_NO_SSE2 disables SSE2 optimizations.
+- MA_NO_AVX2 disables AVX2 optimizations.
+- MA_NO_NEON disables NEON optimizations.
+- Engineering implications:
+  - Keep waveform/noise generation only if useful to our planned sound
+    generation or procedural audio features.
+  - SIMD disable switches can be useful for diagnosis, portability and
+    comparison builds; they are not automatically performance improvements.
+  - Match the selected SIMD implementation to each architecture's baseline.
+
+E. BUILD OPTIONS — PLATFORM, THREAD AND API CUSTOMIZATION
+---------------------------------------------------------
+
+1. Runtime linking
+- MA_NO_RUNTIME_LINKING disables runtime linking.
+- The manual identifies it as useful for Apple notarization and for targets
+  that do not permit runtime linking through dlopen().
+- The manual includes an additional caveat: on Linux, enabling this option
+  may cause compilation errors when combined with -std=c89 or -std=c99 due
+  to conflicts involving timespec and timeval.
+- Engineering implications:
+  - Treat runtime-linking policy as a platform-specific decision.
+  - Do not define MA_NO_RUNTIME_LINKING globally without reviewing Linux
+    compiler-mode consequences.
+  - Use target-specific build definitions and test the exact compiler,
+    libc and SDK combinations.
+
+2. Fixed-width integer types
+- MA_USE_STDINT forces use of stdint.h for sized integer types.
+- The manual explicitly says to pass this option as a compiler flag and NOT
+  to #define it before miniaudio.c.
+- Engineering implication:
+  - Preserve this unusual documented requirement exactly; do not move it
+    into an ordinary header define without verifying the implementation.
+  - Confirm which target/compiler combinations actually need it.
+
+3. Debug output
+- MA_DEBUG_OUTPUT enables printf() output for debug-level logs
+  (MA_LOG_LEVEL_DEBUG).
+- Engineering implications:
+  - Keep noisy debug output out of performance-sensitive release builds
+    unless intentionally required.
+  - Review the library logging configuration and callback behavior before
+    adopting this macro as the project's logging strategy.
+
+4. Windows COM initialization
+- MA_COINIT_VALUE is Windows-only and controls the value passed to internal
+  CoInitializeEx() calls.
+- Its documented default is COINIT_MULTITHREADED.
+- Engineering implication:
+  - Only override this after reviewing how our application and other
+    Windows components initialize COM and which thread owns each operation.
+
+5. UWP path selection
+- MA_FORCE_UWP is Windows-only and affects only WASAPI.
+- It forces the UWP code path rather than the normal desktop path.
+- The manual says this is normally auto-detected and is rarely needed except
+  for debugging.
+- Engineering implication:
+  - Keep this out of normal desktop configuration unless a concrete UWP
+    requirement or diagnostic case demands it.
+
+6. Internal thread hooks and stack size
+- MA_ON_THREAD_ENTRY inserts code executed as the first operation in a
+  miniaudio-managed thread entry point.
+- MA_ON_THREAD_EXIT inserts code executed immediately before that thread
+  entry point exits.
+- MA_THREAD_DEFAULT_STACK_SIZE changes the default stack size used by
+  miniaudio-managed threads.
+- Engineering implications:
+  - These are global implementation-level customization points, not
+    per-thread runtime callbacks.
+  - Inspect their exact expansion and thread creation paths before using
+    them for diagnostics, naming, profiling or stack tuning.
+  - Do not assume a custom stack size is safe for every backend/platform.
+
+7. Public API decoration
+- MA_API controls how public APIs are decorated; the default is extern.
+- Engineering implication:
+  - This may matter for symbol visibility, DLL/export decoration or a custom
+    library integration, but the exact platform macros and resulting ABI
+    must be checked before overriding it.
+
+F. IMPORTANT DISTINCTIONS AND WARNINGS
+--------------------------------------
+
+1. This manual section documents C preprocessor build macros. It does not
+   mean the CMake cache options have identical names or that defining a
+   CMake option automatically creates the corresponding macro in every
+   target. Inspect the repository's actual CMakeLists.txt and generated
+   compile definitions when designing our presets.
+
+2. The implementation is compiled in a translation unit that defines
+   MINIAUDIO_IMPLEMENTATION (in our supplied miniaudio.c). Build-affecting
+   definitions must be applied consistently to the implementation build.
+   Where public declarations depend on the same configuration, ensure the
+   application translation units see a compatible configuration as well.
+   Verify this against miniaudio's actual preprocessor structure before
+   finalizing the build system.
+
+3. Do not interpret "works out of the box" as "identical build settings for
+   every OS". Objective-C compilation, Apple frameworks, Linux system
+   libraries, Android API/backend differences, Emscripten flags and optional
+   atomic linkage all require target-aware configuration.
+
+4. Do not enable every optimization or disable every feature preemptively.
+   First identify the features our audio architecture actually uses, then
+   create a reproducible per-platform configuration and measure its result.
+
+G. FOLLOW-UP VERIFICATION ITEMS
+--------------------------------
+
+1. Compare every documented platform linker requirement against our
+   CMakeLists.txt and the actual generated link commands for Windows,
+   Linux, macOS, iOS and Android.
+2. Verify the iOS Objective-C compilation requirement with the exact source
+   file and Apple SDK configuration; account for iPadOS through the iOS
+   toolchain unless later evidence indicates a separate path.
+3. Verify Apple runtime linking and notarization behavior using the
+   intended distribution/signing model; do not add entitlements without
+   review.
+4. Verify Android AAudio/OpenSL|ES selection for the intended minimum API
+   level and test the OpenSL|ES runtime-linking fallback if that old path
+   remains in scope.
+5. Inspect how miniaudio selects and orders default backends, and whether
+   compile-time whitelisting preserves the desired fallback order.
+6. Compare CMake option names and target_compile_definitions against the
+   MA_* macros documented here.
+7. Verify where build definitions must be visible: implementation
+   translation unit, application translation units and any library target.
+8. Test conditional -latomic linkage only on affected toolchains/architectures.
+9. Validate SIMD flags against the minimum CPU/architecture supported by
+   each produced binary.
+10. Decide which API families can be disabled only after reviewing the
+    Data Sources, Engine, Resource Management, Decoding, Encoding and
+    Data Conversion sections.
+11. Record Emscripten and BSD as non-primary portability references unless
+    the project's platform scope changes.
+
+Section 2 conclusion:
+- miniaudio's normal implementation is designed to be easy to integrate and
+  does not generally require downloaded third-party dependencies, but its
+  system link requirements and compilation mode still vary by platform.
+- Static linking is the upstream recommendation because cross-release ABI
+  compatibility is not guaranteed.
+- Backend selection and feature reduction are controlled by compile-time
+  options; they should be configured deliberately per target platform.
+- MA_NO_DEVICE_IO and MA_NO_THREADING have significant architectural
+  consequences, and MA_NO_THREADING requires MA_NO_DEVICE_IO according to
+  this manual.
+- Apple Objective-C/framework requirements, Android backend differences,
+  Linux linker requirements, runtime linking and architecture-specific SIMD
+  choices must be reflected in target-specific build configurations.
+- Section 2 is REVIEWED at the documentation level. Actual CMake mapping,
+  compile commands and per-platform builds remain to be verified. No source
+  code or build configuration was modified during this review.
