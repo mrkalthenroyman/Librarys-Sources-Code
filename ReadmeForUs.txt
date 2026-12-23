@@ -2457,3 +2457,393 @@ Section 3 conclusion:
   buffer-size and data-rate calculations.
 - Section 3 is REVIEWED at the documentation level. The listed
   implementation/conversion checks remain open; no source code was modified.
+
+======================================================================
+SECTION 4 REVIEW — DATA SOURCES
+======================================================================
+
+Source:
+- Pinned source: miniaudio v0.11.26
+- File: Miniaudio Library- Source Code/miniaudio.h
+- Upstream source: https://github.com/mackron/miniaudio/blob/0.11.26/miniaudio.h#L771-L1022
+- Reviewed documentation ranges:
+  - 4. Data Sources: approximately lines 771-937
+  - 4.1 Custom Data Sources: approximately lines 939-1022
+
+Review status:
+- Documentation review: REVIEWED.
+- Implementation trace of the generic data-source functions, ranges, looping,
+  chaining and vtable dispatch: NOT STARTED.
+- No source code has been changed.
+
+A. SECTION 4 — THE DATA SOURCE ABSTRACTION
+-----------------------------------------
+- The maintainer defines a data source as an abstraction for retrieving audio
+  data from some source.
+- Examples explicitly named:
+  - ma_decoder
+  - ma_noise
+  - ma_waveform
+- ma_data_source is a generic interface for reading from a data source.
+- Any object that implements this interface can be passed to the generic
+  ma_data_source functions, with the documented exception that
+  ma_data_source_init() and ma_data_source_uninit() are used by the custom
+  data source itself.
+- The abstraction therefore does not represent only a file or decoder. It
+  can also represent generated audio or an application-defined source.
+- Engineering implications for Carnivores Remastered:
+  - Separate the identity/implementation of an audio source from consumers
+    that read PCM frames from it.
+  - Keep file decoding, procedural generation, memory-backed samples,
+    streamed data and future game-specific sources behind a common source
+    interface where appropriate.
+  - The game's sound event/acoustic simulation should not assume that every
+    sound begins as a file on disk.
+  - Review source lifetime, concurrency and format contracts before plugging
+    custom sources into the engine/mixer.
+
+B. READING PCM FRAMES
+---------------------
+
+1. Generic read operation
+- The documented generic read function is:
+    ma_data_source_read_pcm_frames(pDataSource, pFramesOut,
+                                   frameCount, pFramesRead)
+- It reads PCM frames from the supplied source into the output buffer.
+- pFramesRead is optional; NULL may be passed when the caller does not need
+  the actual number of frames read.
+- The function's frameCount is a count of PCM frames, not scalar samples.
+- If the returned number of frames is smaller than requested, the manual
+  says the end of the file/source has been reached.
+- MA_AT_END is returned only when the number of frames read is zero.
+- Important consequence:
+  - A partial read can provide valid audio data while not yet returning
+    MA_AT_END.
+  - Consume/process the reported framesRead before treating the source as
+    exhausted.
+  - Do not discard a partial block merely because it is shorter than the
+    requested frameCount.
+- Engineering implications:
+  - Every read loop must distinguish requested frames from actual frames
+    read.
+  - Handle zero frames, partial reads and error results as separate cases.
+  - Test exact-boundary reads, short final reads and repeated reads after
+    exhaustion.
+  - Confirm the exact relationship between MA_SUCCESS and MA_AT_END in the
+    implementation; follow the documented guarantee that MA_AT_END is only
+    returned when zero frames were read.
+
+2. Generic interface interoperability
+- Any object implementing the data-source interface can be passed to
+  ma_data_source_read_pcm_frames() and the other generic data-source
+  functions.
+- The manual demonstrates passing a ma_decoder directly as the source.
+- This means callers do not need a separate read API for every source type.
+- Engineering implication:
+  - Prefer generic source-consuming code over code that depends directly on
+    a specific decoder type, when the required features are supported by
+    the generic interface.
+
+3. Seeking forward and seeking to a position
+- The manual says NULL may be supplied as pFramesOut to read/seek forward
+  without retaining output data.
+- ma_data_source_seek_pcm_frames() is also identified as an alternative for
+  seeking forward.
+- ma_data_source_seek_to_pcm_frame() seeks to a specified PCM frame index.
+- Engineering implications:
+  - Distinguish advancing/consuming source time from repositioning to an
+    absolute PCM-frame position.
+  - Verify the exact semantics, cost and support of each path in the
+    implementation; not all source types necessarily support seeking.
+
+C. LENGTH, CURSOR AND FORMAT QUERIES
+------------------------------------
+
+1. Source length
+- ma_data_source_get_length_in_pcm_frames() retrieves total length in PCM
+  frames when the source can provide one.
+- Some sources have no meaningful finite length, such as noise and
+  waveforms.
+- Some decoder-backed sources may be unable to determine a length.
+- A source with an underlying stream of undefined length, such as internet
+  radio or a broadcast, may cause the length query to never return.
+- Engineering implications:
+  - Do not require every source to have a known duration.
+  - Represent unknown/indefinite length explicitly; do not silently treat
+    zero as a proven empty file.
+  - Avoid synchronous length queries on sources that may depend on
+    unbounded streams.
+  - Do not call a potentially blocking length query from a real-time audio
+    callback.
+  - Review timeout/cancellation and streaming behavior before supporting
+    network or broadcast sources.
+
+2. Current cursor
+- ma_data_source_get_cursor_in_pcm_frames() retrieves the current position
+  in PCM frames.
+- Engineering implication:
+  - Treat the cursor as a position in decoded PCM time, not a byte offset
+    into a compressed file.
+  - Verify whether cursor positions are relative to the full source or to a
+    selected range; the later range rules say range-related positions are
+    relative to the range start.
+
+3. Output data format
+- ma_data_source_get_data_format() can retrieve:
+  - sample format;
+  - channel count;
+  - sample rate;
+  - channel map.
+- Each output parameter that is not needed may be passed as NULL.
+- The channel map output includes a caller-supplied capacity.
+- Engineering implications:
+  - Query and validate source format before consuming data into a mixer or
+    converter.
+  - Do not infer sample rate, channel count or channel ordering from the
+    file extension or source type.
+  - Respect the capacity passed for the channel map.
+  - A custom source must report the same format that its read callback
+    actually emits.
+
+D. SOURCE RANGES AND LOOP POINTS
+--------------------------------
+
+1. Ranges
+- ma_data_source_set_range_in_pcm_frames() limits playback/reading to a
+  specified region of the underlying source.
+- The manual gives a sound-bank example: multiple sounds may be stored in
+  one file, and a range selects one sub-sound.
+- Once a range is active, positions such as the cursor and loop points are
+  relative to the beginning of the range.
+- Setting a range resets any previously defined loop point.
+- Engineering implications:
+  - A single underlying asset can potentially expose several logical
+    sub-sounds without duplicating the entire asset.
+  - Keep source-global offsets distinct from range-relative playback
+    positions.
+  - When a range changes, re-establish a custom loop point if the desired
+    behavior requires one.
+  - The exact end-boundary convention and validation of rangeBegin/rangeEnd
+    must be checked in the implementation; do not assume inclusive or
+    exclusive semantics from the introduction alone.
+
+2. Loop points and default loop behavior
+- ma_data_source_set_loop_point_in_pcm_frames() defines a custom loop region.
+- The loop point is relative to the current range.
+- The manual states that data sources loop after reaching the end by default.
+- This is an important documented behavior and must not be confused with
+  assumptions about other object types or with a game's own one-shot policy.
+- Engineering implications:
+  - Explicitly decide whether each source should loop or be treated as a
+    one-shot at the higher-level voice/playback layer.
+  - Verify the default loop state and how it interacts with range boundaries
+    and chained sources in the implementation.
+  - Do not rely on implicit defaults where one-shot sound behavior matters.
+  - Inspect exact loop-point boundary behavior and seeking interaction.
+
+E. DATA SOURCE CHAINING
+-----------------------
+
+1. Sequential sources
+- ma_data_source_set_next() links a source to another source.
+- The manual demonstrates linking decoder1 to decoder2.
+- Consumers should read from the top-level source in the chain.
+- When the first source reaches its end, the next source starts; the manual
+  describes this as a seamless transition without gaps.
+- Engineering implications:
+  - Chaining may be useful for sequential audio segments and continuous
+    playback assembled from multiple source objects.
+  - Consumers should hold/read from the head of the chain rather than
+    independently advancing each linked source.
+  - Confirm that chained sources have compatible formats/channel maps or
+    understand how the implementation handles format differences. The
+    introduction does not specify conversion between chained sources.
+  - Confirm the ownership/lifetime requirements for every linked source;
+    do not destroy a source while a chain may still reference it.
+
+2. Looping a chain
+- With looping enabled, only the currently active data source is looped.
+- The manual demonstrates looping the entire chain by linking the last
+  source back to the first.
+- Engineering implications:
+  - Per-source looping and whole-chain repetition are distinct behaviors.
+  - A cyclic chain must be constructed deliberately.
+  - Verify cycle handling, chain teardown and prevention of accidental
+    infinite/corrupt link structures in the implementation.
+
+3. Thread safety
+- The manual explicitly says setting up chaining is not thread safe.
+- Dynamically changing chain links while the audio thread is reading may
+  therefore be unsafe.
+- Engineering implications:
+  - Build or modify chain topology only when concurrent reading is stopped
+    or when a separately verified synchronization strategy is used.
+  - Do not mutate chain links directly from gameplay code while the audio
+    callback may traverse them.
+  - Review the Node Graph and thread-safety sections for broader real-time
+    coordination patterns, but do not assume those automatically make
+    data-source chaining safe.
+
+4. Multiple simultaneous instances
+- The maintainer explicitly warns against reusing one data source for
+  multiple simultaneous playbacks by repeatedly calling
+  ma_decoder_seek_to_pcm_frame().
+- Depending on source type, this may be extremely inefficient and can cause
+  glitches due to subtle changes in internal filter state.
+- The recommended approach is to initialize multiple data sources, one for
+  each playback instance.
+- Engineering implications:
+  - Separate shared asset/resource identity from per-voice source/decoder
+    state.
+  - A single compressed decoder object should not be treated as a freely
+    seekable shared source for multiple concurrent voices.
+  - A future asset cache may share immutable encoded data or decoded sample
+    storage while creating independent playback cursors/decoder states.
+  - Review Resource Manager behavior later before deciding how source
+    instances should share underlying memory or file data.
+
+F. 4.1 — CUSTOM DATA SOURCES
+----------------------------
+
+1. Required object layout
+- A custom data source is implemented by providing the functions in
+  ma_data_source_vtable.
+- The custom object's first member must be ma_data_source_base.
+- Example shape from the manual:
+    struct my_data_source
+    {
+        ma_data_source_base base;
+        ...
+    };
+- Engineering implications:
+  - Preserve the base as the first member exactly as documented.
+  - Do not insert another member before it or wrap it in a different layout
+    that changes this requirement.
+  - The rest of the structure may hold application-specific state, such as
+    a cursor, buffer reference, decoder state, generator parameters or
+    stream handle, subject to verified lifetime/threading rules.
+
+2. Vtable operations shown in the manual
+- read:
+  - Reads PCM frames.
+  - Must output data in the same format reported by the custom source's
+    get_data_format operation.
+- seek:
+  - Moves to a specified PCM frame.
+  - If seeking is unsupported, return MA_NOT_IMPLEMENTED.
+- get_data_format:
+  - Reports the source format.
+  - The example receives format, channel count, sample rate, channel map
+    and channel-map capacity.
+- get_cursor:
+  - Reports current position.
+  - If no cursor concept exists, return MA_NOT_IMPLEMENTED and set *pCursor
+    to 0.
+- get_length:
+  - Reports length in PCM frames.
+  - If no length exists or it is unknown, return MA_NOT_IMPLEMENTED and set
+    *pLength to 0.
+- Engineering implications:
+  - Implement only honest capabilities: do not fake seek support, a finite
+    length or a meaningful cursor when the source cannot provide one.
+  - Return MA_NOT_IMPLEMENTED for unsupported operations as shown.
+  - Ensure read output, data-format reporting and channel-map capacity agree.
+  - Handle partial reads and end-of-source semantics consistently with the
+    generic data-source contract.
+
+3. Custom source initialization
+- The custom source's initialization routine must:
+  - initialize a ma_data_source_config using ma_data_source_config_init();
+  - assign the custom vtable to baseConfig.vtable;
+  - call ma_data_source_init() with the config and the base member;
+  - then initialize the custom source's own state.
+- If base initialization fails, return the error.
+- The example returns MA_SUCCESS after custom state initialization.
+- Engineering implications:
+  - Follow config/init discipline for the base interface.
+  - Define failure cleanup for custom state initialization; if custom
+    initialization fails after the base is initialized, uninitialize the
+    base before returning. The example is illustrative and does not show
+    every partial-failure path.
+  - Keep the custom source object at a stable address for its lifetime,
+    consistent with Section 1's transparent-structure rule.
+
+4. Custom source uninitialization
+- The custom source's uninit routine first releases its own custom resources,
+  then calls ma_data_source_uninit(&pMyDataSource->base).
+- The manual explicitly states that ma_data_source_init() and
+  ma_data_source_uninit() are never called directly outside the custom data
+  source; the custom source calls them from its own init/uninit functions.
+- Engineering implications:
+  - Expose a type-specific init/uninit pair for each custom source type.
+  - Call the generic base init/uninit internally, not from consumers.
+  - Ensure all source-specific resources and dependent operations are
+    finished before destroying the base object.
+  - Keep destruction order explicit for sources that are chained or
+    referenced by other audio objects.
+
+G. POTENTIAL APPLICATIONS IN CARNIVORES REMASTERED
+--------------------------------------------------
+
+The data-source abstraction could be useful for several future source types.
+These are architectural possibilities, not claims that miniaudio already
+implements them:
+
+- File-backed sources for existing game audio assets.
+- Memory-backed sources for packed resources or sound-bank segments.
+- Procedural waveform/noise sources for generated test or in-game audio.
+- Custom sources for decoded/streamed assets managed by our own resource
+  system.
+- Sources for synthesized environmental/creature sounds if the generation
+  system produces PCM frames.
+- Composite/sequential sources for ordered audio segments, subject to the
+  format, lifetime and thread-safety checks above.
+
+The acoustic simulation itself remains separate. A data source supplies PCM
+audio; it does not by itself model propagation through terrain, obstruction,
+distance, environmental transmission, hearing sensitivity or AI reactions.
+
+H. FOLLOW-UP IMPLEMENTATION VERIFICATION
+-----------------------------------------
+
+1. Inspect the exact ma_data_source_vtable definition and verify callback
+   signatures, member order and any optional callbacks.
+2. Trace ma_data_source_read_pcm_frames() to verify partial reads, result
+   codes and MA_AT_END behavior.
+3. Verify default looping behavior, loop points, range reset behavior and
+   exact range boundary conventions.
+4. Determine whether cursor and loop positions are range-relative in every
+   relevant function, not merely in the documented examples.
+5. Trace behavior for unknown/indefinite source lengths and determine which
+   operations may block.
+6. Verify chained source format compatibility, transition behavior, pointer
+   ownership, cyclic chains and teardown.
+7. Confirm which operations are safe concurrently with reads; chaining is
+   explicitly documented as not thread safe to modify during reading.
+8. Test partial reads, empty sources, exact-end reads and unsupported
+   seek/length/cursor cases in custom sources.
+9. Check error cleanup when custom state initialization fails after
+   ma_data_source_init() succeeds.
+10. Review how decoders, resource-manager data buffers and node graph
+    consumers use the generic source interface in later sections.
+11. Compare multiple independent source instances with any proposed shared
+    asset-cache strategy; do not share mutable decoder/cursor/filter state
+    across concurrent voices.
+
+Section 4 conclusion:
+- Data Source is a general PCM-producing interface, not merely a file reader.
+- It unifies decoders, generated sources and custom application-defined
+  sources behind common read/seek/format/cursor/length operations.
+- PCM frame semantics apply to all positions, lengths and read counts.
+- Partial reads must be consumed; MA_AT_END is documented only for a zero
+  frame read.
+- Unknown length is a valid source condition and may make a length query
+  block indefinitely for unbounded streams.
+- Range, loop and chain operations have relative-position and thread-safety
+  rules that must be observed.
+- Concurrent playbacks need independent source/decoder instances rather
+  than repeatedly seeking one shared stateful decoder.
+- Custom sources must embed ma_data_source_base as their first member and
+  own the base init/uninit calls.
+- Section 4 is REVIEWED at the documentation level. Implementation
+  verification remains open; no source code was modified.
