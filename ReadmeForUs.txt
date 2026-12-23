@@ -5618,3 +5618,228 @@ J. SECTION 8 CONCLUSION
 - Section 8 is REVIEWED at the documentation level. Implementation tracing,
   custom codec example review and malformed-input testing remain open; no
   source code was modified.
+
+======================================================================
+SECTION 9 REVIEW — ENCODING
+======================================================================
+
+Source:
+- Pinned source: miniaudio v0.11.26
+- File: Miniaudio Library- Source Code/miniaudio.h
+- Upstream source: https://github.com/mackron/miniaudio/blob/0.11.26/miniaudio.h#L2660-L2715
+- Reviewed documentation range:
+  - 9. Encoding: approximately lines 2660-2715
+
+Review status:
+- Documentation review: REVIEWED.
+- Implementation trace of WAV header writing, output callbacks, sample
+  format restrictions, partial writes and finalization: NOT STARTED.
+- No source code or build configuration was modified.
+
+A. SECTION 9 — ENCODER PURPOSE AND FORMAT SUPPORT
+-------------------------------------------------
+
+- The ma_encoding API is used for writing audio files.
+- The only output format listed as supported by miniaudio v0.11.26 is WAV.
+- The WAV encoder can be disabled with MA_NO_WAV before compiling the
+  miniaudio implementation.
+- MA_NO_WAV also disables the built-in WAV decoder, as recorded in
+  Section 2; do not mistake it for an encoder-only switch.
+- Engineering implications:
+  - Do not assume that built-in MP3 or FLAC decoding means miniaudio can
+    also encode MP3 or FLAC. The manual explicitly lists WAV as the only
+    built-in encoder output format.
+  - Treat decoding and encoding support as separate capability sets.
+  - If the project requires export/recording to another format, it needs a
+    separate encoder integration or custom output pipeline; the current
+    section does not document built-in MP3/FLAC encoding.
+  - Keep MA_NO_WAV disabled if built-in WAV writing is required.
+  - Verify the implementation and build options before changing the
+    MA_NO_WAV configuration.
+
+B. ENCODER INITIALIZATION
+-------------------------
+
+1. Output destinations
+- The encoder can be initialized to write to a file with
+  ma_encoder_init_file().
+- It can also be initialized with ma_encoder_init() using data delivered
+  through callbacks.
+- The manual's file example:
+    config = ma_encoder_config_init(
+        ma_encoding_format_wav, FORMAT, CHANNELS, SAMPLE_RATE);
+    ma_encoder_init_file("my_file.wav", &config, &encoder);
+- Engineering implications:
+  - File output is the straightforward path for ordinary WAV export.
+  - Callback-based output may allow integration with an application-owned
+    destination such as a custom stream or archive writer, depending on
+    the callback contract.
+  - The callback path should be inspected before using it for memory,
+    archive, network or custom-container output.
+  - Keep the callback user data, destination handle and any backing storage
+    valid until encoder finalization/uninitialization has completed.
+
+2. Config must be initialized
+- ma_encoder_config must be initialized using
+  ma_encoder_config_init().
+- The config specifies:
+  - output file/encoding format;
+  - output sample format;
+  - output channel count;
+  - output sample rate.
+- The manual's listed format enum contains only:
+  - ma_encoding_format_wav.
+- Engineering implications:
+  - Always use the config initializer before overriding fields.
+  - Define the output PCM representation explicitly.
+  - Do not assume the encoder can infer an output format suitable for all
+    input data.
+  - Check encoder initialization errors and clean up only objects whose
+    initialization succeeded.
+  - Keep encoder object storage stable and do not copy it after
+    initialization, following Section 1's object-lifetime contract.
+
+C. FORMAT SUPPORT AND NO AUTOMATIC CONVERSION
+--------------------------------------------
+
+- If the selected sample format, channel count or sample rate is not
+  supported by the chosen output file format, initialization returns an
+  error.
+- The encoder does NOT perform data conversion.
+- The application must convert input PCM to the required output format
+  before writing it.
+- Engineering implications:
+  - Do not pass arbitrary mixer PCM directly to the encoder and assume it
+    will convert sample format, channel layout or sample rate.
+  - Use the Data Conversion APIs discussed in Section 10 to prepare data
+    before encoding.
+  - The conversion pipeline should explicitly handle:
+    1. sample format conversion;
+    2. channel conversion/mapping;
+    3. sample-rate conversion, when required.
+  - Verify the encoder's supported WAV subtype/format combinations in the
+    implementation; the manual's statement that WAV is supported does not
+    mean every possible PCM format/channel/rate combination is accepted.
+  - Ensure the conversion output matches the encoder config exactly.
+  - Avoid unnecessary repeated conversions by selecting a deliberate
+    internal mix format and a deliberate export format.
+
+D. WRITING PCM FRAMES
+---------------------
+
+- PCM output is written with ma_encoder_write_pcm_frames().
+- The call accepts a PCM frame count and can report the actual number of
+  frames written through framesWritten.
+- framesWritten is optional; NULL may be passed if the caller does not need
+  the count.
+- The manual describes frame counts, consistent with Section 3's definition
+  of a PCM frame as one sample per channel.
+- Engineering implications:
+  - Track framesWritten when correctness, progress reporting or recovery
+    matters.
+  - Do not assume the requested number of frames was written until the
+    result and actual count have been checked.
+  - Keep frame count distinct from scalar sample count and byte count.
+  - For interleaved PCM, prepare the buffer according to the configured
+    channel count and sample format.
+  - Inspect the implementation to determine whether short writes are
+    possible, how callback errors are reported and whether retrying is
+    safe.
+  - Check multiplication/size bounds when preparing large output buffers.
+
+E. ENCODER LIFECYCLE
+--------------------
+
+- Every initialized encoder must be uninitialized with
+  ma_encoder_uninit().
+- Engineering implications:
+  - Always finalize/uninitialize the encoder before considering the output
+    file complete or releasing resources used by its callbacks.
+  - Verify whether uninitialization writes/finalizes container metadata
+    such as final data length fields or closes the file handle.
+  - Do not assume the output file is valid if the application terminates
+    without calling ma_encoder_uninit().
+  - Handle initialization failure, write failure and finalization failure
+    separately where the API exposes such results.
+  - Keep the encoder away from the real-time audio callback unless the
+    complete write path has been proven bounded and real-time safe. File
+    I/O and callback output may block or perform work that is unsuitable
+    for a real-time path.
+
+F. RECOMMENDATIONS FOR CARNIVORES REMASTERED
+-------------------------------------------
+
+1. Treat the built-in encoder as a WAV output facility, not as a general
+   compressed-audio export system.
+
+2. Useful potential applications include:
+   - debugging and inspecting generated PCM;
+   - recording internal mixer output for regression comparisons;
+   - exporting audio rendered by offline processing;
+   - capturing diagnostic output from custom sound-generation systems.
+   These are possible applications, not features automatically provided by
+   the encoder itself.
+
+3. If we later build an internal audio capture/debugging facility, route
+   PCM from the audio engine into a bounded recording queue and perform
+   WAV writing on a non-real-time worker. Do not write files directly from
+   the device callback.
+
+4. For offline rendering, feed the encoder from frames produced by a
+   device-less engine/graph, after converting to the encoder's configured
+   PCM format.
+
+5. Keep the WAV writer behind a project-level output interface so that
+   future encoders (if needed) can be added without changing mixer or
+   gameplay code.
+
+6. Do not enable MA_NO_WAV when the built-in WAV encoder is required; this
+   macro also removes built-in WAV decoding.
+
+7. Preserve source PCM and output PCM format metadata during export so that
+   debugging records can identify whether a conversion occurred.
+
+G. FOLLOW-UP IMPLEMENTATION VERIFICATION
+----------------------------------------
+
+1. Inspect ma_encoder_config and ma_encoder_config_init() for defaults and
+   exact supported output settings.
+2. Trace ma_encoder_init_file() and ma_encoder_init() to verify file and
+   callback ownership/lifetime semantics.
+3. Inspect the WAV encoder implementation for exact supported sample
+   formats, channel counts, sample rates and WAV variants.
+4. Verify whether any output formats beyond the documented WAV enum are
+   conditionally available in this pinned source/build.
+5. Trace ma_encoder_write_pcm_frames() for frame accounting, partial writes,
+   error propagation and callback behavior.
+6. Inspect how the WAV header/container sizes are written and finalized,
+   including large-file limits and overflow handling.
+7. Verify the work performed by ma_encoder_uninit(), including final header
+   updates, file closing and error handling.
+8. Inspect callback return/error semantics, short writes, seek/tell
+   requirements and any need for a seekable output destination.
+9. Review interaction with Section 10 conversion APIs; verify the exact
+   converter configuration needed to match the encoder's requested format.
+10. Test empty output, one-frame output, exact buffer boundaries, large
+    output files and write failures.
+11. Confirm that MA_NO_WAV disables the encoder and decoder together in the
+    implementation and build.
+12. Determine whether encoder operations allocate, block, perform file I/O
+    or otherwise violate real-time callback constraints.
+
+H. SECTION 9 CONCLUSION
+----------------------
+- ma_encoding is the API for writing audio files.
+- The only documented built-in output format in v0.11.26 is WAV.
+- The WAV encoder can write to a file or use callback-delivered output.
+- Encoder config must define the output encoding format, sample format,
+  channel count and sample rate.
+- The encoder does not perform PCM conversion; the caller must convert
+  input data before writing.
+- ma_encoder_write_pcm_frames() works in PCM frames and can report the
+  actual frames written.
+- Every initialized encoder must be finalized/uninitialized with
+  ma_encoder_uninit().
+- Section 9 is REVIEWED at the documentation level. Exact implementation
+  limits, callback semantics, WAV finalization and large-file behavior
+  remain to be verified; no source code was modified.
