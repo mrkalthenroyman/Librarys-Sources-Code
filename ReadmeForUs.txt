@@ -7776,3 +7776,437 @@ H. SECTION 13 CONCLUSION
   edge-case behavior remain open for implementation review.
 - Section 13 is REVIEWED at the documentation level. No source code was
   modified; the verification checklist remains open.
+
+
+======================================================================
+SECTION 14 — RING BUFFERS
+Status: REVIEWED (documentation level)
+======================================================================
+
+Source location:
+- Pinned source: miniaudio v0.11.26
+- File: Miniaudio Library- Source Code/miniaudio.h
+- Reviewed documentation range: section 14, approximately lines 3539–3607.
+- Source blob SHA: b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+A. SECTION OVERVIEW
+-------------------
+
+miniaudio documents two related single-producer/single-consumer ring
+buffer APIs:
+
+1. ma_rb:
+   - Operates on bytes.
+   - The caller requests and commits byte counts.
+
+2. ma_pcm_rb:
+   - Operates on PCM frames.
+   - Its configuration includes sample format and channel count.
+   - It is described as a wrapper around ma_rb and otherwise follows the
+     same general model.
+
+The manual explicitly describes these ring buffers as lock-free for the
+single-producer, single-consumer use case. It also explicitly warns that
+the ring buffer is thread-safe only with one consumer thread and one
+producer thread.
+
+This is not a general multi-producer/multi-consumer queue. Do not infer
+that several worker threads can write to one instance, or that several
+audio/render threads can read from one instance, without an external
+serialization architecture or separate buffers.
+
+B. MEMORY, INITIALIZATION AND ALLOCATION
+----------------------------------------
+
+1. Standard PCM initialization
+- ma_pcm_rb_init() receives the PCM sample format, channel count, buffer
+  capacity in frames, an optional preallocated backing-memory pointer,
+  optional allocation callbacks, and the ring-buffer object.
+- The sample format and channel count are needed because the API counts
+  PCM frames rather than raw bytes.
+- The manual's example passes NULL for the backing memory and allocation
+  callbacks.
+- When allocation callbacks are NULL, the manual says MA_MALLOC() and
+  MA_FREE() are used.
+
+2. Byte-level initialization
+- ma_rb_init() is the byte-oriented alternative.
+- It receives a capacity in bytes rather than a PCM format, channel count
+  and frame count.
+- Choose it for generic byte transport; choose ma_pcm_rb for PCM frame
+  transport when frame semantics are useful.
+
+3. Caller-provided backing memory
+- The manual permits the caller to allocate the ring buffer's backing
+  memory and provide it during initialization.
+- This provides control over storage allocation and may be useful for
+  custom memory arenas or preallocated real-time resources.
+- The section does not fully describe ownership transfer, alignment
+  requirements for caller-provided storage, or the exact lifetime
+  contract. Verify these in the declarations and implementation.
+- Do not assume the library owns or frees caller-provided memory.
+
+4. Allocation callbacks
+- The manual exposes ma_allocation_callbacks for custom allocation.
+- Their exact use, allocation sizes, alignment requirements and matching
+  free behavior require implementation-level verification.
+- Preallocation may help avoid runtime allocation, but it does not by
+  itself prove that every operation is allocation-free or real-time safe.
+
+C. INTERLEAVED AND DEINTERLEAVED PCM
+------------------------------------
+
+- Unlike many other miniaudio APIs, ring buffers support both interleaved
+  and deinterleaved streams.
+- The standard ma_pcm_rb_init() path is presented as the common example.
+- Use ma_pcm_rb_init_ex() when a deinterleaved buffer is required.
+- In deinterleaved mode, each sub-buffer has an offset from the others
+  based on a stride.
+- The manual identifies three helpers for working with the sub-buffers:
+  ma_pcm_rb_get_subbuffer_stride(),
+  ma_pcm_rb_get_subbuffer_offset(),
+  and ma_pcm_rb_get_subbuffer_ptr().
+- Do not assume that a deinterleaved ring buffer is one ordinary
+  interleaved PCM byte sequence.
+- Before writing format-independent wrappers, determine the memory
+  layout, stride units, per-channel pointer calculation and alignment
+  rules for the selected configuration.
+
+Engineering implication:
+- Keep interleaved/deinterleaved layout explicit in configuration and
+  metadata.
+- Consumers must interpret the acquired pointers using the exact layout
+  used at initialization.
+- Test channel separation and frame accounting instead of assuming a
+  contiguous interleaved layout.
+
+D. ACQUIRE / COMMIT PROTOCOL
+----------------------------
+
+The central ring-buffer protocol is a two-stage operation:
+
+1. Acquire
+- ma_pcm_rb_acquire_write() reserves an available region for the producer.
+- ma_pcm_rb_acquire_read() obtains an available region for the consumer.
+- The caller supplies the requested frame count.
+- The output frame count is adjusted to the number actually acquired.
+- The returned pointer identifies the region that the caller may access
+  for this operation.
+
+2. Contiguous-region limitation
+- A ring buffer wraps around at its capacity boundary.
+- When the requested frames would cross that boundary, the acquire
+  operation clamps the returned region at the end of the buffer.
+- The actual acquired count can therefore be smaller than the requested
+  count even when additional data/space exists after wraparound.
+- The caller must use the returned count, not blindly process the
+  original requested count.
+- If more frames are required, the caller must complete the current
+  acquire/commit operation and then acquire another region as appropriate.
+- Verify exact wraparound behavior and whether a second acquire is
+  immediately available after committing the first segment.
+
+3. Work on the acquired region
+- The producer writes only within the acquired write region.
+- The consumer reads only within the acquired read region.
+- Do not exceed the actual acquired frame/byte count.
+- Do not hold an acquired region indefinitely; the protocol should be
+  completed promptly and predictably.
+
+4. Commit
+- After processing the acquired region, call the matching commit API:
+  ma_pcm_rb_commit_write() or ma_pcm_rb_commit_read().
+- The commit call updates the ring buffer's write or read pointer.
+- The buffer pointer passed to commit must be the pointer returned by the
+  corresponding earlier acquire call; the manual says it is used only
+  for validation.
+- The frame count passed to commit is what advances the pointer.
+- The committed count may be smaller than the count originally requested
+  or acquired.
+- This enables partial consumption/production of a reserved region.
+- Commit the number of frames actually written or consumed, not the
+  requested count and not automatically the full acquired count.
+
+5. Correct pairing and ownership
+- Treat acquire/commit as a paired protocol for each operation.
+- Do not use a pointer from a different acquire operation as the commit
+  validation pointer.
+- Do not commit more frames than were acquired.
+- Do not access the region as though it remains reserved after commit.
+- Inspect the implementation to determine behavior for invalid pointers,
+  invalid commit counts, repeated commits, zero-count commits and
+  unmatched acquire/commit sequences.
+- The exact behavior of simultaneous acquire operations from one side is
+  not specified by this manual section; do not assume they are supported.
+
+The same general byte-count pattern applies to ma_rb, using the ma_rb
+functions and byte counts rather than PCM frame counts.
+
+E. POINTER DISTANCE AND DRIFT CORRECTION
+----------------------------------------
+
+The manual identifies:
+- ma_pcm_rb_pointer_distance()
+- ma_pcm_rb_seek_read()
+- ma_pcm_rb_seek_write()
+
+These can be combined to correct drift between read and write pointers.
+
+The documented restrictions and guidance are important:
+- The ring-buffer pointers can only be moved forward.
+- The consumer thread should move the read pointer forward.
+- The producer thread should move the write pointer forward.
+- If there is too much space between the pointers, the manual advises
+  moving the read pointer forward.
+- If there is too little space between the pointers, it advises moving
+  the write pointer forward.
+
+Interpretation and caution:
+- Moving the read pointer forward can skip/discard data that has not yet
+  been consumed.
+- Moving the write pointer forward changes the producer's logical
+  position; do not assume this is equivalent to producing valid PCM
+  samples or that the skipped area contains initialized data.
+- The manual gives high-level drift-correction guidance but does not
+  define a complete clock-synchronization controller, target occupancy,
+  correction interval, safe threshold or audio-quality policy.
+- Do not implement automatic drift correction by blindly seeking either
+  pointer. First inspect the exact pointer-distance convention and seek
+  semantics, then define a bounded correction policy appropriate to the
+  producer/consumer clocks.
+- Keep pointer adjustment on the thread designated as the owner of that
+  pointer, as the manual directs.
+
+F. CAPACITY LIMIT
+-----------------
+
+The manual states that the maximum ring-buffer size in bytes is:
+
+    0x7FFFFFFF - (MA_SIMD_ALIGNMENT - 1)
+
+The documented reason is:
+- The most significant bit is used internally to encode a loop flag.
+- Internally managed buffers are always aligned to MA_SIMD_ALIGNMENT.
+
+Consequences:
+- Do not treat the capacity parameter as an unrestricted size_t-sized
+  quantity.
+- Validate requested byte capacity against the documented maximum.
+- For PCM buffers, calculate the byte footprint from frame count,
+  channel count, sample format and selected memory layout before
+  initialization, and verify how the implementation validates this
+  relationship.
+- Check multiplication overflow before computing a requested allocation
+  size.
+- The exact capacity validation and whether external backing memory has
+  additional restrictions must be verified in the source.
+
+G. THREAD-SAFETY AND ENGINEERING BOUNDARIES
+-------------------------------------------
+
+The SPSC restriction is a core API contract, not a minor optimization.
+
+Safe design pattern to evaluate:
+- One designated producer thread writes to a ring buffer.
+- One designated consumer thread reads from that same ring buffer.
+- The producer and consumer do not exchange roles.
+- Each side owns its respective pointer and performs the relevant
+  acquire/commit and permitted seek operations.
+- Any additional producers or consumers must be serialized elsewhere or
+  use separate ring buffers.
+- A central fan-in stage may combine data from several sources before
+  feeding one SPSC buffer, if that architecture meets latency and
+  scheduling requirements.
+- For multiple independent consumers, evaluate separate rings or another
+  explicitly designed distribution mechanism; do not let consumers race
+  on one ma_rb/ma_pcm_rb instance.
+
+Potential use in Carnivores Remastered:
+- A decoder/streaming worker can be the sole producer while the audio
+  callback is the sole consumer for a particular PCM stream.
+- A procedural synthesis worker could produce blocks for one audio-side
+  consumer, if its latency and synchronization model are suitable.
+- A capture callback could be the producer while one recording/processing
+  worker consumes the captured PCM.
+- These are candidate patterns, not automatic miniaudio features. Our
+  engine must decide ownership, buffer capacity, underflow/overflow
+  policy, scheduling and shutdown behavior.
+
+Missing policies in this manual section:
+- It does not specify what our application should do when the producer
+  cannot write enough frames (full buffer).
+- It does not specify what our application should do when the consumer
+  cannot read enough frames (empty/underflow).
+- It does not define a universal drop-oldest/drop-newest, block, retry,
+  silence-fill or backpressure policy.
+- It does not provide a complete multi-stream synchronization system.
+- It does not promise that arbitrary pointer correction is inaudible.
+- These policies belong to our engine architecture and must be explicitly
+  designed and tested.
+
+H. ENGINEERING RECOMMENDATIONS FOR OUR AUDIO ENGINE
+---------------------------------------------------
+
+1. Treat each ring as an SPSC channel
+- Document the unique producer and consumer for every ring buffer.
+- Record which thread owns each side.
+- Reject designs that silently introduce a second producer or consumer.
+- Prefer multiple explicit SPSC channels over pretending one ring is
+  MPMC-safe.
+
+2. Choose bytes or PCM frames intentionally
+- Use ma_pcm_rb for PCM transport when frame counts, sample format and
+  channel count are part of the contract.
+- Use ma_rb for generic byte streams where PCM frame semantics do not
+  apply.
+- Do not mix byte counts and frame counts in wrapper APIs.
+
+3. Make data layout part of the contract
+- Record sample format, channel count, interleaving mode, stride and
+  capacity with the ring's configuration.
+- Ensure producer and consumer agree on exactly the same layout.
+- Do not pass deinterleaved storage to code that assumes interleaved PCM.
+
+4. Use the actual acquired and committed counts
+- Treat acquired counts as authoritative.
+- Process only the acquired range.
+- Commit only the amount actually written/read.
+- Handle wraparound as multiple bounded regions rather than assuming
+  every acquire returns the entire requested block.
+
+5. Define full and empty behavior at engine level
+- Decide what a producer does when the ring is full.
+- Decide what the audio consumer does when the ring is empty or contains
+  fewer frames than requested.
+- Avoid blocking the real-time audio callback waiting for a producer.
+- Consider bounded silence fill, controlled dropping, or a higher-level
+  rescheduling policy only after defining which behavior preserves the
+  intended sound/event semantics.
+- Record counters/diagnostics for underruns, overruns and occupancy
+  without adding unbounded work to the callback.
+
+6. Manage drift deliberately
+- Measure pointer distance/occupancy and clock drift before applying
+  correction.
+- Define a target occupancy, thresholds, correction amount and maximum
+  correction rate.
+- Keep read-pointer correction on the consumer and write-pointer
+  correction on the producer.
+- Treat skipping source audio or advancing the producer position as
+  potentially audible/destructive operations.
+- Prefer a resampling or clock-domain strategy when appropriate, after
+  evaluating its cost and quality; pointer seeking is not a substitute
+  for a full clock synchronization design.
+
+7. Allocate predictably
+- Evaluate preallocated backing memory for resources whose capacity is
+  known in advance.
+- Validate alignment, capacity and allocator lifetime.
+- Avoid allocating or freeing backing storage in the audio callback.
+- Do not assume that preallocation alone proves all ring operations are
+  real-time safe; inspect the implementation.
+
+8. Plan shutdown and lifetime
+- Stop or otherwise coordinate producer and consumer activity before
+  uninitializing or freeing a ring buffer.
+- Ensure neither side retains a pointer into the ring after teardown.
+- Verify whether uninit requires external quiescence and whether it
+  performs allocations, locks or waits.
+
+I. DOCUMENTATION LIMITATIONS AND FOLLOW-UP IMPLEMENTATION VERIFICATION
+----------------------------------------------------------------------
+
+Documentation observations:
+1. The prose says lock-free SPSC and later explicitly says thread-safe
+   only for one consumer and one producer. These two statements reinforce
+   the same restriction; they do not imply general multi-thread safety.
+2. The section says ma_pcm_rb is a wrapper around ma_rb, but the exact
+   internal structure and whether every internal detail is identical
+   should be established from the implementation.
+3. The acquire/commit descriptions explain partial counts and pointer
+   validation but do not specify all invalid-call behavior.
+4. The pointer-distance/drift paragraph is intentionally high-level and
+   is not a complete synchronization algorithm.
+5. The maximum size is expressed in bytes even for discussion of the PCM
+   wrapper; verify the exact conversion/validation for PCM frame capacity.
+6. The manual does not define application-level full/empty handling,
+   scheduling, shutdown coordination or real-time guarantees.
+
+Implementation verification checklist:
+1. Inspect declarations and exact signatures for ma_rb and ma_pcm_rb
+   initialization, uninitialization, acquire, commit, seek and distance
+   APIs.
+2. Inspect ma_pcm_rb_init() and ma_pcm_rb_init_ex() configuration rules,
+   defaults and validation.
+3. Trace ma_rb_init() and determine whether capacity must satisfy any
+   power-of-two, minimum-size or alignment requirements.
+4. Verify ownership and lifetime of caller-provided backing memory.
+5. Verify allocator callback behavior and the exact allocation/free
+   pairing for internally allocated memory.
+6. Confirm MA_SIMD_ALIGNMENT requirements for internal and external
+   backing buffers.
+7. Verify interleaved and deinterleaved address calculations, stride
+   units, sub-buffer offsets and pointer helpers.
+8. Confirm whether format, channel count, layout or capacity can change
+   after initialization; do not assume reconfiguration is supported.
+9. Trace acquire_read/acquire_write and determine how available space or
+   readable data is calculated.
+10. Verify exactly how acquire clamps at the physical end of the backing
+    ring and how wraparound is continued by subsequent acquire calls.
+11. Verify whether acquire can return success with zero frames and how
+    empty/full conditions are represented.
+12. Trace commit_read/commit_write validation, pointer matching and
+    accepted commit counts.
+13. Determine behavior for commit counts smaller than acquired counts,
+    zero counts, excessive counts, invalid pointers and repeated commits.
+14. Determine whether a caller may have more than one outstanding read
+    or write acquisition; document the supported protocol exactly.
+15. Inspect the atomic operations and memory ordering that make the
+    SPSC producer/consumer exchange safe.
+16. Confirm whether the implementation truly avoids locks and allocations
+    in steady-state acquire/commit operations.
+17. Verify the pointer-distance convention across wraparound and empty,
+    full and equal-pointer states.
+18. Trace seek_read/seek_write bounds and confirm that only forward
+    movement is accepted in all relevant cases.
+19. Verify which thread is expected to call each seek function and what
+    happens if the wrong thread adjusts a pointer.
+20. Validate the documented maximum byte capacity and all overflow
+    checks, including PCM frame-to-byte multiplication.
+21. Determine the exact behavior when the producer reaches a full buffer
+    and when the consumer reaches an empty buffer.
+22. Verify safe shutdown/uninit requirements while producer/consumer
+    activity is in progress.
+23. Perform isolated source-level checks and later controlled tests for
+    wraparound, partial acquire/commit, interleaved/deinterleaved layouts,
+    one-producer/one-consumer operation and drift handling, following the
+    project's agreed testing stages.
+
+J. SECTION 14 CONCLUSION
+-----------------------
+
+- miniaudio provides ma_rb for byte-oriented and ma_pcm_rb for PCM-frame-
+  oriented ring-buffer transport.
+- Both are documented as lock-free for a single producer and a single
+  consumer. They are not general multi-producer/multi-consumer queues.
+- Ring buffers support interleaved and deinterleaved PCM; ma_pcm_rb_init_ex()
+  and the sub-buffer helpers support the deinterleaved case.
+- The caller may provide backing memory or let miniaudio allocate it.
+  Exact ownership, alignment and allocator details remain to be verified.
+- acquire_read/acquire_write return a pointer and the actual contiguous
+  region acquired. The actual region may be shorter than requested when
+  the request would cross the ring's physical end.
+- commit_read/commit_write advance the corresponding pointer by the
+  committed count; this count may be smaller than the acquired count.
+- The pointer passed to commit is the pointer from the matching acquire
+  and is used for validation according to the manual.
+- Pointer-distance and forward-only seek functions can support drift
+  correction, but the manual does not define a complete drift-control
+  algorithm.
+- The documented maximum capacity in bytes is
+  0x7FFFFFFF-(MA_SIMD_ALIGNMENT-1); validate sizes and arithmetic before
+  allocating.
+- Full/empty handling, overflow/underflow policy, scheduling, lifetime and
+  shutdown coordination must be designed at our engine level.
+- Section 14 is REVIEWED at the documentation level. No source code was
+  modified; implementation verification remains open.
