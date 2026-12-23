@@ -4502,3 +4502,693 @@ Section 6 conclusion:
 - Section 6 is REVIEWED at the documentation level. Implementation
   verification and all stress tests remain open; no source code was
   modified.
+
+======================================================================
+SECTION 7 REVIEW — NODE GRAPH
+======================================================================
+
+Source:
+- Pinned source: miniaudio v0.11.26
+- File: Miniaudio Library- Source Code/miniaudio.h
+- Upstream source: https://github.com/mackron/miniaudio/blob/0.11.26/miniaudio.h#L2027-L2497
+- Reviewed documentation ranges:
+  - 7. Node Graph: approximately lines 2027-2364
+  - 7.1 Timing: approximately lines 2366-2415
+  - 7.2 Thread Safety and Locking: approximately lines 2417-2497
+
+Review status:
+- Documentation review: REVIEWED.
+- Implementation trace of graph traversal, attachment lists, node processing,
+  scheduling and synchronization: NOT STARTED.
+- No source code or build configuration was modified.
+
+A. SECTION 7 — GRAPH MODEL AND AUDIO ROUTING
+--------------------------------------------
+
+1. Core graph model
+- miniaudio uses a node-graph routing model.
+- Each node processes input audio and produces output audio.
+- A node's output buses can be attached to input buses of other nodes.
+- Multiple outputs can connect to one input bus; their signals are mixed
+  before that receiving node performs its processing.
+- A typical graph starts with one or more data-source nodes and ends at a
+  special endpoint node.
+- The endpoint represents the final output point from which graph audio is
+  read.
+- A node can implement its own effect or processing operation.
+- Engineering implications:
+  - Treat routing topology separately from source identity and playback
+    voice state.
+  - Mixing happens at receiving input buses before the receiving node's
+    processing callback.
+  - A graph can branch and recombine; it is not necessarily a simple linear
+    chain.
+  - Avoid assuming every node is an effect. Some nodes can route, duplicate,
+    track timing or act as grouping/mixing points.
+  - Keep graph topology changes in a controlled non-real-time path unless
+    the exact operation has been proven safe and bounded.
+
+2. Buses and channel compatibility
+- Each node has a number of input buses and output buses.
+- An output bus connects to an input bus.
+- Multiple output buses can attach to the same input bus; the inputs are
+  mixed before processing.
+- The output channel count of a source bus must match the channel count of
+  the destination input bus. If they do not match, attachment fails.
+- The receiving node's input channel configuration and output channel
+  configuration may differ. The manual says miniaudio automatically
+  converts input data to the output channel count before processing.
+- The manual's generic prose about input-bus channel counts is clarified by
+  the custom-node discussion: custom nodes can configure different channel
+  counts for individual input buses and output buses. Every connection to a
+  particular input bus must satisfy that bus's own channel-count contract.
+- Channel counts cannot be changed after a node is initialized.
+- Engineering implications:
+  - Define bus layouts at node creation time.
+  - Validate source-output channel count against destination-input channel
+    count before attachment.
+  - Do not expect a mismatched connection to be silently attached and
+    repaired later.
+  - Keep channel conversion distinct from sample-rate conversion.
+  - Do not build assumptions that all buses on a custom node must have one
+    global channel count; the manual's custom-node example permits per-bus
+    counts.
+  - Verify the exact automatic input-to-output conversion path and costs
+    before depending on it for large graphs.
+
+B. NODE GRAPH INITIALIZATION AND ENDPOINT
+----------------------------------------
+
+- A ma_node_graph object is a container around the complete graph.
+- The maintainer says it is required for certain thread-safety concerns.
+- The graph is initialized with ma_node_graph_config_init(channelCount)
+  and ma_node_graph_init().
+- The channel count passed to the graph config becomes the channel count of
+  the endpoint.
+- The endpoint is a special node with one input bus and one output bus;
+  both have the channel count configured for the graph.
+- Nodes attached directly to the endpoint must produce that same channel
+  count on their output bus.
+- ma_node_graph_read_pcm_frames() reads the final graph output.
+- Reading starts from the endpoint and pulls data recursively from its
+  input attachments, then their input attachments, and so forth.
+- At the beginning of the graph there is usually a source node with no
+  inputs, which obtains data from an underlying source.
+- The underlying source need not literally be a ma_data_source, although
+  ma_data_source_node is provided for that use.
+- Engineering implications:
+  - The graph is pull-based: reading at the endpoint drives upstream
+    processing through the connected graph.
+  - A node that is disconnected from the graph is not necessarily processed
+    just because it exists.
+  - Graph channel count is an architectural configuration, not a value to
+    change dynamically after graph initialization.
+  - Verify initialization and teardown order for the graph and every node
+    attached to it.
+
+C. GRAPH DATA FORMAT AND SAMPLE RATE
+-----------------------------------
+
+- The manual states that graph audio data is always floating point
+  (ma_format_f32).
+- The graph's output channel count is the channel count configured for the
+  graph/endpoint.
+- The sample rate is defined by the underlying data sources.
+- The application is responsible for ensuring sources use a consistent
+  and appropriate sample rate.
+- A ma_data_source_node requires the underlying data source to output
+  ma_format_f32; otherwise its initialization fails.
+- Engineering implications:
+  - The graph's common processing representation is f32 PCM.
+  - Convert integer or other input formats before they enter a data-source
+    node, or use an appropriate source/conversion stage.
+  - Do not assume the graph automatically resamples sources that have
+    different sample rates.
+  - Establish one graph sample-rate policy and ensure every source feeding
+    that graph is compatible.
+  - Verify how custom nodes handle sample rate and whether they preserve or
+    intentionally change processing rate.
+
+D. STOCK DATA SOURCE NODE AND CONNECTION MANAGEMENT
+---------------------------------------------------
+
+1. ma_data_source_node
+- ma_data_source_node is a stock node that reads from a ma_data_source.
+- It has one output bus and no input buses.
+- The output channel count is determined by its configuration.
+- The underlying data source must output f32.
+- A newly initialized data-source node is not attached to the graph by
+  default.
+- Attach its output bus to another node's input bus using
+  ma_node_attach_output_bus().
+- The manual shows directly attaching it to the graph endpoint.
+- Engineering implications:
+  - Node initialization and graph attachment are separate operations.
+  - A successfully initialized source node may still be disconnected and
+    therefore not contribute to graph output.
+  - Check all attachment results.
+  - Detach/reconnect deliberately when routing topology changes.
+
+2. Detach and reattach
+- ma_node_detach_output_bus() detaches one output bus.
+- ma_node_detach_all_output_buses() detaches all outputs.
+- Calling ma_node_attach_output_bus() for an already connected output bus
+  can move it to another attachment; a prior explicit detach is not needed.
+- Engineering implications:
+  - Re-routing can be performed through the attachment API, but it is still
+    a graph topology mutation with synchronization and possible waiting
+    costs as described in Section 7.2.
+  - Do not initiate graph rewiring from real-time processing callbacks.
+  - Verify the return values and current attachment state for every change.
+
+E. CUSTOM NODE IMPLEMENTATION
+-----------------------------
+
+1. Vtable design
+- Custom processing nodes are implemented with a ma_node_vtable.
+- The example vtable includes:
+  - processing callback;
+  - optional callback for calculating input frames required for an output
+    frame request;
+  - number of input buses;
+  - number of output buses;
+  - node flags.
+- The vtable normally has static storage duration.
+- Engineering implications:
+  - Keep vtable storage alive for every node that refers to it.
+  - Treat the vtable as type-level behavior shared by instances, while
+    per-instance mutable state belongs in the custom node object.
+  - Verify the exact callback signatures and whether any vtable members may
+    be NULL for each node configuration.
+
+2. Processing callback contract
+- The processing callback receives arrays of input and output buffers,
+  together with frame-count information for each bus.
+- Each input bus has its own stream of input data; each output bus has its
+  own output buffer.
+- On entry:
+  - pFrameCountIn gives the number of input frames available for each input
+    buffer;
+  - pFrameCountOut gives the capacity of each output buffer.
+- On return:
+  - pFrameCountIn must indicate how many input frames the node consumed;
+  - pFrameCountOut must indicate how many output frames the node produced.
+- The manual says to process as many frames as possible.
+- If input and output run at the same processing rate, the example says the
+  node can process the exact output frame count.
+- If the node resamples, it must correctly report both consumed input
+  frames and produced output frames.
+- Engineering implications:
+  - Never confuse output capacity with output frames actually produced.
+  - Do not claim to have consumed frames that were not processed.
+  - Do not write beyond output capacity.
+  - Resampling nodes require explicit accounting of input consumption and
+    output production.
+  - Test zero-frame, partial-frame and unequal-rate cases.
+
+3. Custom-node bus counts
+- The vtable normally specifies fixed input/output bus counts.
+- If a node needs a variable number of buses per instance, the corresponding
+  vtable count can be set to MA_NODE_BUS_COUNT_UNKNOWN.
+- The variable bus count must then be supplied in ma_node_config.
+- Channel-count arrays must have one element for every configured bus.
+- When the vtable specifies an explicit count, inputBusCount/outputBusCount
+  in the config must be left at their defaults; the manual warns not to
+  override them.
+- Engineering implications:
+  - Use fixed vtable counts when node topology is fixed.
+  - Use MA_NODE_BUS_COUNT_UNKNOWN only when per-instance variable bus counts
+    are genuinely needed.
+  - Validate channel-array lengths against the effective bus counts.
+  - Do not set bus-count fields inconsistently with the vtable.
+
+4. Custom-node object layout
+- A custom structure should embed ma_node_base as its first member.
+- This makes it compatible with the generic ma_node APIs.
+- The remaining members may hold the custom node's own processing state.
+- Engineering implications:
+  - Preserve the first-member requirement.
+  - Follow Section 1 object address-stability/no-copy rules.
+  - Keep effect state, filter history, delay buffers and other mutable
+    processing data owned by the correct node instance.
+  - Ensure the node's processing callback cannot access state after that
+    state has been destroyed.
+
+5. Per-bus channel layouts and upstream mixing
+- The manual says channel counts are determined by the node config.
+- All connections attached to a particular input bus are pre-mixed by
+  miniaudio before the custom node callback runs.
+- The config can specify different channel counts for individual input and
+  output buses.
+- The effect itself must correctly handle the configured layouts; if it
+  cannot, initialization should return an error.
+- Engineering implications:
+  - The callback receives already-mixed input per bus, not one separate
+    callback input for every upstream connection.
+  - If the effect needs to identify individual sources independently, do
+    not connect them all to the same bus and expect separate buffers.
+  - Use separate buses or distinct upstream nodes when independent source
+    identity is required.
+  - Validate supported channel layouts during node initialization, rather
+    than discovering unsupported layouts during real-time processing.
+
+F. CUSTOM NODE FLAGS
+-------------------
+
+1. MA_NODE_FLAG_PASSTHROUGH
+- Intended for nodes that do no audio processing and primarily handle
+  tracking time, events or similar behavior.
+- Also used by the internal endpoint.
+- Must have exactly one input bus and one output bus.
+- Input and output bus channel counts must be identical.
+- The node passes input directly to output.
+- Engineering implication:
+  - Do not set this flag on a node that filters, mixes, changes format,
+    changes channel count or otherwise transforms the audio.
+
+2. MA_NODE_FLAG_CONTINUOUS_PROCESSING
+- Causes the processing callback to be invoked even when no data is
+  available from input attachments.
+- Without it, a node with inputs may not be processed when no inputs are
+  connected or they produce no data.
+- The maintainer identifies echo tails as a use case: the source may end,
+  but the effect still has buffered output to emit.
+- It can also be useful for nodes that must process even when no inputs are
+  attached.
+- Engineering implication:
+  - Stateful effects with tails (delay, echo, reverb-like processing) may
+    need continuous processing.
+  - A normal source-following effect may not need it.
+  - Verify how long such nodes continue running and how they signal that
+    their tail is exhausted.
+
+3. MA_NODE_FLAG_ALLOW_NULL_INPUT
+- Used in conjunction with CONTINUOUS_PROCESSING.
+- When set, ppFramesIn is NULL if no input frames are available.
+- When unset, silence is supplied to the processing callback instead.
+- Engineering implications:
+  - A custom node must explicitly handle the selected no-input contract.
+  - Do not dereference input pointers when null input is permitted and no
+    data is available.
+  - If silence is supplied instead, do not assume it indicates a real
+    upstream source producing zeros; it may mean no frames were available.
+  - Only use this flag with the continuous-processing behavior as
+    documented.
+
+4. MA_NODE_FLAG_DIFFERENT_PROCESSING_RATES
+- Tells miniaudio that input and output are processed at different rates.
+- The manual says to set it on nodes that perform resampling.
+- Engineering implications:
+  - Ensure the vtable's optional input-frame requirement calculation and
+    callback frame accounting match the flag.
+  - Test rate ratios, fractional positions, boundary frames and buffering.
+
+5. MA_NODE_FLAG_SILENT_OUTPUT
+- Declares that the node produces only silent output.
+- The manual gives an example of a branch that exists for another purpose,
+  such as outputting a stream to a file, without contributing to the final
+  audible mix.
+- When set, miniaudio ignores the node's output buffer; the callback should
+  avoid writing to it.
+- Engineering implications:
+  - This is useful for monitoring, metering, analysis or auxiliary branches
+    whose output should not affect the final audible mix, subject to the
+    actual node behavior.
+  - Do not combine this flag with an expectation that callback-written
+    output samples will be heard or propagated as normal audio.
+
+G. SPLITTER NODE AND PARALLEL EFFECT PATHS
+-----------------------------------------
+
+- ma_splitter_node is a stock node with one input bus and two output buses.
+- It duplicates the incoming stream to both outputs.
+- The manual shows connecting the two outputs to different downstream
+  nodes, for example:
+  - one branch to the endpoint;
+  - one branch to an effect node.
+- Each output bus has an independently configurable volume through
+  ma_node_set_output_bus_volume().
+- Engineering implications:
+  - A splitter provides parallel routing, not an independent source
+    playback; both branches originate from the same incoming stream.
+  - This is suitable for dry/wet parallel effects, separate monitoring
+    branches, or alternate processing paths.
+  - Independent per-branch gain allows blending or attenuating those paths.
+  - Verify whether downstream branches stay synchronized in frame
+    consumption, especially when one branch has different processing rates
+    or buffering behavior.
+
+H. NODE STATE AND GROUP CONTROL
+-------------------------------
+
+- Nodes can be set to started or stopped using ma_node_set_state().
+- The default state is started.
+- A started but disconnected node is not invoked by the graph merely by
+  existing.
+- When a node is stopped, data is not read from any of its input
+  connections.
+- The manual identifies this behavior as useful for stopping a group of
+  sounds atomically.
+- Initial state can be set through nodeConfig.initialState.
+- Specialized stock-node configurations contain a nodeConfig member; the
+  initial state should be set through that nested config.
+- The manual explicitly warns not to modify the vtable member of the
+  nodeConfig object for specialized nodes such as ma_data_source_node and
+  ma_splitter_node.
+- Engineering implications:
+  - Graph connectivity and node state are separate controls.
+  - A started node does not imply it is actively processing.
+  - Stopping a group node can stop upstream reads for the group, which may
+    be useful for pausing/routing groups without individually stopping
+    every source.
+  - Verify whether stopping nodes affects local clocks and buffered effect
+    tails as expected.
+  - Configure stock nodes through their supplied config structures without
+    replacing their internal vtable.
+
+I. 7.1 — TIMING: GLOBAL AND LOCAL CLOCKS
+----------------------------------------
+
+1. Global clock
+- One global clock exists per node graph.
+- ma_node_graph_read_pcm_frames() advances the global clock.
+- Scheduled node state changes must use the global clock because the local
+  clock does not advance while the node is stopped.
+- ma_node_graph_get_time() retrieves the global time.
+- ma_node_graph_set_time() sets the global time.
+- The manual notes that setting it may be useful for seeking on a global
+  timeline.
+
+2. Local clock
+- Every node has a local clock.
+- It advances only when that node's processing callback is invoked.
+- It advances based on output frame count.
+- ma_node_get_time() and ma_node_set_time() retrieve/set local time.
+- Engineering implications:
+  - Global time measures graph frame consumption; local time measures
+    processing progress for a particular node.
+  - A stopped/disconnected/uninvoked node may not advance its local time.
+  - Use global time for scheduling across stopped and started states.
+  - Use local time only when node-specific processing progress is intended.
+
+3. Data races around clocks
+- The manual says both clocks are advanced by the audio thread.
+- Calls to get/set times from other threads can race with audio-thread
+  updates.
+- The maintainer says the ideal approach is to avoid calling these APIs
+  outside node processing callbacks, which run on the audio thread.
+- Engineering implications:
+  - Do not treat clock getters/setters as automatically thread-safe merely
+    because they are simple API calls.
+  - If the game/control thread needs the current audio time, establish a
+    documented atomic snapshot/message mechanism or use an API contract
+    verified in the implementation.
+  - Prefer scheduling timing changes through a thread-safe command path or
+    from a processing callback after verifying exact semantics.
+  - Keep global audio-frame time distinct from wall-clock time and game
+    simulation ticks.
+
+4. Scheduled node state changes
+- The graph supports scheduled node start and stop.
+- Only one scheduled start and one scheduled stop can be pending per node.
+- The mechanism is intended for frame-exact state transitions.
+- Without scheduling, node state changes are limited to the granularity of
+  a ma_node_graph_read_pcm_frames() call, typically several milliseconds.
+- APIs:
+  - ma_node_set_state_time();
+  - ma_node_get_state_time().
+- Times are absolute and based on the graph's global clock.
+- The manual provides both absolute examples and examples that add a
+  relative delay to the current global time.
+- Timing may not be 100% exact because of multithreading.
+- For higher precision, the maintainer suggests scheduling from within a
+  processing callback, possibly using a passthrough trigger node.
+- Engineering implications:
+  - A node cannot hold an arbitrary queue of many future state transitions
+    through this interface; only one start and one stop schedule are
+    supported at a time.
+  - Build a higher-level event scheduler if the game requires many timed
+    changes for the same node.
+  - Validate future schedule replacement/cancellation semantics.
+  - Use graph frame time for frame-domain scheduling and synchronize with
+    gameplay time deliberately.
+  - Do not promise sample-accurate external timing solely from this
+    multithreaded scheduling API.
+
+J. 7.2 — THREAD SAFETY AND LOCKING
+----------------------------------
+
+1. Lock-free graph reading
+- The maintainer's goal is for ma_node_graph_read_pcm_frames() to execute
+  without locks on the audio thread.
+- The documentation explicitly distinguishes:
+  - graph read/processing: expected to be lock-free;
+  - attach/detach/uninit: use locks to simplify implementation.
+- The graph API as a whole is NOT entirely lock-free.
+- Engineering implications:
+  - State precisely which API is expected to be lock-free; do not call the
+    whole graph system lock-free.
+  - Keep topology changes away from the audio callback.
+  - Verify any additional synchronization introduced by custom nodes or
+    underlying sources; a lock-free graph traversal does not make every
+    callback operation lock-free.
+
+2. Node uninitialization and memory safety
+- The main difficulty is preventing a node's memory from being freed while
+  the audio thread is still processing it.
+- A node being processed may be referenced through its output and input
+  buses while graph reading recursively traverses upstream nodes.
+- The uninitialization process must delay returning until the audio thread
+  has finished using the node.
+- miniaudio achieves this by detaching output buses and waiting for the
+  relevant processing to finish, then detaching input attachments and
+  performing final cleanup.
+- ma_node_uninit() is simplified by relying on the detach behavior.
+- Engineering implications:
+  - Node memory must remain alive until detach/uninit returns.
+  - Do not free custom node state immediately after requesting detach.
+  - Never perform blocking node teardown from the audio callback.
+  - Ensure external references to the node are invalidated only after safe
+    uninitialization has completed.
+  - Coordinate the lifetime of attached data sources and effect buffers
+    with their node.
+
+3. Detachment can block
+- ma_node_detach_output_bus() may wait until the audio thread finishes
+  processing that output bus.
+- Worst-case documented behavior: it can take as long as the processing
+  work associated with that output bus, including recursive processing of
+  its upstream inputs.
+- Detaching an early node such as a data source is expected to be cheaper
+  than detaching a high-level node near the endpoint.
+- For mass detachment, the maintainer recommends starting at the lowest
+  nodes in the graph and working toward the final endpoint.
+- Do not try to detach the graph endpoint.
+- If the audio thread is not running, detachment is described as fast, and
+  order does not matter.
+- Engineering implications:
+  - Graph teardown is a synchronization operation and may have significant
+    latency.
+  - Batch teardown should proceed from upstream/source nodes toward
+    downstream/final nodes.
+  - Never block an audio callback waiting for itself to finish processing.
+  - Plan engine shutdown so device/audio processing is stopped or otherwise
+    synchronized before destructive graph changes where appropriate; verify
+    the correct exact order in implementation.
+  - Do not assume every node detach has equal cost.
+
+4. Why detach waits for all input attachments
+- The maintainer explains that a node may have multiple input attachments.
+- If processing were terminated halfway through those inputs, some
+  underlying data sources might already have been read while others had
+  not.
+- This could desynchronize data sources if the node is later detached and
+  reattached.
+- The current implementation waits for input processing to complete to
+  avoid that risk.
+- The manual mentions a possible future/alternative option to terminate
+  processing before all input attachments are processed, but it is not
+  presented as an implemented public behavior in this version.
+- Engineering implications:
+  - Preserve consistent frame consumption across mixed input sources.
+  - Do not assume it is safe to interrupt a node halfway through its
+    upstream inputs.
+  - Treat the mentioned alternative as a design idea only, not an available
+    flag/API.
+
+5. Attach/detach locking
+- Attaching and detaching use spinlocks.
+- There is a lock for each input bus and output bus.
+- When attaching an output bus to an input bus, both buses are locked.
+- The manual says these locks protect attachment changes across different
+  threads and do not affect ma_node_graph_read_pcm_frames().
+- Engineering implications:
+  - Concurrent graph topology edits may contend on per-bus spinlocks.
+  - Do not perform high-frequency graph mutations without measurement.
+  - A control-thread command queue that batches topology changes may be
+    preferable to many independent operations from arbitrary threads.
+  - Confirm lock ordering and deadlock behavior in implementation before
+    allowing multiple concurrent graph editors.
+
+6. Attachment-list implementation
+- Each input bus owns a linked list of output buses attached to it.
+- The list is doubly linked:
+  - each item has next and previous pointers;
+  - previous is used for fast detachment;
+  - traversal uses only forward iteration.
+- The implementation intentionally restricts operations:
+  - iteration is forward only;
+  - new items are added at the head of the list.
+- During attachment, local next/previous links are prepared first, then an
+  atomic exchange inserts the item at the head.
+- The audio-thread iterator only follows forward links, so it does not need
+  the previous pointer for traversal.
+- The maintainer uses this property so insertion can become visible to the
+  iterator through a single atomic head-pointer update, even if the next
+  item's previous pointer is updated afterward.
+- A corresponding principle applies to detach.
+- Engineering implications:
+  - This is an implementation-specific concurrency design, not a general
+    permission to edit the attachment list directly.
+  - Never bypass the public attach/detach APIs or mutate the links manually.
+  - Preserve forward traversal assumptions if reviewing or proposing
+    changes to this implementation.
+  - Verify memory ordering and safe reclamation in the actual source rather
+    than relying only on the prose description.
+  - The atomic list update does not remove the need for the documented
+    detach wait before freeing node memory.
+
+K. IMPORTANT DESIGN RECOMMENDATIONS FOR CARNIVORES REMASTERED
+-----------------------------------------------------------
+
+1. Use the graph as a processing/routing architecture, not as the complete
+   game acoustic simulation. It can mix and process PCM, but the game must
+   supply environmental propagation, terrain interaction, creature hearing,
+   sound-event history and gameplay reactions separately.
+
+2. Separate routing buses from game categories and entity identity. A bus is
+   a configured audio input/output path, not automatically an SFX/music
+   category or a creature/player identifier.
+
+3. Define graph topology before initializing nodes because bus counts and
+   channel counts cannot be changed after initialization.
+
+4. Standardize the graph's PCM representation (f32) and sample rate. Convert
+   source format/channel/rate deliberately before connecting incompatible
+   sources.
+
+5. Build specialized custom nodes for processing units that have clear
+   independent responsibilities. Keep each node's state per instance and
+   its vtable static/long-lived.
+
+6. A custom node that needs independent access to multiple upstream sources
+   must use separate input buses; multiple sources attached to one bus are
+   mixed before the callback and lose per-source separation at that point.
+
+7. Use splitter-based branching for dry/wet paths, monitoring, analysis or
+   parallel effects. Set per-output-bus gains deliberately.
+
+8. Stateful effects with output tails, such as echo/delay, may require
+   CONTINUOUS_PROCESSING so they can finish processing after input ends.
+   Decide whether no-input is represented as NULL or silence and implement
+   both cases safely if the node supports both modes.
+
+9. Treat start/stop state, graph attachment, and source playback state as
+   separate concepts. A started node can be disconnected; a stopped node
+   does not read upstream data.
+
+10. Keep scheduling in a graph-frame time domain and build a deliberate
+    synchronization bridge to game simulation time. Do not assume the graph
+    clock is wall time.
+
+11. Keep graph read lock-free by avoiding topology edits during audio
+    processing. Route attach/detach/uninit requests through a control thread.
+
+12. Node teardown must be designed around safe memory reclamation. Detach
+    and uninit may wait for audio processing to finish; only free custom node
+    storage after uninit returns.
+
+13. For large graph shutdowns, detach upstream/source nodes first and move
+    toward downstream nodes. Do not detach the endpoint.
+
+14. Because the graph clock and node clocks are audio-thread-owned, use
+    verified synchronization or an audio-thread command/event mechanism for
+    external readers/writers.
+
+15. If strict callback timing is required, avoid using graph attachment,
+    detachment or node destruction inside the callback; these operations
+    have locks or waiting behavior.
+
+L. FOLLOW-UP IMPLEMENTATION VERIFICATION
+----------------------------------------
+
+1. Inspect ma_node_graph_config and verify endpoint input/output channel
+   counts and graph initialization/deinitialization behavior.
+2. Trace graph read recursion and verify actual floating-point format and
+   sample-rate assumptions.
+3. Inspect channel conversion performed between each node's input/output
+   buses and the exact rules for attached channel-count compatibility.
+4. Inspect ma_data_source_node initialization and verify the f32 requirement,
+   data-source lifetime and source read semantics.
+5. Verify attach/detach behavior, moving an already attached output bus and
+   multiple outputs attached to one input bus.
+6. Inspect custom node vtable signatures, optional input-requirement
+   callback and frame-count semantics.
+7. Verify fixed versus variable bus-count configuration and the required
+   channel-array sizes.
+8. Verify the first-member ma_node_base layout and node object address
+   stability for custom node implementations.
+9. Trace each MA_NODE_FLAG and test its exact behavior, especially
+   CONTINUOUS_PROCESSING, ALLOW_NULL_INPUT, DIFFERENT_PROCESSING_RATES and
+   SILENT_OUTPUT.
+10. Inspect splitter routing, branch synchronization and output-bus volume.
+11. Verify node started/stopped state, initialState and interaction with
+    upstream data-source reads.
+12. Trace global/local clock increments, setter/getter synchronization and
+    exact scheduled-state replacement/cancellation rules.
+13. Verify whether only one scheduled start and one scheduled stop can be
+    pending, and what happens when another is submitted.
+14. Inspect graph read locking and prove the exact lock-free scope.
+15. Trace per-bus spinlock acquisition order and possible contention/deadlock
+    across multiple topology-editing threads.
+16. Inspect detach wait implementation and worst-case duration under
+    expensive/custom node processing.
+17. Verify node uninitialization and memory reclamation while the graph is
+    actively being read.
+18. Test mass detachment in upstream-to-downstream order and document safe
+    shutdown when the audio device is still running.
+19. Inspect atomic list operations, memory ordering and safe iteration
+    during concurrent attach/detach.
+20. Stress-test many sources, multiple branches, continuous-processing
+    effects, concurrent topology requests and shutdown under load.
+
+M. SECTION 7 CONCLUSION
+----------------------
+- The Node Graph is a pull-based routing and processing graph: reading the
+  endpoint recursively pulls data through upstream nodes.
+- Multiple sources attached to one input bus are mixed before that node's
+  processing callback.
+- Bus/channel layout is established during node initialization; connection
+  channel counts must match.
+- Graph audio is f32, while sample rate comes from underlying sources and
+  must be consistent.
+- Custom nodes implement processing through a vtable and must embed
+  ma_node_base as their first member.
+- Processing callbacks must report actual input consumption and output
+  production; resampling nodes need different-rate handling.
+- Node flags control passthrough, continuous processing, null-input behavior,
+  different processing rates and silent output.
+- Splitter nodes support parallel processing branches.
+- Global graph time and per-node local time advance differently; clocks are
+  updated by the audio thread and can race with external accesses.
+- Scheduled node changes are based on global time, with one start and one
+  stop schedule per node; multithreading can make timing less than perfectly
+  exact.
+- ma_node_graph_read_pcm_frames() is intended to be lock-free, but graph
+  attachment, detachment and uninitialization use spinlocks.
+- Detaching nodes may wait for audio processing to complete, and bulk
+  teardown should begin upstream and move toward the endpoint; the endpoint
+  itself must not be detached.
+- Section 7 is REVIEWED at the documentation level. Implementation
+  verification and concurrency tests remain open; no source code was
+  modified.
