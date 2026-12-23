@@ -7449,3 +7449,330 @@ H. SECTION 12 CONCLUSION
   acoustic simulation.
 - Section 12 is REVIEWED at the documentation level. The implementation
   verification items above remain open; no source code was modified.
+
+
+======================================================================
+SECTION 13 — AUDIO BUFFERS
+Status: REVIEWED (documentation level)
+======================================================================
+
+Source location:
+- Pinned source: miniaudio v0.11.26
+- File: Miniaudio Library- Source Code/miniaudio.h
+- Reviewed documentation range: section 13, approximately lines 3437–3538.
+- Source blob SHA: b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+A. SECTION OVERVIEW
+-------------------
+
+This section documents the ma_audio_buffer API for reading raw PCM audio
+from an in-memory buffer.
+
+The buffer may refer to memory managed by the application, or miniaudio
+may allocate/manage the audio storage internally. The API exposes a
+playback cursor, sequential frame reads, optional looping, seeking, and
+a map/unmap mechanism for accessing a segment of the underlying PCM data
+without first copying that segment into a separate output buffer.
+
+This is a PCM buffer abstraction. It is not, by itself, a file decoder,
+encoded-audio loader, streaming file system, game-world sound event, or
+spatial/acoustic simulation system.
+
+B. INITIALIZATION, COPYING AND MEMORY OWNERSHIP
+-----------------------------------------------
+
+1. ma_audio_buffer_init()
+- Initialize a caller-provided ma_audio_buffer object using
+  ma_audio_buffer_config.
+- The configuration includes the PCM format, channel count, buffer size
+  in frames, an optional pointer to existing PCM data, and allocation
+  callbacks.
+- When pExistingData points to application memory, the manual explicitly
+  says this memory is not copied.
+- Therefore, the application must keep the referenced memory valid for
+  as long as the initialized audio buffer may access it. Do not free or
+  relocate that storage while the buffer is using it.
+- ma_audio_buffer_uninit() is the documented counterpart for this
+  initialization form.
+
+2. ma_audio_buffer_init_copy()
+- Use this API when the intention is to make a copy of the source PCM
+  data rather than have the audio buffer refer directly to
+  application-owned storage.
+- The copied-data ownership and exact allocation behavior should still
+  be confirmed from the declaration and implementation.
+- Pair it with the correct uninitialization function after verifying
+  the API contract.
+
+3. ma_audio_buffer_alloc_and_init()
+- This API can allocate the ma_audio_buffer structure and its raw PCM
+  storage in one contiguous memory block.
+- The audio data is placed immediately after the structure according to
+  the manual.
+- Unlike ma_audio_buffer_init(), the manual says pExistingData is copied
+  when this API is used.
+- The manual directs callers to use ma_audio_buffer_uninit_and_free()
+  for this allocation form.
+- Keep the distinction between an ordinary caller-owned structure and
+  the combined allocation form explicit. Do not mix their cleanup paths.
+- Verify the exact pointer type, allocator behavior, alignment and
+  ownership contract in the implementation before wrapping this API.
+
+4. Allocation callbacks
+- The config carries allocation callbacks. Their exact fallback behavior,
+  allocator pairing, and effect on each initialization function are not
+  explained in this section.
+- Do not assume that all three initialization forms allocate or own the
+  source PCM memory in the same way.
+
+C. PLAYBACK CURSOR, READING AND LOOPING
+---------------------------------------
+
+- An audio buffer has a playback cursor, similar in concept to a decoder
+  cursor.
+- ma_audio_buffer_read_pcm_frames() reads PCM frames and advances that
+  cursor.
+- The function returns the number of frames actually read, not merely a
+  success/failure status.
+- If the returned count is smaller than the requested count, the manual
+  says the end of the buffer has been reached when looping is disabled.
+- The loop parameter requests automatic looping. With valid input and
+  looping enabled, the manual says the read should not return fewer
+  frames than requested.
+- To perform a manual restart, the documented example seeks to frame
+  zero using ma_audio_buffer_seek_to_pcm_frame().
+- A short read must be handled using the actual returned frame count.
+  Never process the requested count as if all those frames were filled.
+- Verify behavior for empty buffers, zero-frame reads, invalid cursors,
+  and requests that cross the end of the buffer.
+
+Important consequence:
+- The cursor is state associated with the buffer object. A single
+  ma_audio_buffer instance should not be assumed to provide independent
+  playback positions for multiple simultaneous voices.
+- If multiple voices need independent cursors, evaluate separate buffer
+  instances or independent data-source wrappers over shared immutable
+  PCM storage. Confirm the implementation's ownership and concurrency
+  rules before choosing the final design.
+
+D. MEMORY MAPPING: ma_audio_buffer_map() / ma_audio_buffer_unmap()
+-----------------------------------------------------------------
+
+- Mapping gives the caller a pointer to a segment of the internal PCM
+  data instead of first copying those frames to a separate output
+  buffer.
+- The caller supplies a requested frame count; the API may map fewer
+  frames if the buffer ends before that amount is available.
+- On success, the returned frame count is the number of frames actually
+  mapped. Use that count as the upper bound for processing.
+- After a successful map, the caller must unmap the buffer.
+- The frame count passed to ma_audio_buffer_unmap() determines how many
+  mapped frames are consumed and how far the playback cursor advances.
+- The caller may consume fewer frames than were mapped by passing a
+  smaller count to unmap.
+- Do not assume that merely mapping data advances the cursor by the
+  entire mapped amount; the manual assigns cursor advancement to unmap.
+- The map/unmap path does not perform looping automatically.
+- For manual loop handling, the manual identifies ma_audio_buffer_at_end()
+  and the MA_AT_END result from ma_audio_buffer_unmap() as ways to detect
+  the end.
+- MA_AT_END from unmap() is an end-of-buffer condition, not an error that
+  should automatically be treated as a processing failure.
+- A successful mapping creates a pairing obligation: ensure every
+  successful map is followed by an appropriate unmap, including error
+  or early-exit paths in the caller's processing logic.
+- Do not retain the mapped pointer beyond the valid map/unmap interval
+  unless the implementation explicitly documents that this is allowed.
+
+E. IMPORTANT DISTINCTIONS AND LIMITATIONS
+-----------------------------------------
+
+1. Copying versus mapping
+- init_copy() and alloc_and_init() concern ownership/copying at
+  initialization.
+- map()/unmap() concern access to a segment of already-stored PCM data.
+- Mapping avoids an additional copy into an intermediate output buffer;
+  it does not mean the buffer was created without any allocation or
+  copying in the first place.
+
+2. Reading versus mapping
+- read_pcm_frames() provides a direct read operation with an explicit
+  loop option.
+- map()/unmap() provides access to a mapped segment and leaves loop
+  boundary handling to the caller.
+- These are alternative access patterns; do not combine their cursor
+  effects without checking the implementation.
+
+3. Format and channel layout
+- The configuration establishes the format and channel count of the
+  stored PCM frames.
+- The section does not describe automatic format conversion, channel
+  remixing, sample-rate conversion, spatialization, or mixing.
+- Treat the buffer as data in its configured PCM representation. Use
+  separately verified converter/mixer stages when a different
+  representation is required.
+
+4. Threading and real-time behavior
+- This section does not promise that concurrent reads, map/unmap calls,
+  seeks, or uninitialization on the same buffer are thread-safe.
+- It does not state that every operation is allocation-free or safe in a
+  real-time audio callback.
+- Do not infer real-time safety merely because the API operates on
+  memory rather than files. Verify locks, allocations and synchronization
+  in the pinned implementation.
+
+F. ENGINEERING RECOMMENDATIONS FOR CARNIVORES REMASTERED
+-------------------------------------------------------
+
+1. Make PCM ownership explicit
+- Every buffer profile/wrapper should state whether the PCM storage is
+  borrowed from application memory, copied into owned storage, or
+  allocated together with the buffer object.
+- Keep the storage alive for the entire period in which a borrowed buffer
+  can access it.
+- Use one matching cleanup path for each initialization path.
+
+2. Separate shared asset data from playback state
+- Treat immutable PCM asset storage and mutable playback cursor state as
+  different architectural concerns.
+- Avoid sharing one cursor-bearing buffer object between voices that
+  must progress independently.
+- Consider shared immutable sample storage plus per-voice cursors or
+  source objects if the implementation supports that safely.
+- This will matter for repeated weapon sounds, creature calls,
+  environmental loops, and multiplayer listeners.
+
+3. Select read or map/unmap deliberately
+- Prefer read_pcm_frames() when its copy/read interface and loop handling
+  suit the use case.
+- Evaluate map/unmap when avoiding an intermediate memory copy is
+  important and the caller can manage end-of-buffer and loop boundaries
+  correctly.
+- Do not assume map/unmap is automatically faster in every workload;
+  benchmark representative frame sizes and channel counts.
+
+4. Handle frame counts exactly
+- Use the actual framesRead or mapped frame count for all downstream
+  processing.
+- Handle partial reads and end-of-buffer states explicitly.
+- Make manual loop transitions deliberate and test for off-by-one errors
+  at the final frame and first frame.
+
+5. Keep game semantics outside the primitive
+- The buffer should provide PCM storage/access and cursor behavior.
+- Higher-level engine systems should decide which asset is played, when
+  it starts, whether it loops, which entity/listener owns a voice, and
+  how terrain, distance, occlusion or creature hearing affect it.
+- The buffer itself does not implement our planned acoustic world model.
+
+6. Real-time control
+- Establish a single, explicit owner for cursor-affecting operations
+  unless implementation review proves concurrent access safe.
+- Publish control changes through a bounded audio command mechanism
+  rather than allowing arbitrary game-thread calls to mutate an active
+  buffer without synchronization.
+- Keep uninitialization and memory release out of the real-time callback
+  unless the implementation and engine lifetime design specifically
+  guarantee safety.
+
+G. DOCUMENTATION ANOMALIES AND FOLLOW-UP VERIFICATION
+-----------------------------------------------------
+
+Documentation/example issues to check:
+1. In the alloc_and_init() example, the declaration
+   "ma_audio_buffer* pBuffer" is missing a terminating semicolon.
+2. The same example declares pBuffer, but the cleanup line is written as
+   "ma_audio_buffer_uninit_and_free(&buffer)". This appears inconsistent
+   with the pBuffer variable and likely has the wrong argument expression.
+   Verify the function declaration before correcting the example in any
+   project documentation.
+3. The example uses "result" without showing its declaration in that
+   snippet. This may rely on context omitted from the abbreviated example.
+4. The phrase "with with" in the manual's seek sentence is a repeated-word
+   typo; it does not change the API meaning.
+5. The prose contains a grammatical error in the sentence describing
+   cursor advancement during unmap(); record it as editorial rather than
+   API behavior.
+
+Implementation verification checklist:
+1. Inspect ma_audio_buffer_config and the exact field types, default
+   values and initialization validation.
+2. Inspect the declarations and signatures for:
+   ma_audio_buffer_init(),
+   ma_audio_buffer_init_copy(),
+   ma_audio_buffer_alloc_and_init(),
+   ma_audio_buffer_uninit(),
+   ma_audio_buffer_uninit_and_free(),
+   ma_audio_buffer_read_pcm_frames(),
+   ma_audio_buffer_seek_to_pcm_frame(),
+   ma_audio_buffer_map(),
+   ma_audio_buffer_unmap(),
+   and ma_audio_buffer_at_end().
+3. Confirm the exact argument expected by ma_audio_buffer_uninit_and_free()
+   and resolve the apparent pBuffer/&buffer example mismatch.
+4. Trace allocation ownership for every initialization path, including
+   pExistingData == NULL, caller-provided memory, copied memory, and
+   allocation callbacks.
+5. Verify whether init_copy() copies the full PCM range and how size and
+   byte-count overflow are validated.
+6. Verify alignment and layout of the contiguous alloc_and_init()
+   allocation, including the location of PCM bytes after the structure.
+7. Confirm the lifetime requirement for pExistingData and whether the
+   API ever frees caller-provided data.
+8. Trace read cursor advancement for normal reads, partial reads,
+   looping reads, zero-frame requests and end-of-buffer reads.
+9. Verify manual seek bounds and behavior when seeking to the exact end.
+10. Verify map() behavior for empty buffers, end-of-buffer conditions,
+    repeated mapping, and requests larger than the remaining frames.
+11. Verify whether a successful map must always be paired with unmap()
+    and how unmap() validates its consumed frame count.
+12. Confirm precisely when the cursor advances and how partial consumption
+    through unmap() affects the next map/read.
+13. Verify ma_audio_buffer_at_end() and all MA_AT_END return paths,
+    including the documented non-error use of MA_AT_END from unmap().
+14. Determine whether read() and map()/unmap() may be mixed safely on one
+    buffer and how they share cursor state.
+15. Inspect thread-safety, locking and lifetime behavior for concurrent
+    read, map, seek and uninit calls.
+16. Determine whether any operation allocates, blocks, or performs work
+    unsuitable for a real-time callback.
+17. Verify whether the mapped pointer is writable, read-only by contract,
+    or valid only until unmap; do not retain it without explicit support.
+18. Test loop boundaries and frame accounting using small buffers with
+    known sample values.
+19. Test borrowed, copied and contiguous-allocation modes with allocator
+    instrumentation and lifetime checks.
+20. Compare read() versus map()/unmap() cost for representative PCM
+    formats, channels and block sizes.
+21. Decide which access mode best fits our engine's asset storage and
+    voice playback model after the implementation review.
+
+H. SECTION 13 CONCLUSION
+------------------------
+
+- ma_audio_buffer is an in-memory raw PCM buffer with a playback cursor.
+- ma_audio_buffer_init() does not copy the memory referenced by
+  pExistingData; the application must preserve that memory's lifetime.
+- ma_audio_buffer_init_copy() is the documented choice when a copy is
+  desired.
+- ma_audio_buffer_alloc_and_init() places the buffer object and audio data
+  in one contiguous allocation, and the manual says it copies
+  pExistingData.
+- Each initialization/allocation form has a corresponding cleanup
+  requirement; the exact signatures and ownership rules must be checked
+  in the pinned implementation.
+- read_pcm_frames() returns the number of frames actually read and
+  supports a loop option. A short read indicates the end when looping is
+  disabled.
+- map()/unmap() provides access to an available segment without an
+  intermediate output copy. The consumed frame count passed to unmap()
+  determines cursor advancement.
+- Mapping does not provide automatic looping. The caller must handle the
+  end using at_end() or the MA_AT_END result from unmap().
+- The manual includes a likely variable/argument mismatch and missing
+  semicolon in the alloc_and_init() example; these are recorded for
+  declaration-level verification rather than silently corrected.
+- Thread-safety, real-time guarantees, allocator details and exact
+  edge-case behavior remain open for implementation review.
+- Section 13 is REVIEWED at the documentation level. No source code was
+  modified; the verification checklist remains open.
