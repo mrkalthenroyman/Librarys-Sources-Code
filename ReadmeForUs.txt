@@ -3554,3 +3554,951 @@ Section 5 conclusion:
 - Section 5 is REVIEWED at the documentation level. All listed
   implementation-verification items remain open; no source code was
   modified.
+
+======================================================================
+SECTION 6 REVIEW — RESOURCE MANAGEMENT
+======================================================================
+
+Source:
+- Pinned source: miniaudio v0.11.26
+- File: Miniaudio Library- Source Code/miniaudio.h
+- Upstream source: https://github.com/mackron/miniaudio/blob/0.11.26/miniaudio.h#L1525-L2026
+- Reviewed documentation ranges:
+  - 6. Resource Management: approximately lines 1525-1752
+  - 6.1 Asynchronous Loading and Synchronization: approximately
+    lines 1754-1841
+  - 6.2 Resource Manager Implementation Details: approximately
+    lines 1843-1879
+  - 6.2.1 Job Queue: approximately lines 1881-1924
+  - 6.2.2 Data Buffers: approximately lines 1926-1989
+  - 6.2.3 Data Streams: approximately lines 1991-2026
+
+Review status:
+- Documentation review: REVIEWED.
+- Implementation trace of resource-manager ownership, cache identity,
+  queue capacity, worker scheduling, VFS calls, decoder pipelines,
+  data-buffer lifetime and stream teardown: NOT STARTED.
+- No source code or CMake configuration was modified.
+
+A. RESOURCE MANAGER PURPOSE AND DATA-SOURCE RESULT
+--------------------------------------------------
+
+1. Main responsibilities
+- The manual describes two main responsibilities:
+  - loading sound files into memory with reference counting;
+  - streaming sound data.
+- Loading may be configured as:
+  - fully loaded into memory;
+  - optionally pre-decoded;
+  - synchronous or asynchronous;
+  - streamed.
+- The result of loading a sound is a ma_resource_manager_data_source,
+  which is compatible with the generic ma_data_source interface.
+- The returned source may be read or sought through ma_data_source APIs.
+- Internally, the resource-managed source wraps either a data buffer or a
+  data stream, depending on the STREAM flag.
+- Engineering implications:
+  - Resource Manager is a resource-loading/storage/streaming service, not
+    the mixer itself.
+  - Keep the resource/asset layer distinct from the playback voice layer.
+  - The common data-source interface allows downstream audio processing to
+    consume memory-backed and streamed sources through a common API.
+  - Do not assume all data sources share the same read latency, lifetime,
+    seek behavior or cache semantics merely because they share the same API.
+
+2. Resource-manager initialization
+- The documented initialization pattern is:
+    config = ma_resource_manager_config_init();
+    ma_resource_manager_init(&config, &resourceManager);
+- Check the result of initialization.
+- The manual's example cleans up a previously initialized device if Resource
+  Manager initialization fails.
+- Engineering implications:
+  - Follow the config/init pattern.
+  - Build explicit rollback paths for partial initialization.
+  - Track which objects were successfully initialized before attempting
+    cleanup; never uninitialize an object whose initialization failed.
+  - Verify resource-manager shutdown requirements and whether active sources
+    must be uninitialized before the manager.
+
+B. DECODED FORMAT AND LOAD-TIME CONVERSION
+-----------------------------------------
+
+- By default, decoded output uses the file's native data format.
+- The Resource Manager config can specify:
+  - decodedFormat;
+  - decodedChannels;
+  - decodedSampleRate.
+- The manual shows matching these values to the playback device's format,
+  channel count and sample rate.
+- With this configuration, decoded data is pre-converted during loading.
+- If native file format is retained instead, data may need conversion at
+  mixing time when it differs from the output device format.
+- The maintainer warns that dynamic conversion during mixing may become
+  prohibitive in high-performance, large-scale scenarios such as games.
+- Engineering implications:
+  - Choose a consistent internal mixing format deliberately.
+  - Consider pre-conversion at asset-load time when it reduces repeated
+    conversion work on the real-time path.
+  - Measure the memory and load-time cost of pre-converted assets before
+    adopting this for every asset.
+  - Do not assume a global conversion policy is optimal for all asset types:
+    short effects, long music, ambience, voice and procedural sources may
+    need different treatment.
+  - Keep source/native format metadata if later re-conversion or alternate
+    outputs are required.
+  - Verify exactly which conversions are performed and whether format,
+    channels and sample rate are all handled by the configured decoder
+    pipeline.
+
+C. CUSTOM DECODING BACKENDS
+---------------------------
+
+- Internally, Resource Manager uses the ma_decoder API.
+- By default, it supports the decoders built into miniaudio.
+- Extra formats can be supported by supplying
+  ma_decoding_backend_vtable pointers in:
+  - ppCustomDecodingBackendVTables;
+  - customDecodingBackendCount;
+  - pCustomDecodingBackendUserData.
+- The manual gives libvorbis/libvorbisfile and libopus/libopusfile as
+  examples available in the miniaudio repository.
+- Engineering implications:
+  - A file extension accepted by the Resource Manager is not automatically
+    supported; support depends on registered built-in or custom decoders.
+  - Keep optional codec integrations separate from the core miniaudio source
+    and record their additional dependencies, licenses, build settings and
+    thread-safety assumptions independently.
+  - A custom decoder is a decoder integration, not automatically a complete
+    resource-manager replacement.
+  - When the custom decoder batch is reviewed, inspect each backend's
+    vtable, initialization, read/seek behavior, cleanup and error handling.
+  - Confirm how the custom backend list is searched and how decoder
+    selection/fallback is performed in the actual implementation.
+
+D. ASYNCHRONOUS JOB SYSTEM AND WORKER CONTROL
+---------------------------------------------
+
+1. Default behavior
+- Asynchronous work is implemented through a job system.
+- Operations such as decoding a page are posted to a job queue.
+- Job threads process queued jobs.
+- By default, Resource Manager creates one job thread.
+- The number of internal job threads can be configured with jobThreadCount.
+- More job threads may allow independent resources to be processed in
+  parallel; per-object ordering rules are described later.
+- Engineering implications:
+  - One default worker is a policy choice, not proof that one worker is
+    sufficient for the game's loading workload.
+  - More workers may improve concurrent loading of different sounds, but
+    do not assume they accelerate decoding of one individual source.
+  - Choose worker count based on CPU cores, I/O behavior, target platform,
+    and expected number of concurrently loading resources.
+  - Avoid excessive workers on mobile/low-core systems without measurement.
+
+2. Self-managed job threads
+- Setting jobThreadCount = 0 disables internally managed job threads.
+- The application can retrieve jobs using ma_resource_manager_next_job()
+  and process them using ma_job_process().
+- This permits integration into an application-owned job system.
+- The manual's example uses:
+  - MA_RESOURCE_MANAGER_FLAG_NON_BLOCKING as an optional resource-manager
+    flag;
+  - MA_NO_DATA_AVAILABLE when a non-blocking request finds no job;
+  - MA_CANCELLED when a MA_JOB_TYPE_QUIT job is received.
+- By default, ma_resource_manager_next_job() blocks while waiting for work.
+- In non-blocking mode, it returns MA_NO_DATA_AVAILABLE if there is no work.
+- MA_JOB_TYPE_QUIT is not removed from the queue. This allows every worker
+  thread an opportunity to observe the termination signal and exit.
+- Engineering implications:
+  - Integrating Resource Manager into the game's future job system is
+    explicitly supported by the manual and deserves serious evaluation.
+  - Define who owns worker creation, wake-up, shutdown and joining.
+  - Ensure every worker can observe the quit event; do not consume/remove it
+    in a way that prevents other workers from exiting.
+  - Handle MA_NO_DATA_AVAILABLE without an uncontrolled busy-spin. The
+    manual's illustrative loop continues immediately; a production
+    scheduler should coordinate waiting/waking or otherwise avoid wasting
+    CPU when the queue is empty.
+  - Do not call ma_job_process() on a job more than once or discard a job
+    after retrieving it; verify error and cancellation semantics.
+  - Keep job processing away from the audio callback unless the actual
+    operation has been explicitly proven bounded and real-time safe.
+
+3. VFS customization
+- The Resource Manager uses standard operating-system file operations by
+  default.
+- A custom VFS can be assigned through config.pVFS.
+- The manual identifies reading from an archive instead of the normal file
+  system as an important use case for games.
+- Engineering implications for Carnivores Remastered:
+  - This is directly relevant to supporting packaged/archived game assets.
+  - A custom VFS can present virtual paths to the decoder/resource manager
+    while retrieving the bytes from our own archive/resource layer.
+  - Keep archive lookup, file handles, seek/read semantics and error
+    reporting behind the VFS abstraction.
+  - The VFS must obey the asynchronous/threading constraints below.
+  - Do not assume the example's initialized VFS object may be destroyed
+    before every resource/data source using it has finished.
+
+E. RESOURCE-MANAGED DATA SOURCE LIFETIME AND FLAGS
+--------------------------------------------------
+
+1. Caller ownership
+- ma_resource_manager_data_source_init() creates a source for a given path
+  and loading options.
+- The returned ma_resource_manager_data_source object is owned by the
+  caller.
+- The caller is responsible for allocating its storage and freeing/
+  uninitializing it.
+- Each successful initialization must be paired with
+  ma_resource_manager_data_source_uninit().
+- The source can be passed to generic ma_data_source APIs.
+- Engineering implications:
+  - Resource Manager may own/cache underlying data, but the returned source
+    object itself has caller-managed lifetime.
+  - Distinguish source-object lifetime from cached resource-buffer lifetime.
+  - Keep each initialized source at a stable address, consistent with
+    Section 1's object rules.
+  - Track every successful init and guarantee exactly one corresponding
+    uninit.
+  - The manager/VFS must outlive any operation or source that depends on it;
+    verify exact shutdown rules in implementation.
+
+2. Documented data-source flags
+- The manual lists:
+  - MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_STREAM
+  - MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_DECODE
+  - MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_ASYNC
+  - MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_WAIT_INIT
+  - MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_LOOPING
+- Do not assume every flag combination is valid; examine the implementation
+  and config validation before using combinations.
+- Documentation gap: WAIT_INIT appears in this flag list, but this passage
+  does not explain its precise behavior. Keep it as an explicit item for
+  source-level verification rather than guessing its meaning.
+
+3. Default in-memory, encoded-data mode
+- With flags = 0, the sound is fully loaded into memory but is not decoded.
+- The raw file bytes are stored in memory.
+- Decoding then happens dynamically when
+  ma_data_source_read_pcm_frames() is called.
+- This is different from a decoded PCM buffer.
+- Engineering implication:
+  - "Loaded" and "decoded" are different resource states.
+  - This default may still incur decoder work during reading/mixing.
+  - Evaluate whether this is acceptable for each real-time playback category.
+
+4. Pre-decoded in-memory mode
+- MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_DECODE requests decoding before
+  storing the audio in memory.
+- This shifts decode cost to the loading path.
+- Engineering implications:
+  - It can reduce work during playback/mixing.
+  - It requires storage for decoded audio and may increase memory use.
+  - Compare encoded in-memory and decoded in-memory modes using the actual
+    game assets and target memory budget.
+
+5. Asynchronous in-memory mode
+- The manual says MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_ASYNC makes
+  initialization return quickly.
+- Data may not be available immediately from read calls.
+- When asynchronous decoding has not caught up and no data is available,
+  ma_data_source_read_pcm_frames() may return MA_BUSY.
+- The data-source result API is described in Section 6.1.
+- Documentation wording issue:
+  - One prose occurrence in this passage uses
+    MA_RESOURCE_MANAGER_DATA_SOURCE_ASYNC without the word FLAG.
+  - The earlier flag list and other examples use
+    MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_ASYNC.
+  - Treat the shortened spelling as a likely documentation typo, but
+    verify the actual symbol in the header before writing code.
+
+6. Streaming mode
+- MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_STREAM selects a data stream instead
+  of an in-memory data buffer.
+- Streaming decodes audio in pages, described here as one second per page.
+- When another page must be decoded, a job is posted to the queue and
+  processed by a job thread.
+- Engineering implications:
+  - Streaming bounds memory usage relative to loading the full sound.
+  - It introduces page availability, asynchronous refill, seek and
+    shutdown behavior that must be handled by callers.
+  - Do not assume a stream behaves like a fully resident buffer even though
+    both implement the generic data-source interface.
+
+7. Looping stream initialization
+- MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_LOOPING makes a source loop by
+  default.
+- The manual recommends using this for looping streaming sounds.
+- A very short stream may glitch if initialized without the LOOPING flag.
+- Explanation from the maintainer:
+  - The Resource Manager pre-fills the initial buffer during initialization.
+  - If the sound is not marked as looping, pre-fill stops at end-of-file.
+  - The resulting initial buffer may be discontinuous.
+- Engineering implications:
+  - Set LOOPING at initialization for looping streaming assets rather than
+    assuming a later runtime loop toggle will produce the same initial
+    buffer state.
+  - Test very short looping clips and clips shorter than the pre-fill
+    window.
+  - Do not set LOOPING for one-shot streams unless the desired semantics
+    truly require looping.
+  - Verify interactions between LOOPING, ASYNC and WAIT_INIT.
+
+F. MEMORY RESOURCE REFERENCE COUNTING AND REGISTRATION
+-----------------------------------------------------
+
+1. Path-based reference counting
+- In-memory resource loads are reference-counted.
+- Multiple calls to ma_resource_manager_data_source_init() with the same
+  file path can reuse the same loaded file data.
+- Every initialization must be balanced by a corresponding uninitialization.
+- When the reference count reaches zero, the resource may be unloaded.
+- Engineering implications:
+  - Keep a persistent owner/reference for frequently reused assets if
+    repeated load/unload cycles would be expensive.
+  - Do not assume the manager keeps every previously loaded asset cached
+    forever.
+  - Separate "asset remains resident" policy from the lifetime of individual
+    sound instances.
+  - Test repeated sequential and overlapping initialization/uninitialization
+    to understand actual cache residency.
+
+2. Registering self-managed decoded/encoded data
+- The manual provides:
+  - ma_resource_manager_register_decoded_data();
+  - ma_resource_manager_register_encoded_data();
+  - ma_resource_manager_unregister_data();
+  - ma_resource_manager_register_file();
+  - ma_resource_manager_unregister_file().
+- Decoded registration associates a pointer to raw decoded audio data, its
+  data format and a name.
+- Encoded registration associates a pointer to raw encoded file data and a
+  name.
+- These names do not have to be real filesystem paths.
+- When data-source init is called without STREAM, the Resource Manager
+  checks for an explicitly registered buffer with the specified name and
+  may use it as backing data.
+- The Resource Manager does NOT copy the supplied memory.
+- The caller must keep the memory pointer valid for the entire time it may
+  be accessed.
+- The manual says STREAM does not make sense with a self-managed data
+  pointer.
+- Engineering implications:
+  - This is a way to connect a custom asset/archive system to miniaudio
+    without forcing the Resource Manager to duplicate the asset bytes.
+  - Treat registered data pointers as borrowed memory, not transferred
+    ownership.
+  - The owner must guarantee stable allocation, valid contents and lifetime
+    until all dependent data sources are uninitialized and the data is
+    unregistered safely.
+  - Do not resize/free/reuse the underlying memory while miniaudio may read
+    it.
+  - Keep registration names unique and normalized according to the lookup
+    rules.
+  - Do not combine self-managed memory registration with STREAM.
+  - Verify whether unregistering data waits for active references or
+    requires the caller to ensure that no source is still using it.
+
+G. 6.1 — ASYNCHRONOUS LOADING AND SYNCHRONIZATION
+-------------------------------------------------
+
+1. Polling result state
+- ma_resource_manager_data_source_result() checks asynchronous load state.
+- For in-memory sources:
+  - MA_SUCCESS means the entire file has been decoded.
+  - MA_BUSY means decoding is still in progress.
+  - Other errors report failed loading.
+- For streams:
+  - MA_SUCCESS means the first page has been decoded and the stream is ready
+    to play.
+  - MA_BUSY means the first page is still being decoded.
+  - Other errors indicate loading failure.
+- This means MA_SUCCESS has different completion scope:
+  - complete-file decoding for an in-memory source;
+  - first-page readiness for a streaming source.
+- Engineering implications:
+  - Do not interpret stream MA_SUCCESS as "the whole track is loaded".
+  - Model at least separate states for initialization, ready-to-play,
+    loading/refilling and failed.
+  - Keep readiness and complete loading as distinct concepts in our asset
+    system.
+  - A stream can be ready while most of the sound remains unprocessed.
+
+2. Two asynchronous pipeline stages
+- The manual distinguishes:
+  - initialization of the internal decoder;
+  - completion of decoding the entire file.
+- Separate fences can be used for these stages.
+- Waiting for decoder initialization is important when the application
+  needs to know format, channel count and sample rate.
+- Completion of full decoding is a later event for an in-memory decode.
+- Engineering implications:
+  - Design asset-loading status around meaningful milestones, not one
+    generic boolean called loaded.
+  - The ability to query format after decoder initialization may allow an
+    earlier planning stage than waiting for full decode.
+  - Verify whether the same milestones apply to every custom decoder and
+    streaming mode.
+
+3. Fences
+- ma_fence is a synchronization object.
+- It can wait for a group of asynchronous resources rather than waiting
+  individually.
+- The documented notification configuration is
+  ma_resource_manager_pipeline_notifications.
+- notifications.done.pFence points to a fence that signals when loading/
+  decoding is entirely finished.
+- notifications.init.pFence points to a fence for decoder initialization.
+- A fence can therefore represent either stage.
+- Engineering implications:
+  - Use fences for grouped loading barriers on a non-real-time control/load
+    thread.
+  - Do not block the audio callback waiting for a fence.
+  - Define what happens when one job fails; check whether the fence still
+    signals and how failure state is collected.
+  - Initialize and uninitialize fences correctly and keep them alive until
+    all associated jobs have completed.
+  - Verify counter setup/accounting when multiple sources share one fence.
+
+4. Per-source notifications and callbacks
+- Instead of a fence, an individual asynchronous notification callback can
+  be supplied through the pipeline notification structure.
+- The manual shows a custom notification structure embedding
+  ma_async_notification_callbacks and carrying application user data.
+- Its onSignal callback is configured through pNotification.
+- The manual says the notification object must remain valid.
+- It also says both pFence and pNotification can be set together.
+- Engineering implications:
+  - Keep notification storage alive until the callback can no longer occur.
+  - Do not allocate the notification object on a short-lived stack frame
+    when asynchronous work may outlive that frame.
+  - Determine the callback thread/context by tracing the implementation;
+    this section does not explicitly state which thread invokes it.
+  - Until callback context is verified, keep notification callbacks small
+    and do not perform blocking operations or unsafe resource destruction.
+  - Use a queue/event to transfer completion handling to the appropriate
+    application thread when necessary.
+  - Test success, failure, cancellation and shutdown completion paths.
+
+H. 6.2 — INTERNAL RESOURCE REPRESENTATION
+------------------------------------------
+
+- The Resource Manager stores resources in two main ways:
+  - a complete in-memory data buffer;
+  - a streamed data source.
+- ma_resource_manager_data_source encapsulates one of these:
+  - STREAM set -> ma_resource_manager_data_stream;
+  - STREAM not set -> ma_resource_manager_data_buffer.
+- Both internal objects implement the data-source interface.
+- Engineering implications:
+  - Consumers may use the generic data-source API, but lifecycle,
+    availability and memory behavior depend on the concrete backing type.
+  - Keep backing type/streaming policy available to the asset system when
+    it affects scheduling, memory budget or readiness.
+
+I. ASYNCHRONOUS DECODING, PAGES AND FAIRNESS
+-------------------------------------------
+
+- The Resource Manager can decode asynchronously to keep expensive decoding
+  work away from the audio thread.
+- It uses a central multi-producer, multi-consumer, fixed-capacity job queue.
+- Multiple job threads can process different work concurrently.
+- During asynchronous loading, playback may begin before the entire sound
+  is decoded.
+- To distribute work fairly, decoding is split into pages.
+- A page is one second long by default in this version.
+- After a page is decoded, another job is posted to decode the next page.
+- This means a long sound is divided into smaller jobs rather than one
+  worker holding the entire queue for the complete file.
+- The manual's stated goal is that one sound should not continually delay
+  the first page of every other sound.
+- Under heavy concurrent load, queue processing and worker capacity can
+  still delay readiness.
+- ma_resource_manager_data_source_get_available_frames() reports the
+  available frame count starting from the current read position.
+- Engineering implications:
+  - One-second pages are a scheduling granularity documented for this
+    release, not an invariant we should hard-code into our own engine.
+  - Measure first-page latency, page refill latency and audio underruns.
+  - Prioritize near-future playback assets if our own job system supports
+    priorities, but first verify which resource-manager jobs can be safely
+    prioritized/reordered.
+  - Query available frames before making assumptions about how much streamed
+    data can currently be consumed.
+  - Separate "ready for initial playback" from "all pages decoded".
+  - Test many simultaneous long streams and many short asynchronous effects
+    under CPU and I/O pressure.
+
+J. 6.2.1 — JOB QUEUE INTERNALS
+-----------------------------
+
+1. Queue topology and capacity
+- The queue is multi-producer, multi-consumer (MPMC).
+- It has fixed capacity; only a finite number of jobs can be allocated and
+  inserted.
+- The allocation of an index into a fixed-size array uses a lock-free data
+  structure with reference counting to mitigate the ABA problem.
+- The reference count used by that structure is 32-bit.
+- Engineering implications:
+  - MPMC does not mean unbounded capacity.
+  - Inspect the configured/default queue capacity and behavior when the
+    queue is full.
+  - Track queue-full behavior as a possible loading failure or backpressure
+    condition.
+  - Treat the 32-bit ABA-mitigation counter as an implementation detail
+    worth inspecting under extreme operation counts; do not replace or
+    modify it without a reproducer and proof.
+  - Do not describe the entire job queue as lock-free.
+
+2. Not lock-free: spinlock
+- The manual explicitly says the queue is not currently fully lock-free.
+- A spinlock provides thread safety for a small section of queue operations.
+- The same paragraph says the spinlock is relevant when using more than one
+  job thread; with the default single worker, the lock should not actually
+  wait in practice.
+- The maintainer notes that the lock may be removed in a future version.
+- Engineering implications:
+  - If our architecture has strict lock-free requirements, the default
+    Resource Manager job queue does not satisfy that claim for all
+    configurations.
+  - Multiple worker threads should be evaluated with profiling and
+    contention testing.
+  - Do not assume an upstream future plan has been implemented in v0.11.26.
+  - Record this as a version-specific design constraint.
+
+3. Per-resource job ordering
+- Some job types must execute in a specific order.
+- For Resource Manager, serial ordering is required per data buffer or
+  data stream, not globally across every resource.
+- Each object has an execution counter.
+- A posted job records an execution-counter value.
+- When processed:
+  - if its counter matches the owning object's current counter, it runs;
+  - if not, it is posted back to the queue for later processing.
+- After completion, the owning object's execution counter is incremented.
+- This allows multiple workers to run jobs for multiple resources in
+  parallel while preserving serial decoding order within each resource.
+- Engineering implications:
+  - Parallelism is primarily across different resources; jobs for one
+    individual resource are ordered.
+  - Increasing worker count should help multiple simultaneous resource
+    operations more than parallelizing one file's sequential page decoding.
+  - Requeue behavior and queue capacity under many out-of-order jobs should
+    be verified in implementation and stress tests.
+  - Preserve the per-object serial ordering if we replace or integrate the
+    job system with our own scheduler.
+
+4. Semaphore/wakeup behavior
+- Posting a job releases a semaphore.
+- The manual describes Win32 using ReleaseSemaphore and POSIX using a
+  condition variable with a mutex.
+- This matters to strict lock-free requirements.
+- The manual suggests using non-blocking mode and a custom processing
+  routine for those who need to avoid this queue/wakeup path.
+- It mentions MA_JOB_QUEUE_FLAG_NON_BLOCKING in this implementation-level
+  discussion, while the earlier Resource Manager configuration example
+  uses MA_RESOURCE_MANAGER_FLAG_NON_BLOCKING.
+- These are two distinct macro spellings in the manual; do not assume they
+  are interchangeable. Inspect declarations and implementation to learn
+  where each flag is applied and whether this is an API/configuration
+  distinction or documentation inconsistency.
+- Engineering implications:
+  - A queue can use a spinlock only briefly and still involve a semaphore,
+    mutex or condition variable for worker wake-up.
+  - Real-time safety must consider the whole job-posting path, not only the
+    data structure used for queue insertion.
+  - Data streams may post the next-page job from the thread performing
+    the read; this has important audio-callback implications (see below).
+  - If strict callback determinism is required, evaluate a separate
+    non-blocking handoff mechanism or our own worker scheduler.
+
+K. 6.2.2 — DATA BUFFERS
+----------------------
+
+1. Cache reuse and unload behavior
+- When STREAM is not set, Resource Manager uses an in-memory data buffer.
+- Before loading, it checks whether the same file is already loaded.
+- If present, it increments the reference count and reuses the existing data.
+- When a data-buffer source is uninitialized, its reference count is
+  decremented.
+- If the count reaches zero, the resource is unloaded.
+- The manual warns that this can cause a file to be loaded again if one
+  source is uninitialized and a later source is initialized afterward.
+- Example sequence:
+  - init first source -> count 1 and load;
+  - uninit first source -> count 0 and unload;
+  - init second source later -> count 1 and reload.
+- Engineering implications:
+  - Reference counting prevents duplicate overlapping loads, but does not
+    automatically create a permanent cache.
+  - Frequent one-at-a-time use can cause repeated I/O/decode/allocation.
+  - Use a higher-level asset residency/cache policy for frequently reused
+    resources if required.
+  - Keep long-lived resource references for frequently used sounds only
+    where the memory budget justifies them.
+  - Measure resource churn and reload frequency.
+
+2. Binary search tree and resource identity
+- Data buffers are stored in a binary search tree.
+- The key is a 64-bit hash of the file path passed to
+  ma_resource_manager_data_source_init().
+- The maintainer's stated advantages are lower memory use than storing the
+  full path, faster comparisons and a mostly balanced tree due to the
+  distribution of hash values.
+- Documented disadvantages:
+  - file names are case-sensitive;
+  - hash collisions are possible, though described as small probability.
+- The manual suggests normalizing names to upper- or lower-case if
+  case-sensitivity is a problem.
+- For collisions it suggests changing one colliding name or not using the
+  Resource Manager.
+- Engineering implications:
+  - File path identity is not automatically canonical filesystem identity.
+  - Establish path normalization rules before passing names into the
+    Resource Manager.
+  - Consider differences in case sensitivity between Windows, Linux,
+    Android and Apple filesystems.
+  - Do not assume hash equality is proof that two paths identify identical
+    content.
+  - Our own asset system may prefer stable asset IDs or content hashes,
+    while using Resource Manager path names only as an adapter key.
+  - Verify exact hash function and collision handling in source; the
+    documentation does not describe collision resolution in detail.
+
+3. Synchronous load path
+- Without ASYNC, loading occurs synchronously on the calling thread.
+- Without DECODE, raw file bytes are stored in memory.
+- With DECODE, audio is decoded before being stored in memory.
+- The manual describes a simple path: add to the BST, allocate memory and
+  optionally decode into it.
+- Engineering implications:
+  - Synchronous loading can block the calling thread for file I/O,
+    allocation and decoding.
+  - Do not use this path from the real-time audio callback.
+  - Prefer an asset-loading/control thread for synchronous operations.
+  - Choose DECODE based on playback cost versus memory footprint.
+
+4. Asynchronous data-buffer load path
+- With ASYNC, a job is posted to load the data buffer and the initialization
+  function returns immediately.
+- The internal result is initially MA_BUSY.
+- ma_resource_manager_data_source_result() returns MA_BUSY until decoding
+  has completed, and MA_SUCCESS when it is fully complete.
+- The load job copies the file path into its job state.
+- The worker opens the file through the Resource Manager's VFS.
+- When using a custom VFS, it must be completely thread-safe because
+  multiple job threads may use it concurrently.
+- The manual separately states that an individual file should only ever be
+  accessed by one thread at a time.
+- After opening:
+  - encoded mode allocates memory and loads raw file contents;
+  - decoded mode allocates/initializes a decoder on the heap.
+- For known decoded length:
+  - allocate a block for the decoded output;
+  - initialize it to silence;
+  - decode the first page.
+- For unknown length:
+  - allocate room for one page;
+  - append pages as decoding proceeds.
+- If a sound is shorter than one page, loading completes and the completion
+  event is signalled.
+- If more data remains, another page job is posted, repeating until full
+  decoding completes.
+- For unknown-length data, pages are linked as a list using
+  ma_paged_audio_buffer.
+- Engineering implications:
+  - The VFS must support concurrent calls from different worker threads
+    while serializing access to an individual file object as required.
+  - Audit VFS file-handle ownership, seek/read serialization and close
+    behavior.
+  - Ensure the copied path and any custom VFS state outlive the worker
+    operations.
+  - Unknown-length decoded resources can grow page-by-page; account for
+    unbounded memory growth if the input is an unbounded or malicious stream.
+  - Verify allocation overflow/bounds checks and decoder cleanup on errors.
+  - Verify why known-length output is initialized to silence and how
+    partially decoded buffers are exposed to readers.
+  - Test cancellation/shutdown while initial load or later page jobs are
+    outstanding.
+
+L. 6.2.3 — DATA STREAMS
+-----------------------
+
+1. Bounded page storage
+- A data stream stores two pages of data per instance.
+- The pages are used in rotation as playback advances.
+- The manual identifies long music tracks as an appropriate use case when
+  fully decoding/storing a large sound would use too much memory.
+- Each page is one second by default in this release (per the earlier
+  implementation description), so two pages represent approximately two
+  seconds of audio data for each stream.
+- Engineering implications:
+  - Streaming trades full-resource memory for bounded page buffers and
+    background refill work.
+  - Memory cost scales with the number of active stream instances and
+    their decoded output format.
+  - Short sound effects are generally poor candidates for streaming.
+  - Do not treat "two seconds" as a universal API guarantee for future
+    versions; it is a documented implementation behavior for this release.
+
+2. Page refill
+- After the frames from a page have been consumed, a job is posted to load
+  the next page through the VFS.
+- This keeps future audio available while current page data is read.
+- Engineering implications:
+  - Refill latency must remain below the time before the next needed page
+    is exhausted, or playback may stall/underrun.
+  - Test slow disk/archive reads, CPU contention, many simultaneous streams
+    and mobile storage conditions.
+  - Page size and buffer depth are performance/latency parameters worth
+    inspecting in the implementation, even if not exposed as public config.
+
+3. ASYNC behavior during stream initialization
+- For streams, ASYNC determines whether initialization waits for both pages
+  to be decoded.
+- If ASYNC is unset, ma_resource_manager_data_source_init() waits until
+  the two pages are loaded.
+- If ASYNC is set, initialization returns immediately.
+- Engineering implications:
+  - Synchronous stream initialization can block until its initial buffer
+    is available.
+  - Asynchronous initialization requires a separate readiness state and
+    protection against reading before pages are available.
+  - Do not interpret initialization success as equivalent to all later
+    pages being loaded.
+
+4. Stream read results and asynchronous seeking
+- If no frames are available, ma_resource_manager_data_source_read_pcm_frames()
+  returns MA_BUSY.
+- If some frames are available but fewer than requested, it returns
+  MA_SUCCESS and reports the actual smaller count.
+- Seeking on a stream is asynchronous.
+- If a read occurs while the stream is in the middle of a seek,
+  MA_BUSY is returned.
+- This is an important specialized behavior relative to the generic
+  Data Source introduction:
+  - the generic section says a short read indicates the end of the source;
+  - the stream section explicitly allows a short read with MA_SUCCESS
+    because only part of the requested data is currently available.
+- Engineering implications:
+  - Do not implement one universal "framesRead < requested => EOF" rule for
+    every source type without checking its result code and concrete
+    behavior.
+  - For streams, consume the returned frames and treat MA_SUCCESS with a
+    short count as partial availability, not necessarily end-of-file.
+  - Treat MA_BUSY as temporary unavailability/in-progress seek rather than
+    proof of permanent failure.
+  - Verify how a true end-of-stream is reported for streams and how it
+    differs from temporary page starvation.
+  - Test short final pages separately from temporary short availability.
+  - Keep the read path non-blocking; do not wait for the next page in the
+    audio callback.
+
+5. Teardown and blocking uninitialization
+- Uninitializing a stream posts a job to the Resource Manager queue.
+- The uninit function does not return until that job has been processed.
+- The stated reason is that the caller owns the stream object, so miniaudio
+  must ensure pending operations complete before returning ownership/control.
+- If pages are in the middle of decoding, they must complete before
+  underlying objects are destroyed; the job system handles this ordering.
+- Engineering implications:
+  - Stream uninitialization may block.
+  - Never uninitialize a stream from the real-time audio callback.
+  - Do not destroy its backing storage, VFS, decoder state or Resource
+    Manager before the uninit operation has completed.
+  - Coordinate voice shutdown, stream shutdown and worker shutdown in a
+    strict order.
+  - Test uninit while page decode, seek and refill jobs are pending.
+  - Treat stream destruction as a control/resource-management operation,
+    not an audio callback action.
+
+6. Job posting from the audio thread
+- The manual explicitly says a new-page job is posted to the Resource
+  Manager job thread from the audio thread when a page needs loading.
+- It instructs the reader to consider the Job Queue locking behavior.
+- Posting work may involve queue synchronization and semaphore release.
+- The earlier job-queue section documents a spinlock and platform-specific
+  semaphore/condition-variable wake-up behavior.
+- Engineering implications:
+  - This is a significant real-time consideration: the stream read path
+    can cause a job-posting operation from the audio thread.
+  - The queue is not fully lock-free in this release.
+  - The exact worst-case time of job posting must be inspected and measured.
+  - If our audio architecture requires a strictly bounded/lock-free callback,
+    consider an application-owned handoff or custom job-processing design.
+  - Do not assume that "the expensive decode runs on a worker" means every
+    operation triggered by streaming is free of synchronization on the
+    audio thread.
+
+M. IMPORTANT DISTINCTIONS / DOCUMENTATION ISSUES
+------------------------------------------------
+
+1. Resource Manager readiness differs by resource type:
+   - in-memory asynchronous decoded buffer: MA_SUCCESS after entire file
+     decoding;
+   - asynchronous stream: MA_SUCCESS once the first page is ready.
+   Do not use one ambiguous "fully loaded" state for both.
+
+2. Data Source partial-read semantics need source-specific handling:
+   - generic introductory text treats fewer frames than requested as end;
+   - the streaming implementation section allows fewer frames with
+     MA_SUCCESS because only currently available frames are returned.
+   Verify the implementation and use result code plus source type/state.
+
+3. Flag spelling discrepancy:
+   - flag list: MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_ASYNC;
+   - one prose occurrence: MA_RESOURCE_MANAGER_DATA_SOURCE_ASYNC.
+   Verify the header macro definition before use.
+
+4. Two non-blocking flag spellings appear:
+   - MA_RESOURCE_MANAGER_FLAG_NON_BLOCKING in the Resource Manager config
+     example;
+   - MA_JOB_QUEUE_FLAG_NON_BLOCKING in the job queue implementation notes.
+   Do not confuse them; trace declarations and exact configuration scope.
+
+5. WAIT_INIT is listed among Resource Manager data-source flags but is not
+   explained in this section. Inspect its actual implementation and tests.
+
+6. The Resource Manager's path-hash identity, reference counting and VFS
+   concurrency rules need independent verification; do not assume a general
+   asset cache with permanent residency.
+
+N. RECOMMENDATIONS FOR CARNIVORES REMASTERED
+-------------------------------------------
+
+1. Treat the Resource Manager as a useful reference/design component, not
+   automatically as the complete asset-management architecture for the
+   game.
+
+2. Define separate asset states such as:
+   - registered/known;
+   - requested;
+   - file/decoder initialized;
+   - initial data ready;
+   - fully decoded/resident;
+   - streaming/refilling;
+   - failed/cancelled;
+   - released.
+   Adapt the exact state machine after inspecting implementation behavior.
+
+3. Keep asset lifetime separate from voice lifetime:
+   - an asset/resource may remain resident;
+   - individual playback instances own separate cursors/state;
+   - streams have their own buffers and job lifecycle.
+
+4. Consider the custom VFS route for archive-backed game assets. This can
+   keep archive parsing and file access outside the decoder and mixer.
+
+5. Consider custom decoded/encoded registration where the game asset layer
+   already owns stable memory. Remember miniaudio does not copy those bytes.
+
+6. Evaluate whether our own job system should own Resource Manager jobs.
+   The manual explicitly supports jobThreadCount = 0 and manual job
+   processing; this may avoid redundant thread pools and improve centralized
+   scheduling. Verify shutdown, wake-up, backpressure and queue semantics
+   before selecting it.
+
+7. Keep heavy file I/O and decoding out of the audio callback. More
+   importantly, inspect operations that the stream path itself performs
+   from the audio thread, such as posting refill jobs.
+
+8. Streaming is a memory/performance tradeoff:
+   - likely useful for long music tracks;
+   - generally inefficient for short sounds;
+   - each stream instance has bounded page storage and refill overhead.
+   Determine policies by asset category and measured memory/CPU behavior.
+
+9. Do not blindly adopt the internal two-page/one-second implementation as
+   our own engine design. Measure the required latency, memory, page size
+   and refill cadence across desktop and mobile targets.
+
+10. Use an explicit long-lived resource cache or asset residency policy if
+    reference-count unload-at-zero behavior causes excessive repeated
+    loading.
+
+11. Keep custom VFS, custom decoders and registered memory buffers as
+    separate integration options. Each has different ownership and
+    concurrency responsibilities.
+
+12. If deterministic or low-latency audio is a priority, test queue-full
+    behavior, worker starvation, VFS delays, page starvation and teardown
+    under load before using Resource Manager streaming in production.
+
+O. FOLLOW-UP IMPLEMENTATION VERIFICATION
+----------------------------------------
+
+1. Inspect ma_resource_manager_config and all initialization/uninitialization
+   paths, including partial failure cleanup.
+2. Inspect the exact definitions and behavior of all five documented data
+   source flags, especially WAIT_INIT.
+3. Verify the ASYNC macro spelling against the actual preprocessor
+   definition.
+4. Trace MA_RESOURCE_MANAGER_FLAG_NON_BLOCKING and
+   MA_JOB_QUEUE_FLAG_NON_BLOCKING to identify their separate roles.
+5. Inspect job queue capacity, overflow/backpressure behavior, spinlock
+   critical sections, semaphore signaling and shutdown protocol.
+6. Verify custom job-thread behavior with multiple workers and the persistent
+   MA_JOB_TYPE_QUIT queue event.
+7. Trace per-object job execution counters, requeueing and the 32-bit ABA
+   mitigation counter.
+8. Determine exact callback thread context for init/done notifications and
+   test notification lifetime under cancellation and shutdown.
+9. Verify fence initialization, counter increments/decrements, multiple
+   resource submissions, failure signaling and destruction requirements.
+10. Inspect custom VFS requirements, including concurrent VFS calls and
+    serialized access to one file object.
+11. Verify data-buffer path normalization, hash function, BST collision
+    behavior, reference-count ownership and unload timing.
+12. Inspect register_decoded_data(), register_encoded_data(),
+    register_file() and matching unregister functions; determine whether
+    unregister waits for outstanding references.
+13. Verify that self-managed registered memory is never copied and identify
+    all cases where the caller must keep it alive.
+14. Trace known-length and unknown-length decode allocation, paged buffer
+    growth, memory initialization, overflow checks and cleanup on failure.
+15. Verify ma_resource_manager_data_source_result() behavior for both
+    in-memory resources and streams.
+16. Inspect get_available_frames() and the exact availability semantics
+    around page boundaries.
+17. Trace stream buffer page size/depth, initial prefill, refill scheduling,
+    underrun behavior and asynchronous seeking.
+18. Verify stream read result codes for temporary starvation, partial reads,
+    final EOF and read-during-seek.
+19. Trace stream uninitialization and establish exactly which pending jobs
+    must finish before return.
+20. Verify whether any resource-manager or stream operations can block,
+    allocate, lock or release semaphores on the audio callback path.
+21. Stress-test short looping streams with and without LOOPING during
+    initialization.
+22. Stress-test many concurrent streams, many short asynchronous loads,
+    slow VFS reads, queue saturation and shutdown with outstanding work.
+23. Compare the Resource Manager's job integration with the project's own
+    job-system architecture before choosing internal versus self-managed
+    worker threads.
+
+Section 6 conclusion:
+- Resource Manager provides reference-counted in-memory buffers and
+  bounded-page data streams through a common data-source interface.
+- Decoded output can be normalized to a chosen format/channel count/sample
+  rate at load time to reduce conversion work during mixing.
+- Custom decoder backends and custom VFS integration are supported.
+- Asynchronous work is handled by a configurable job system, and the
+  application may self-manage workers by setting jobThreadCount to zero.
+- In-memory data buffers are cached by a 64-bit file-path hash and unloaded
+  when their reference count reaches zero; this is not a permanent cache.
+- Asynchronous loading distinguishes decoder initialization from complete
+  decoding, and supports fences and per-resource notifications.
+- Data streams use two pages per instance, with one-second pages by default
+  in this release, and refill through background jobs.
+- Stream reads may return MA_BUSY or a successful partial read due to
+  temporary data availability; do not equate every short read with EOF.
+- Stream refill jobs may be posted from the audio thread, and stream
+  uninitialization blocks until cleanup work completes. These are important
+  real-time/lifecycle constraints.
+- The job queue is fixed-capacity and not fully lock-free; it uses a spinlock
+  and semaphore/wakeup mechanisms.
+- Section 6 is REVIEWED at the documentation level. Implementation
+  verification and all stress tests remain open; no source code was
+  modified.
