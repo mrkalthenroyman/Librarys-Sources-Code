@@ -5192,3 +5192,429 @@ M. SECTION 7 CONCLUSION
 - Section 7 is REVIEWED at the documentation level. Implementation
   verification and concurrency tests remain open; no source code was
   modified.
+
+======================================================================
+SECTION 8 REVIEW — DECODING
+======================================================================
+
+Source:
+- Pinned source: miniaudio v0.11.26
+- File: Miniaudio Library- Source Code/miniaudio.h
+- Upstream source: https://github.com/mackron/miniaudio/blob/0.11.26/miniaudio.h#L2498-L2659
+- Reviewed documentation ranges:
+  - 8. Decoding: approximately lines 2498-2589
+  - 8.1 Custom Decoders: approximately lines 2591-2659
+
+Review status:
+- Documentation review: REVIEWED.
+- Implementation trace of decoder selection, output conversion, callback
+  I/O, backend initialization and custom-backend cleanup: NOT STARTED.
+- No source code was modified.
+
+A. SECTION 8 — DECODER PURPOSE AND INDEPENDENCE
+----------------------------------------------
+
+- ma_decoder is the API used to read/decode audio files.
+- The maintainer explicitly says decoders are decoupled from audio devices
+  and can be used independently.
+- Built-in decoding support listed in this release:
+  - WAV
+  - MP3
+  - FLAC
+- Individual built-in decoders can be disabled through:
+  - MA_NO_WAV
+  - MA_NO_MP3
+  - MA_NO_FLAC
+- These definitions are applied to the miniaudio implementation build.
+- Engineering implications:
+  - Decoding should be treated as an independent asset/codec operation,
+    not something that requires a playback device.
+  - We can decode or inspect assets during loading, offline processing or
+    tooling without opening a sound device.
+  - Do not infer that a format is supported merely because it is a common
+    format or because a decoder library exists elsewhere in the repository.
+    Only registered/built-in decoder implementations are available to the
+    corresponding build.
+  - Keep codec support decisions in the build/asset-format policy.
+  - Disable unused built-in formats only after reviewing the game's asset
+    requirements and any tools/workflows that depend on them.
+
+B. DECODER INITIALIZATION SOURCES
+---------------------------------
+
+The documentation lists three initialization entry points:
+
+1. ma_decoder_init_file()
+   - Initializes a decoder from a file path.
+
+2. ma_decoder_init_memory()
+   - Initializes a decoder from a block of memory.
+
+3. ma_decoder_init()
+   - Initializes a decoder using data supplied through callbacks.
+
+- The decoder must be uninitialized with ma_decoder_uninit() when it is no
+  longer needed.
+- Engineering implications:
+  - A decoder can consume data from the filesystem, memory or an
+    application-defined I/O source.
+  - This is useful when assets are stored in archives or custom containers.
+  - The callback-based route should be examined alongside the VFS and
+    custom-decoder routes; these abstractions may solve related but distinct
+    integration problems.
+  - Keep file/memory/callback source lifetimes valid for the decoder's
+    entire lifetime.
+  - Apply Section 1 object rules: allocate decoder storage and keep its
+    address stable; do not copy an initialized decoder.
+  - Always pair successful initialization with exactly one uninitialization.
+
+C. DECODER OUTPUT CONFIGURATION
+-------------------------------
+
+- Decoder initialization optionally accepts a ma_decoder_config pointer.
+- The config can specify:
+  - output sample format;
+  - output channel count;
+  - output sample rate;
+  - output channel map.
+- The manual shows:
+    ma_decoder_config_init(ma_format_f32, 2, 48000)
+  which requests floating-point, two-channel output at 48000 Hz.
+- If NULL is passed for decoder config, the output format is the format
+  provided by the selected decoding backend.
+- Engineering implications:
+  - Distinguish encoded/input format from decoded/output PCM format.
+  - Do not assume the decoder output automatically uses the project's
+    chosen mixer format unless a config explicitly requests it.
+  - A configured decoder may provide a normalized output format useful for
+    feeding a consistent graph/mixer.
+  - Verify exactly which transformations are performed by decoder output
+    configuration: sample-format conversion, channel mapping/conversion and
+    resampling.
+  - Check output buffer sizing and conversion costs for each transformation.
+  - Preserve channel-map semantics; same channel count does not guarantee
+    the same speaker/channel ordering.
+  - Evaluate whether to normalize at decoder time, Resource Manager load
+    time, or a later conversion stage; avoid accidentally performing the
+    same conversion twice.
+
+D. READING PCM FRAMES AND END-OF-DATA
+------------------------------------
+
+- ma_decoder_read_pcm_frames() reads decoded PCM frames.
+- It reports how many frames were actually read through framesRead.
+- If fewer frames are read than requested, the manual says the end has been
+  reached.
+- MA_AT_END is returned only when zero samples/frames were read and the end
+  has been reached.
+- Engineering implications:
+  - Use framesRead as the authoritative amount of valid PCM output.
+  - A final partial read can contain valid audio even if it is shorter than
+    requested.
+  - Process the valid frames before treating the decoder as exhausted.
+  - Distinguish a zero-frame end result from a partial final read.
+  - Compare this decoder contract with the specialized asynchronous
+    Resource Manager stream semantics from Section 6; do not assume all
+    source implementations report temporary unavailability identically.
+  - Test empty files, exact-block endings, short final blocks and repeated
+    reads after EOF.
+
+E. SEEKING AND LOOPING
+---------------------
+
+- ma_decoder_seek_to_pcm_frame() seeks to an absolute PCM-frame position.
+- The manual demonstrates seeking to frame zero to return to the beginning.
+- Engineering implications:
+  - Seeking is expressed in decoded PCM frames, not compressed file bytes
+    or codec packet/frame positions.
+  - Use the active decoder output sample rate and PCM frame model when
+    converting time to a seek position.
+  - Do not share one mutable decoder/cursor among concurrent independent
+    voices by repeatedly seeking it; Section 4 explicitly recommends
+    separate data-source/decoder instances for simultaneous playback.
+  - Verify seek performance and support for each built-in/custom codec.
+  - Test backward seeks, forward seeks, seeks near EOF and unsupported seek
+    behavior for callback-backed sources.
+
+F. DECODER BACKEND SELECTION
+----------------------------
+
+- miniaudio uses a trial-and-error technique to find a suitable decoding
+  backend.
+- The manual says this can be inefficient if the encoding type is already
+  known.
+- A specific encoding format can be supplied through the decoder config's
+  encodingFormat member.
+- ma_decoder_init_file() also uses the file extension to determine which
+  decoding backend to prefer.
+- Engineering implications:
+  - When the asset system already knows an asset's format from verified
+    metadata, pass the corresponding encoding hint where appropriate.
+  - Do not trust file extensions as proof of content format; malformed or
+    mislabeled assets still require safe validation.
+  - Use the explicit encoding hint to reduce unnecessary backend probing,
+    but verify the fallback/error behavior when the hinted backend rejects
+    the content.
+  - Keep in mind that the extension is described as influencing preference,
+    not as an infallible content-identification system.
+  - Inspect the order in which built-in and custom backends are attempted.
+
+Documentation observation:
+- The prose calls encodingFormat a variable in the "device config", but the
+  example assigns decoderConfig.encodingFormat. This wording is likely an
+  editorial mistake because the surrounding discussion concerns decoder
+  initialization. Verify the actual member location/name in the header
+  before using it. Do not copy the phrase "device config" into our code.
+
+G. 8.1 — CUSTOM DECODERS
+------------------------
+
+1. Purpose and integration
+- A custom decoder extends the ma_decoder API to support an encoding format
+  not included among miniaudio's built-in formats.
+- The manual highlights this as especially useful with ma_engine and
+  ma_resource_manager because both use ma_decoder internally.
+- Opus is given as an example of a format that can be added through a custom
+  decoder.
+- The repository is said to include an example Opus decoder in its extras
+  folder using libopus and libopusfile.
+- The earlier Resource Manager section also gives libvorbis/libvorbisfile
+  and libopus/libopusfile as examples of custom decoder backends.
+- Engineering implications:
+  - Custom decoders are the documented extension route for making additional
+    formats available through APIs that depend on ma_decoder.
+  - This is particularly relevant if our asset catalog needs codecs beyond
+    WAV, MP3 and FLAC.
+  - Keep each external codec integration independently reviewable, including
+    its license, version, build dependencies, memory ownership, thread
+    safety and error handling.
+  - Do not assume that adding an extras source file automatically registers
+    that decoder with ma_decoder or Resource Manager; the backend vtable
+    must be passed through the appropriate configuration.
+
+2. Required custom-decoder architecture
+- A custom decoder must implement a data source.
+- It must provide a ma_decoding_backend_vtable and register the vtable in
+  the decoder config.
+- The manual shows an array of backend vtable pointers and assigns:
+  - pCustomBackendUserData;
+  - ppCustomBackendVTables;
+  - customBackendCount.
+- The custom decoder's onInit callback must produce a pointer to a
+  ma_data_source implementing the custom decoder.
+- This connects directly to Section 4: the custom decoder exposes decoded
+  PCM through the common Data Source interface.
+- Engineering implications:
+  - The decoder backend should own the codec-specific state and present
+    decoded PCM through the stable public data-source contract.
+  - Downstream consumers should not need to know whether the data came from
+    a built-in WAV/MP3/FLAC decoder or an external codec backend.
+  - Keep codec parsing, decompression and container handling inside the
+    decoder backend; do not leak codec internals into the mixer or gameplay
+    sound systems.
+  - Ensure the produced source reports accurate format, channels, sample
+    rate, cursor/length and seek capabilities.
+
+3. Decoding backend vtable members
+The documented vtable contains five functions:
+
+- onInit
+- onInitFile
+- onInitFileW
+- onInitMemory
+- onUninit
+
+- Only onInit and onUninit are mandatory.
+- The other functions are optional optimizations for file-path and memory
+  initialization.
+- If optional functions are absent, miniaudio provides a generic
+  implementation.
+- Engineering implications:
+  - Implement the minimum required callbacks first.
+  - Add specialized file/memory entry points only when they provide a real
+    performance or integration benefit.
+  - Do not duplicate common initialization logic across optional callbacks
+    without a shared internal helper.
+  - Verify how generic initialization adapts raw callbacks for the optional
+    paths and whether file/memory metadata is preserved.
+
+4. Raw-input callbacks
+- onInit receives callbacks for reading raw encoded data from an arbitrary
+  source.
+- The custom decoder uses these callbacks to read/seek the encoded input
+  and perform its decoding.
+- pReadSeekTellUserData is passed to the relevant callback as the user-data
+  context.
+- Engineering implications:
+  - Keep raw encoded input I/O distinct from decoded PCM output.
+  - The decoder must correctly handle partial raw reads, seek/tell semantics
+    and input errors.
+  - Validate callback lifetime and user-data lifetime for the decoder's
+    complete operation.
+  - Test short reads, end-of-file, seek failures, truncated files and
+    corrupt/malicious input.
+  - Do not assume the raw-input callback is called only during
+    initialization; the decoder may need it throughout its lifetime.
+
+5. Decoder config hint
+- onInit receives pConfig.
+- The manual says this may be used to configure the backend.
+- It is described as a hint and can be ignored.
+- If particular config properties matter to the decoder, an optimal
+  implementation should handle the relevant ones appropriately.
+- Engineering implications:
+  - Read the config fields that are meaningful to the codec backend.
+  - Respect requested output format/channel/rate when feasible, or return a
+    correct error when a requested configuration cannot be provided.
+  - Be explicit about which fields the custom backend honors.
+  - Verify whether miniaudio performs any conversion around a custom source
+    that does not natively produce the requested output format.
+
+6. Memory allocation callbacks
+- If the custom decoder needs memory allocation, it should use the supplied
+  pAllocationCallbacks where possible.
+- Engineering implications:
+  - Use the caller-provided allocation strategy for codec/backend-owned
+    allocations when compatible.
+  - Keep allocation and deallocation paired through the same allocator.
+  - Do not mix custom allocator allocations with free() unless the contract
+    explicitly allows it.
+  - Verify how the supplied callback object is passed to all internal codec
+    allocations and how partial failure cleanup is handled.
+
+7. Initialization failure and backend fallback
+- If custom decoder initialization fails:
+  - leave ppBackend unset or set it to NULL;
+  - clean up every partially allocated/initialized resource;
+  - return the appropriate error result.
+- When multiple custom backends are supplied, miniaudio attempts their
+  vtables in the order they appear in the array.
+- The manual emphasizes clean initialization routines because later
+  backends may be attempted after one fails.
+- Engineering implications:
+  - Treat a failed onInit as a fully rolled-back transaction.
+  - Never leave dangling backend pointers or partially live codec state.
+  - Ensure that an attempted backend can fail without corrupting raw input
+    state needed by the next candidate.
+  - Order custom backends deliberately, considering expected frequency,
+    format specificity and initialization cost.
+  - Avoid returning success with an incomplete data source.
+  - Test a file rejected by the first backend but accepted by a later one.
+
+8. Decoder uninitialization
+- When the decoder is uninitialized, onUninit is called.
+- This gives the backend an opportunity to release its internal data.
+- Engineering implications:
+  - Release codec state, decoder handles, custom buffers and other owned
+    resources in onUninit.
+  - Ensure uninit is safe after every successful initialization path.
+  - Confirm whether miniaudio calls onUninit after partial initialization
+    failures; the implementation must be inspected rather than assumed.
+  - Follow Section 1's stable object-lifetime rules and do not free the
+    custom backend object while the data source can still be read.
+
+H. ARCHITECTURAL RECOMMENDATIONS FOR CARNIVORES REMASTERED
+---------------------------------------------------------
+
+1. Keep the decoder layer independent from physical devices. This permits
+   asset validation, preprocessing and offline decoding without requiring
+   an audio endpoint.
+
+2. Treat encoded assets, decoder state and decoded PCM as separate
+   representations with explicit ownership and lifetime.
+
+3. Use a common Data Source interface for all decoder outputs so that the
+   mixer and processing graph can consume built-in and custom codecs
+   consistently.
+
+4. Choose an internal PCM format, channel-map policy and sample rate
+   deliberately. Avoid repeatedly converting the same asset at playback
+   time if load-time conversion is more efficient and affordable in memory.
+
+5. Do not assume file extensions prove actual content format. Use metadata
+   to prioritize a backend, but retain robust rejection/error paths for
+   malformed and mislabeled files.
+
+6. Keep custom decoder integrations modular. The codec's source files,
+   dependencies, license and build options should be documented separately
+   from the miniaudio core.
+
+7. Avoid sharing a mutable decoder object between concurrent playback
+   instances. Share immutable encoded data or decoded asset storage only
+   when the relevant APIs and lifetimes support it; give each voice its own
+   cursor/decoder state where required.
+
+8. Treat custom decoder initialization as transactional: either return a
+   fully usable Data Source or clean up completely and report failure.
+
+9. Keep custom decoder callbacks bounded and predictable if they can be
+   invoked from a real-time read path. Identify whether decoding occurs on
+   the audio thread or a Resource Manager job thread for each loading mode.
+
+10. For archive-backed assets, compare:
+    - ma_decoder_init() with raw read/seek callbacks;
+    - custom VFS through Resource Manager;
+    - a registered encoded memory buffer;
+    - a custom decoder with its own input adapter.
+    These are related integration paths but have different ownership and
+    threading contracts.
+
+I. FOLLOW-UP IMPLEMENTATION VERIFICATION
+----------------------------------------
+
+1. Inspect ma_decoder_config and confirm the exact output format, channels,
+   sample rate, channel map and encodingFormat fields.
+2. Trace ma_decoder_init_file(), ma_decoder_init_memory() and ma_decoder_init()
+   and compare their ownership and cleanup semantics.
+3. Inspect the built-in decoder selection order and exact extension-based
+   preference behavior.
+4. Verify which output conversions are performed by ma_decoder and which
+   are left to later converter/mixer stages.
+5. Trace partial read and MA_AT_END behavior for WAV, MP3, FLAC and custom
+   decoder paths.
+6. Verify seek behavior and cost for each built-in codec and custom backend.
+7. Inspect ma_decoding_backend_vtable declaration, callback signatures,
+   structure layout, ownership and lifetime of vtable arrays/user data.
+8. Verify the required contents/semantics of the raw read/seek/tell
+   callbacks and pReadSeekTellUserData.
+9. Trace pConfig handling for built-in and custom backends.
+10. Verify allocation callback usage in custom backends and all error cleanup
+    paths.
+11. Inspect how failed custom backends are rolled back before the next vtable
+    is attempted.
+12. Determine exact backend selection order between built-in and custom
+    decoders and test overlapping/ambiguous format support.
+13. Verify when onUninit is called after successful initialization and
+    failed/partial initialization.
+14. Inspect the custom Opus/Vorbis examples when the extras batch is
+    available; compare their decoder state, callback I/O, seek and cleanup.
+15. Review optional codec licenses and external library requirements before
+    deciding whether to include any decoder.
+16. Check upstream issue reports that affect decoder/seek code against the
+    exact pinned v0.11.26 implementation, including the FLAC seek report
+    already listed in the upstream-issue notes.
+17. Test corrupted, truncated, mislabeled and unusually large input files
+    with safe bounds/overflow handling before trusting user-provided or
+    modded audio assets.
+
+J. SECTION 8 CONCLUSION
+----------------------
+- ma_decoder is device-independent and supports file, memory and callback
+  input.
+- The built-in formats listed in v0.11.26 are WAV, MP3 and FLAC.
+- Decoder output can be configured by format, channels, sample rate and
+  channel map; NULL config uses backend output format.
+- Decoder reads and seeks use PCM-frame units.
+- Backend selection can try candidate decoders; an explicit encoding-format
+  hint and file extension can help prioritize the likely backend.
+- Custom decoders extend ma_decoder by implementing a Data Source and
+  registering a ma_decoding_backend_vtable.
+- onInit and onUninit are required; file/memory initialization callbacks
+  are optional optimizations.
+- Custom backend initialization must clean up completely on failure because
+  miniaudio may try later backends in configured order.
+- Custom backend allocation should use the supplied allocation callbacks
+  where possible.
+- Section 8 is REVIEWED at the documentation level. Implementation tracing,
+  custom codec example review and malformed-input testing remain open; no
+  source code was modified.
