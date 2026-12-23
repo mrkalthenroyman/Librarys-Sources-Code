@@ -5843,3 +5843,757 @@ H. SECTION 9 CONCLUSION
 - Section 9 is REVIEWED at the documentation level. Exact implementation
   limits, callback semantics, WAV finalization and large-file behavior
   remain to be verified; no source code was modified.
+
+======================================================================
+SECTION 10 REVIEW — DATA CONVERSION
+======================================================================
+
+Source:
+- Pinned source: miniaudio v0.11.26
+- File: Miniaudio Library- Source Code/miniaudio.h
+- Upstream source: https://github.com/mackron/miniaudio/blob/0.11.26/miniaudio.h#L2716-L3149
+- Reviewed documentation ranges:
+  - 10. Data Conversion: approximately lines 2716-2721
+  - 10.1 Sample Format Conversion: approximately lines 2723-2730
+  - 10.1.1 Dithering: approximately lines 2732-2763
+  - 10.2 Channel Conversion: approximately lines 2765-2799
+  - 10.2.1 Channel Mapping: approximately lines 2801-2901
+  - 10.3 Resampling: approximately lines 2903-2990
+  - 10.3.1 Resampling Algorithms: approximately lines 2992-2995
+  - 10.3.1.1 Linear Resampling: approximately lines 2997-3014
+  - 10.3.2 Custom Resamplers: approximately lines 3016-3056
+  - 10.4 General Data Conversion: approximately lines 3058-3149
+
+Review status:
+- Documentation review: REVIEWED.
+- Implementation trace of converters, channel-mix equations, dithering,
+  resampler algorithms, custom backend memory and dynamic-rate behavior:
+  NOT STARTED.
+- No code or build settings were modified.
+
+A. SECTION 10 — CONVERSION OVERVIEW
+-----------------------------------
+
+- The Data Conversion API supports the main conversion requirements:
+  - sample format conversion;
+  - channel count conversion and channel mapping;
+  - sample-rate conversion.
+- These are distinct operations and can be used separately or combined
+  through ma_data_converter.
+- Engineering implications:
+  - Keep the three conversion dimensions explicit in our internal PCM
+    format model.
+  - Changing a sample format does not automatically change channel count
+    or sample rate.
+  - Changing channel count does not automatically resample.
+  - A pipeline should identify which dimensions actually differ and perform
+    only the required conversions.
+  - Avoid accidental duplicate conversion at decoder, Resource Manager,
+    graph and device boundaries.
+  - Preserve source-format metadata so diagnostics can identify where a
+    conversion occurred.
+
+B. 10.1 — SAMPLE FORMAT CONVERSION
+----------------------------------
+
+The manual lists three related API families:
+
+1. ma_pcm_*_to_*
+   - Use when converting between two specific, statically known formats.
+   - Example family: a conversion function for a particular input/output
+     format pair.
+
+2. ma_pcm_convert()
+   - Use when the input/output formats are selected dynamically through a
+     ma_format value.
+
+3. ma_convert_pcm_frames_format()
+   - Use when working with a variable frame count and channel count rather
+     than supplying only a total scalar-sample count.
+   - This aligns the interface more closely with the PCM-frame model.
+
+Engineering implications:
+- Prefer frame-oriented operations when the data is naturally described as
+  multichannel PCM frames.
+- Keep scalar sample counts separate from frame counts.
+- Verify the exact count units and buffer size requirements for each API;
+  do not assume all similarly named functions use the same count unit.
+- Check whether conversions support overlapping input/output buffers or
+  require separate memory; the introduction does not specify this.
+- Review conversion behavior for out-of-range float values, clipping,
+  integer rounding and sign handling in implementation.
+- Account for tightly packed s24 at 3 bytes per sample, as documented in
+  Section 3.
+
+C. 10.1.1 — DITHERING
+---------------------
+
+1. Available modes
+- Dithering is configured with the ditherMode parameter.
+- The manual lists:
+  - ma_dither_mode_none;
+  - ma_dither_mode_rectangle;
+  - ma_dither_mode_triangle.
+- The documentation table gives them in order of efficiency:
+  None, Rectangle, Triangle.
+
+2. Conversions for which dithering is available
+The manual lists these specific conversions:
+- s16 -> u8
+- s24 -> u8
+- s32 -> u8
+- f32 -> u8
+- s24 -> s16
+- s32 -> s16
+- f32 -> s16
+
+3. Ignored modes
+- If a non-none dither mode is supplied for a conversion that does not
+  support/use dithering, it is ignored.
+- It is not an error to select such a mode.
+
+Engineering implications:
+- Dithering is relevant when reducing precision/bit depth in the
+  conversions listed by the maintainer.
+- Do not assume enabling a dither mode changes every conversion.
+- Do not add dithering to all internal mixer operations by default.
+- Decide whether dithering is appropriate at final quantization/export or
+  device-format conversion boundaries.
+- Verify the exact noise-generation method, amplitude, channel behavior
+  and determinism in the implementation before choosing a mode.
+- For repeatable offline rendering/tests, investigate whether dithering
+  uses state or a random sequence that affects output reproducibility.
+- Measure and listen to output at low levels; the existence of an option
+  does not by itself mean it improves every use case.
+
+D. 10.2 — CHANNEL CONVERSION
+----------------------------
+
+1. Channel converter
+- The ma_channel_converter API handles:
+  - rearranging channel order;
+  - converting from one channel count to another.
+- Configuration includes:
+  - sample format;
+  - input channel count;
+  - optional input channel map;
+  - output channel count;
+  - optional output channel map;
+  - channel mixing mode.
+- Initialize with ma_channel_converter_config_init() and
+  ma_channel_converter_init().
+- Processing is performed with
+  ma_channel_converter_process_pcm_frames().
+- The caller is responsible for ensuring the output buffer is large enough
+  for the resulting PCM frames.
+- Input and output are always interleaved.
+- Deinterleaved/planar layouts are not supported.
+- Engineering implications:
+  - Determine output buffer size from output channel count and bytes per
+    output sample; do not size it only from input channel count.
+  - Channel converter input/output layouts must use interleaved frames.
+  - If our internal engine needs planar processing for a specialized DSP
+    system, an explicit interleave/deinterleave layer will be required.
+  - Keep channel conversion separate from spatial positioning and
+    attenuation; a channel converter maps PCM speaker channels, it does
+    not simulate a sound moving through the world.
+  - Check the selected input/output maps, not only the channel counts.
+
+2. Mono conversion rules
+- Mono to multichannel: the mono channel is copied to each output channel.
+- Multichannel to mono: audio from each output channel is averaged and
+  copied into the mono channel.
+- Engineering implications:
+  - These documented rules can produce a straightforward mono/stereo
+    conversion, but averaging all channels may not be the desired game mix
+    for every surround layout.
+  - Verify whether LFE and other channel roles are weighted or treated
+    specially in the actual implementation.
+  - Do not assume an average is perceptually correct for downmixing every
+    surround format.
+
+E. 10.2.1 — CHANNEL MAPPING
+---------------------------
+
+1. Reordering versus mixing
+- Channel maps can be supplied for input and output.
+- If the input and output channel counts are equal, and both maps contain
+  the same channel positions in a different order, a simple channel shuffle
+  is performed.
+- If there is not a one-to-one mapping of channel positions, or the channel
+  counts differ, channels are mixed according to the selected mixing mode.
+- Engineering implications:
+  - Same channel count does not guarantee the same channel order.
+  - Reordering is different from downmixing/upmixing.
+  - Always use explicit channel maps at format/container/device boundaries
+    where ordering may differ.
+  - Do not treat a six-channel stream as an identically ordered 5.1 stream
+    without checking its map.
+
+2. Mixing modes
+- ma_channel_mix_mode_simple:
+  - drops excess input channels;
+  - fills extra output channels with silence.
+  - Example documented: 4 -> 2 drops channels 3 and 4; 2 -> 4 places
+    silence in output channels 3 and 4.
+- ma_channel_mix_mode_rectangle:
+  - uses spatial locality based on a rectangular speaker-room model to
+    distribute input channels to output channels.
+  - The manual describes the listener as centered in a room and speakers
+    around the walls.
+- ma_channel_mix_mode_custom_weights:
+  - uses caller-supplied custom mixing weights.
+  - The weights are supplied through the channel-converter config
+    initializer.
+- Engineering implications:
+  - SIMPLE is a deterministic channel drop/fill policy, not a quality
+    downmix algorithm.
+  - RECTANGLE is a generic spatial distribution model; it is not the
+    game's world-aware acoustic simulation.
+  - CUSTOM_WEIGHTS is the most explicit choice when the game needs a
+    deliberate mix matrix.
+  - Verify the exact matrix layout, normalization and handling of unmapped
+    channels in the implementation.
+  - Test clipping/headroom when several inputs contribute to one output.
+  - Do not assume output gain is automatically normalized or limited.
+
+3. Standard channel maps
+The manual lists predefined maps retrievable through
+ma_channel_map_init_standard():
+
+- ma_standard_channel_map_default:
+  miniaudio's default channel layout.
+- ma_standard_channel_map_microsoft:
+  layout used by Microsoft's bitfield channel maps.
+- ma_standard_channel_map_alsa:
+  default ALSA channel map.
+- ma_standard_channel_map_rfc3551:
+  RFC 3551 layout, described in the manual as based on AIFF.
+- ma_standard_channel_map_flac:
+  FLAC channel map.
+- ma_standard_channel_map_vorbis:
+  Vorbis channel map.
+- ma_standard_channel_map_sound4:
+  FreeBSD sound(4).
+- ma_standard_channel_map_sndio:
+  sndio channel map.
+- ma_standard_channel_map_webaudio:
+  Web Audio API channel ordering.
+
+Engineering implications:
+- Use a source/container-specific standard map when interpreting files
+  produced according to that format's channel ordering.
+- Use a device/backend-specific map at the hardware boundary when needed.
+- A project's internal channel map should be explicit and stable; do not
+  rely on the current host's default map to define game asset semantics.
+- When converting to/from FLAC, Vorbis, Web Audio, ALSA or Microsoft
+  layouts, choose the matching map intentionally.
+- Confirm the exact enum's map values in the implementation; the comment
+  table is documentation, not a substitute for source verification.
+
+4. Default map examples documented in the header
+- 1 channel (Mono):
+  - 0: MA_CHANNEL_MONO
+- 2 channels (Stereo):
+  - 0: MA_CHANNEL_FRONT_LEFT
+  - 1: MA_CHANNEL_FRONT_RIGHT
+- 3 channels:
+  - 0: MA_CHANNEL_FRONT_LEFT
+  - 1: MA_CHANNEL_FRONT_RIGHT
+  - 2: MA_CHANNEL_FRONT_CENTER
+- 4 channels (called Surround in this table):
+  - 0: MA_CHANNEL_FRONT_LEFT
+  - 1: MA_CHANNEL_FRONT_RIGHT
+  - 2: MA_CHANNEL_FRONT_CENTER
+  - 3: MA_CHANNEL_BACK_CENTER
+- 5 channels:
+  - 0: MA_CHANNEL_FRONT_LEFT
+  - 1: MA_CHANNEL_FRONT_RIGHT
+  - 2: MA_CHANNEL_FRONT_CENTER
+  - 3: MA_CHANNEL_BACK_LEFT
+  - 4: MA_CHANNEL_BACK_RIGHT
+- 6 channels (5.1):
+  - 0: MA_CHANNEL_FRONT_LEFT
+  - 1: MA_CHANNEL_FRONT_RIGHT
+  - 2: MA_CHANNEL_FRONT_CENTER
+  - 3: MA_CHANNEL_LFE
+  - 4: MA_CHANNEL_SIDE_LEFT
+  - 5: MA_CHANNEL_SIDE_RIGHT
+- 7 channels, as printed in the documentation:
+  - 0: MA_CHANNEL_FRONT_LEFT
+  - 1: MA_CHANNEL_FRONT_RIGHT
+  - 2: MA_CHANNEL_FRONT_CENTER
+  - 3: MA_CHANNEL_LFE
+  - 4: MA_CHANNEL_BACK_CENTER
+  - 4: MA_CHANNEL_SIDE_LEFT
+  - 5: MA_CHANNEL_SIDE_RIGHT
+- 8 channels (7.1):
+  - 0: MA_CHANNEL_FRONT_LEFT
+  - 1: MA_CHANNEL_FRONT_RIGHT
+  - 2: MA_CHANNEL_FRONT_CENTER
+  - 3: MA_CHANNEL_LFE
+  - 4: MA_CHANNEL_BACK_LEFT
+  - 5: MA_CHANNEL_BACK_RIGHT
+  - 6: MA_CHANNEL_SIDE_LEFT
+  - 7: MA_CHANNEL_SIDE_RIGHT
+- Other channel counts:
+  all channel positions are set to 0; the manual says this is equivalent
+  to the same mapping as the device.
+
+Documentation anomaly requiring verification:
+- The printed 7-channel table repeats index 4 for both BACK_CENTER and
+  SIDE_LEFT, and then lists SIDE_RIGHT at index 5.
+- This is internally inconsistent with a seven-channel map and likely a
+  documentation table/index typo.
+- Do not silently correct it or implement this map from the comment alone.
+- Inspect ma_channel_map_init_standard() and the actual default map values
+  in the pinned source, then record the verified mapping.
+- Treat this as a documentation anomaly, not a proven runtime bug.
+
+F. 10.3 — RESAMPLING
+--------------------
+
+1. Resampler object and config
+- Resampling is performed with ma_resampler.
+- The config specifies:
+  - sample format;
+  - channel count;
+  - input sample rate;
+  - output sample rate;
+  - resampling algorithm.
+- Supported sample formats are ma_format_s16 and ma_format_f32.
+- Input and output use the same sample format.
+- If another format is required, pre-conversion and post-conversion must be
+  performed by the caller.
+- The sample format cannot be changed after initialization.
+- Multiple channels are supported.
+- Input and output are always interleaved; deinterleaved processing is not
+  supported.
+- Channel count cannot be changed after initialization.
+- Input/output sample rates must be nonzero and are expressed in Hz.
+- Sample rate is the only listed config property that can be changed after
+  initialization.
+- The algorithm cannot be changed after initialization.
+- Engineering implications:
+  - A resampler is not a general sample-format converter.
+  - Convert other formats to s16 or f32 before resampling and convert back
+    afterward if needed.
+  - The resampler preserves a fixed channel count; perform channel
+    conversion separately.
+  - Keep input/output buffers interleaved.
+  - Initialize with nonzero rates and validate rate changes.
+  - If dynamic sample-rate changes are required, use the documented
+    set-rate APIs rather than reinitializing blindly; inspect state and
+    transition behavior first.
+
+2. Processing contract
+- ma_resampler_process_pcm_frames() receives:
+  - pFramesIn and frameCountIn, where frameCountIn initially indicates the
+    available input frames;
+  - pFramesOut and frameCountOut, where frameCountOut initially indicates
+    output buffer capacity.
+- On return:
+  - frameCountIn reports input frames consumed;
+  - frameCountOut reports output frames produced.
+- These are in/out parameters; input values are capacities/availability
+  and output values are actual consumption/production.
+- The manual says NULL input is treated as an infinitely large buffer of
+  zeros.
+- NULL output means the operation is treated as a seek.
+- Engineering implications:
+  - Always preserve the distinction between available input and consumed
+    input, and output capacity and produced output.
+  - Do not reuse the input counts as actual counts after the call without
+    reading the updated values.
+  - A caller must loop correctly when the resampler consumes only part of
+    the supplied input or fills only part of the output buffer.
+  - NULL input is not the same as "no data available"; it represents an
+    unbounded zero-valued input stream according to the manual.
+  - NULL output has seek semantics; it is not a normal discarded-output
+    mode unless the implementation confirms the exact state advancement.
+  - Test zero-frame input, zero output capacity and partial processing.
+
+3. Dynamic sample-rate change
+- ma_resampler_set_rate() changes explicit input/output rates.
+- ma_resampler_set_rate_ratio() changes the ratio; the ratio is input rate
+  divided by output rate (in/out).
+- Sample rate is the only configuration property the manual says can
+  change after initialization.
+- Engineering implications:
+  - Verify the ratio convention carefully; do not reverse input/output.
+  - Rate changes can affect buffered state and continuity; inspect the
+    implementation before using them for live speed changes.
+  - Distinguish sample-rate conversion from playback pitch control. They
+    can have related audible effects but are different controls.
+
+4. Frame-count prediction and latency
+- ma_resampler_get_required_input_frame_count() estimates how many input
+  frames are required to produce a requested output-frame count.
+- ma_resampler_get_expected_output_frame_count() estimates output frames
+  for a given number of input frames.
+- Resampling introduces latency.
+- Latency can be queried in the input-rate domain and the output-rate
+  domain using:
+  - ma_resampler_get_input_latency();
+  - ma_resampler_get_output_latency().
+- Engineering implications:
+  - Include resampler latency in audio/game timing and synchronization
+    analysis.
+  - Use frame-count prediction to size upstream/downstream buffers, but
+    verify whether the returned values are exact, conservative or estimates.
+  - Do not assume the same numeric latency in input frames and output
+    frames; they are expressed in different rate domains.
+  - Test timing and latency at multiple rate ratios and block sizes.
+
+G. 10.3.1 — BUILT-IN RESAMPLING ALGORITHMS
+-----------------------------------------
+
+- The algorithm choice depends on application requirements.
+- The manual lists:
+  - ma_resample_algorithm_linear;
+  - ma_resample_algorithm_custom.
+- Linear is the documented built-in algorithm described here.
+- The algorithm cannot be changed after resampler initialization.
+
+1. Linear resampling quality/performance
+- The maintainer describes linear resampling as the fastest, but lower
+  quality than more sophisticated approaches.
+- Quality can be adjusted through its low-pass filtering configuration.
+- It applies low-pass filtering:
+  - before downsampling when reducing sample rate;
+  - after upsampling when increasing sample rate.
+- The default low-pass filter order is 4.
+- lpfOrder = 0 disables filtering.
+- The default cutoff is half the lower of input and output sample rates
+  (the Nyquist frequency of the lower rate).
+- The manual says the API is otherwise the same as ma_resampler, but the
+  object/API is named ma_linear_resampler.
+- Engineering implications:
+  - Linear resampling is a speed/quality tradeoff, not a universal
+    high-fidelity choice.
+  - Disabling the low-pass filter can increase aliasing during downsampling;
+    verify with listening and spectral tests.
+  - Filtering order and cutoff affect CPU cost, phase/transient behavior
+    and frequency response.
+  - For high-quality music or archival/offline rendering, compare other
+    resampling implementations instead of assuming linear is sufficient.
+  - For short game effects or real-time paths, evaluate quality and CPU
+    cost with representative assets.
+  - Avoid changing filter parameters without measuring frequency response
+    and stability across supported rate ratios.
+  - Cross-reference the previously recorded upstream issue #1213, which
+    reports instability of the linear resampler for nearly equal sample
+    rates in v0.11.26. This is an upstream report, not yet reproduced by
+    our project; inspect the exact implementation and reproduce before
+    deciding on a patch.
+
+H. 10.3.2 — CUSTOM RESAMPLERS
+-----------------------------
+
+1. Custom backend registration
+- A custom resampler is selected by using
+  ma_resample_algorithm_custom.
+- The resampler config must supply pBackendVTable pointing to a
+  ma_resampling_backend_vtable.
+- The custom vtable need not implement every callback, but the maintainer
+  says callbacks should be implemented where possible.
+- Engineering implications:
+  - A custom resampler permits replacing the stock algorithm without
+    redesigning the public processing API.
+  - Keep custom resampler implementation independent and register it
+    through the config.
+  - Define precisely which capabilities are supported, especially dynamic
+    rates, latency reporting and frame-count prediction.
+
+2. Heap sizing and ownership
+- onGetHeapSize calculates the size of internal memory needed for a
+  supplied config.
+- During onInit, miniaudio supplies a heap allocation where custom internal
+  data should be stored.
+- The manual explicitly says the custom backend must NOT free this
+  allocation in onUninit; miniaudio owns/manages it.
+- Engineering implications:
+  - Use the provided memory block for backend state as designed.
+  - Do not call free() on miniaudio-owned backend heap memory.
+  - Allocate any separate custom allocations through the supported
+    allocator callbacks and free those separately.
+  - Verify alignment and size calculations in onGetHeapSize.
+  - Ensure the custom state fits entirely within the supplied allocation.
+
+3. Processing callback
+- onProcess performs the actual resampling.
+- Input pFrameCountIn is the number of available input frames.
+- Input pFrameCountOut is the output buffer capacity.
+- On return:
+  - pFrameCountIn must be set to the number of input frames fully consumed;
+  - pFrameCountOut must be set to the number of output frames written.
+- Engineering implications:
+  - Follow the same in/out frame-count contract as the public resampler.
+  - Do not report partially consumed frames as fully consumed unless the
+    callback contract explicitly allows that; the manual says fully
+    consumed input frames.
+  - Guard all buffer accesses by the supplied capacities.
+  - Test that input state is retained correctly across calls when not all
+    available frames are consumed.
+
+4. Optional custom-resampler callbacks
+- onSetRate is optional and supports dynamic sample-rate changes. If the
+  backend does not support dynamic changes, it may be NULL.
+- onGetInputLatency and onGetOutputLatency report latency in their
+  respective rate domains. They may be NULL; the documentation says latency
+  calculations are then assumed to be NULL.
+- onGetRequiredInputFrameCount estimates required input frames for an
+  output request.
+- onGetExpectedOutputFrameCount estimates output frames from input frames.
+- The last two are hints and are optional; they can be NULL if not
+  implemented.
+- Engineering implications:
+  - Implement latency reporting when the custom algorithm has measurable
+    latency.
+  - Implement frame-count prediction when possible to help buffer sizing
+    and graph scheduling.
+  - Be careful with the documentation's wording that missing latency
+    callbacks result in latency calculations being "NULL"; confirm the
+    exact return/default semantics in declarations and source.
+  - Keep unsupported dynamic rate changes explicit rather than accepting
+    a change that the backend cannot perform.
+
+I. 10.4 — GENERAL DATA CONVERSION
+---------------------------------
+
+1. Unified converter
+- ma_data_converter combines:
+  - sample format conversion;
+  - channel conversion;
+  - resampling.
+- The manual says miniaudio uses it internally to convert between the
+  format requested by an application at device initialization and the
+  backend's native device format.
+- This is a key shared abstraction for input/output adaptation.
+- Engineering implications:
+  - ma_data_converter is a useful reference for a unified conversion
+    pipeline at device/asset boundaries.
+  - It may reduce the need to manually chain three independent conversion
+    objects when all are required.
+  - Verify order of operations, latency and intermediate formats before
+    adopting it as the complete internal conversion architecture.
+
+2. Configuration
+- ma_data_converter_config_init() accepts:
+  - input format;
+  - output format;
+  - input channels;
+  - output channels;
+  - input sample rate;
+  - output sample rate.
+- The manual also shows ma_data_converter_config_init_default() followed
+  by explicit member assignment for greater control.
+- Additional options include channel maps and resampling quality/settings.
+- The example sets a channel map using ma_channel_map_init_standard() and
+  sets the linear low-pass filter order to MA_MAX_FILTER_ORDER.
+- Documentation verification note:
+  - The example assigns config.channelsIn and config.channelsOut, while
+    its ma_channel_map_init_standard() call uses config.channelCountIn.
+  - Confirm the exact field names and array capacity in the pinned
+    ma_data_converter_config declaration before copying this snippet.
+  - Do not silently replace either name based only on the comment.
+
+3. Initialization and uninitialization
+- Initialize with ma_data_converter_init().
+- The manual's example uninitializes with
+  ma_data_converter_uninit(&converter, NULL).
+- Engineering implications:
+  - Use the matching initializer and cleanup function.
+  - Verify the meaning of the allocation-callback argument and whether
+    it must match the init allocator.
+  - Keep the converter object at a stable address during its lifetime.
+
+4. Processing contract
+- ma_data_converter_process_pcm_frames() uses the same general in/out
+  frame-count pattern as ma_resampler:
+  - initial input count = available input frames;
+  - initial output count = output buffer capacity;
+  - returned input count = frames consumed;
+  - returned output count = frames written.
+- Input/output are always interleaved.
+- Multiple channels are supported.
+- Channel count cannot be changed after initialization.
+- NULL input is treated as an infinitely large buffer of zeros.
+- NULL output is treated as a seek.
+- Engineering implications:
+  - Apply the same strict frame-count accounting rules as the resampler.
+  - Ensure output capacity is sized for the output channel count and output
+    sample format, not input dimensions.
+  - Planar data requires explicit conversion outside this API.
+  - Verify the behavior of NULL input/output when both channel/sample-rate
+    conversion and stateful resampling are active.
+
+5. Dynamic sample-rate changes
+- Sample rates must be nonzero and expressed in Hz.
+- Sample rate is the only configuration property that may be changed after
+  initialization, and only when
+  resampling.allowDynamicSampleRate is MA_TRUE.
+- Change the rate through:
+  - ma_data_converter_set_rate();
+  - ma_data_converter_set_rate_ratio().
+- The ratio is input/output.
+- The resampling algorithm cannot be changed after initialization.
+- Engineering implications:
+  - Set allowDynamicSampleRate intentionally when configuring the converter.
+  - Do not attempt to change channel count or formats after initialization.
+  - Validate dynamic rate transitions and continuity/latency.
+  - Keep ratio direction documented at the call site to avoid in/out
+    reversal.
+
+6. Frame-count prediction and latency
+- ma_data_converter_get_required_input_frame_count() estimates required
+  input frames for a desired output count.
+- ma_data_converter_get_expected_output_frame_count() estimates output
+  frames for a supplied input count.
+- If resampling is required, the data converter introduces latency.
+- Latency can be queried in input and output rate domains through:
+  - ma_data_converter_get_input_latency();
+  - ma_data_converter_get_output_latency().
+- Engineering implications:
+  - A converter with no rate difference may not have the same latency
+    characteristics as one performing resampling.
+  - Include converter latency in synchronization and buffer scheduling.
+  - Verify prediction rounding and whether results include buffered state.
+
+J. RECOMMENDATIONS FOR CARNIVORES REMASTERED
+--------------------------------------------
+
+1. Define a canonical internal PCM representation for the mixer. The
+   current documentation suggests f32 is natural for the Node Graph, but
+   the final choice must be checked against all planned processing modules
+   and performance targets.
+
+2. Keep format, channel map and sample rate as separate fields in every
+   PCM format descriptor. A channel count without a channel map is not
+   enough to identify speaker ordering.
+
+3. Normalize audio deliberately:
+   - decode source;
+   - establish the source's true channel map and format;
+   - convert channel layout/count when required;
+   - resample to the engine rate when required;
+   - convert sample format to the processing format when required.
+   The exact operation order should be selected after implementation
+   verification and performance measurement.
+
+4. Avoid redundant conversions. If Resource Manager pre-converts decoded
+   assets and the device converter later performs the same transformation,
+   CPU work and quality loss may be duplicated.
+
+5. Do not assume automatic conversion means high-quality conversion.
+   Inspect the actual resampler algorithm and channel-mix mode selected by
+   the defaults.
+
+6. Treat channel maps as semantic data. The same number of channels can
+   represent different speaker positions or different orderings.
+
+7. Use custom channel weights when generic downmix behavior is not suitable.
+   Define and test the mix matrix for surround-to-stereo/mono conversion.
+
+8. Keep planar/interleaved conversion explicit if any future DSP subsystem
+   uses planar buffers; the documented channel converter, resampler and
+   general converter all expect interleaved data.
+
+9. Keep resampling state per stream/voice/conversion path as appropriate.
+   Do not share a mutable stateful resampler between unrelated simultaneous
+   audio streams without a verified design.
+
+10. Include resampler/converter latency in the audio event timing model.
+    Sample-rate conversion can delay output relative to input.
+
+11. Use linear resampling only after quality/performance evaluation. Its
+    speed advantage may be useful for some real-time paths, but music or
+    high-quality offline output may require a different backend.
+
+12. Investigate upstream issue #1213 against the exact pinned v0.11.26 code.
+    Reproduce near-equal-rate stability cases before patching or accepting
+    the linear resampler for every rate combination.
+
+13. Dithering should be considered at precision-reduction boundaries, not
+    enabled indiscriminately throughout the internal floating-point mix.
+
+14. Build conversion tests around real Carnivores asset formats and target
+    device configurations, including mono/stereo, surround maps, integer
+    PCM, f32, 44.1/48 kHz and unusual ratios.
+
+K. FOLLOW-UP IMPLEMENTATION VERIFICATION
+----------------------------------------
+
+1. Inspect the exact ma_pcm_*_to_*(), ma_pcm_convert() and
+   ma_convert_pcm_frames_format() signatures and count units.
+2. Verify source/destination aliasing rules, alignment requirements and
+   overlapping-buffer support for sample-format conversion.
+3. Trace numeric clipping, saturation, rounding and handling of out-of-range
+   f32 values.
+4. Verify dither algorithms, available conversion pairs and how dither
+   state behaves across repeated calls.
+5. Inspect ma_channel_converter_config and confirm channel-map pointer,
+   capacity and lifetime requirements.
+6. Trace exact channel mixing matrices for SIMPLE, RECTANGLE and
+   CUSTOM_WEIGHTS modes.
+7. Verify mono/multichannel averaging and whether LFE receives special
+   weighting or filtering.
+8. Inspect ma_channel_map_init_standard() for every listed map.
+9. Resolve the duplicated index in the documented 7-channel default map
+   against the implementation.
+10. Verify handling of unknown/zero channel positions and device default
+    mappings.
+11. Inspect ma_resampler_config and confirm accepted formats and rate
+    validation.
+12. Trace ma_resampler_process_pcm_frames() and verify partial consumption,
+    output capacity, NULL input and NULL output semantics.
+13. Verify the input/output ratio direction for set_rate_ratio().
+14. Measure and verify input/output latency and frame-count prediction.
+15. Inspect linear resampler filter coefficients, cutoff, order and behavior
+    for upsampling/downsampling and nearly equal rates.
+16. Reproduce or refute upstream issue #1213 using the exact pinned
+    v0.11.26 source; do not infer a fix from a later branch.
+17. Inspect custom resampler vtable layout, heap-size calculation,
+    allocation alignment and ownership.
+18. Verify that onUninit does not free miniaudio-owned custom-resampler heap
+    storage, and inspect how separate allocations must be freed.
+19. Verify custom resampler callback count semantics and state continuity
+    between calls.
+20. Inspect optional latency and frame-count callback fallback behavior.
+21. Inspect ma_data_converter_config declaration and verify the example's
+    channelsIn/channelCountIn field usage.
+22. Trace ma_data_converter processing order and whether it composes sample
+    conversion, channel conversion and resampling without unnecessary
+    intermediate buffers.
+23. Verify dynamic sample-rate changes are permitted only with
+    resampling.allowDynamicSampleRate = MA_TRUE.
+24. Test converter latency and frame prediction for rate-equal and
+    rate-different cases.
+25. Test all supported conversions with small/large blocks, partial input,
+    zero frames, buffer boundary cases and multiple channel layouts.
+
+L. SECTION 10 CONCLUSION
+-----------------------
+- miniaudio provides separate APIs for sample-format conversion, channel
+  conversion and sample-rate conversion, plus ma_data_converter to combine
+  them.
+- Dithering is available only for specified precision-reducing conversions
+  and is ignored for conversions where it is not needed.
+- Channel mapping is essential because identical channel counts can still
+  have different semantic positions/order.
+- Channel conversion and the resampler operate on interleaved PCM; planar
+  processing is not supported by these APIs.
+- Linear resampling is fast but lower quality, with a default fourth-order
+  low-pass filter and configurable cutoff/order.
+- Resampling introduces latency and uses in/out frame-count parameters to
+  report consumed input and produced output.
+- Custom resamplers can be integrated through a vtable; miniaudio manages
+  the heap block supplied during custom initialization.
+- ma_data_converter combines format, channel and sample-rate conversion and
+  is used internally for device-format adaptation.
+- Several documentation/source verification points were found, including
+  the 7-channel default-map index duplication and config member naming in
+  the general-converter example.
+- Section 10 is REVIEWED at the documentation level. Implementation
+  verification, numerical stability checks and conversion tests remain open;
+  no source code was modified.
