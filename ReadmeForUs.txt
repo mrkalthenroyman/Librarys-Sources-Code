@@ -11232,3 +11232,267 @@ D. REVIEW CORRECTIONS AND SCOPE
 ======================================================================
 END OF WEB AUDIO / DIRECTSOUND / NULL BACKEND REVIEW
 ======================================================================
+
+
+======================================================================
+DSP / CHANNEL CONVERSION / RING BUFFER REVIEW — INITIAL PASS
+======================================================================
+
+Scope:
+- Working file: miniaudio_batch_s1_to_s40.h
+- Reviewed the main DSP helpers from S31–S35, channel conversion and
+  data conversion code from S36–S37, channel-map and ring-buffer helpers
+  from S38–S39, and audio-buffer helpers from S40 where they intersect
+  the inspected arithmetic and ownership issues.
+- Compared the important findings below with the pinned v0.11.26 source.
+  Where a defect is present in the original as well, it is explicitly
+  described as an unresolved upstream issue rather than a regression in
+  this working batch.
+- No full library build, DSP numerical comparison, fuzzing or runtime
+  audio test was performed.
+- No miniaudio source code was modified.
+
+A. POSITIVE CHANGES CONFIRMED
+-----------------------------
+
+1. ma_pcm_rb_init_ex() now checks its initial byte calculations
+- Local location: approximately lines 56160–56203.
+- Before multiplying subbufferSizeInFrames or subbufferStrideInFrames
+  by bytes-per-frame, the batch checks:
+      frames <= MA_SIZE_MAX / bytesPerFrame
+- It rejects bytes-per-frame equal to zero before calculating sizes.
+- This is a correct representability check for the initial subbuffer
+  and stride byte counts. The original code did not contain these
+  division-based guards.
+- Important boundary: this does not protect later acquire/commit/seek
+  operations on an already initialized PCM ring buffer (see
+  CORE-AUDIT-002).
+
+2. ma_delay_init() now checks its allocation byte count
+- Local location: approximately lines 47685–47722.
+- The batch widens delayInFrames * bytesPerFrame to ma_uint64 and checks
+  for zero bytes-per-frame, multiplication consistency and SIZE_MAX.
+- This is an improvement over the original, whose allocation expression
+  multiplied in ma_uint32 before converting to size_t.
+- Remaining input/index validation is recorded below.
+
+3. ma_biquad_clear_cache() resets all channels
+- Local location: approximately line 44517.
+- The batch clears pR1 and pR2 for every configured channel. The original
+  only cleared the first element of each state array.
+- This is a correct multichannel-state reset fix.
+
+4. Gainer zero-duration smoothing
+- Local location: ma_gainer_calculate_current_gain(), approximately
+  lines 48000–48015.
+- The batch returns the target gain directly when smoothTimeInFrames is
+  zero, avoiding division by zero in the interpolation calculation.
+- Assessment: correct zero-duration handling.
+
+5. Resampler rate-change arithmetic
+- Local location: ma_linear_resampler_adjust_timer_for_new_rate(),
+  approximately lines 50420–50445.
+- The batch returns safely when the old/new/configured output rate is
+  zero and uses ma_uint64 intermediates for the fractional conversion.
+- The inspected operations preserve the old/new rate divisions and
+  modulus with explicit nonzero checks.
+- Assessment: meaningful arithmetic hardening; the full numerical
+  range and resampler output equivalence still need later testing.
+
+6. Fader frame-count clamp
+- Local location: ma_fader_process_pcm_frames(), approximately
+  lines 48660–48770.
+- The batch bounds frameCount to the remaining UINT_MAX cursor range
+  before using the 32-bit interpolation cursor.
+- This is a sensible protection against cursor overflow in the current
+  interpolation design. The code explicitly documents the 32-bit limit.
+- Portability note: the use of UINT_MAX assumes the supported ABI has
+  at least 32-bit unsigned int; confirm this as part of the eventual
+  compiler/platform matrix.
+
+B. ISSUES REQUIRING CORRECTION
+------------------------------
+
+CORE-AUDIT-001 — ma_delay sample index can overflow ma_uint32
+- Local location: ma_delay_process_pcm_frames(), approximately
+  lines 47739–47764.
+- The batch computes:
+      ma_uint32 iBuffer =
+          (pDelay->cursor * pDelay->config.channels) + iChannel;
+- Both operands in the multiplication are ma_uint32, and the sum is
+  also stored in ma_uint32.
+- ma_delay_init() can allocate a buffer whose total number of float
+  elements exceeds UINT32_MAX on a 64-bit platform, because it checks
+  the byte count against SIZE_MAX rather than restricting the total
+  sample-element count to UINT32_MAX.
+- In that valid large-allocation case, cursor * channels can wrap even
+  though the allocation itself succeeded. The subsequent read/write
+  indexes a different element than the current frame/channel location.
+- The same index expression exists in the pinned original source.
+  The batch improves allocation arithmetic but does not repair this
+  indexing width.
+- Required follow-up:
+  1. Validate channels against MA_MAX_CHANNELS before calling
+     ma_get_bytes_per_frame().
+  2. Calculate the sample index as size_t (or another type proven wide
+     enough for the allocation) before multiplying cursor by channels.
+  3. Confirm the maximum element count fits SIZE_MAX / sizeof(float).
+  4. Preserve pDelay->cursor as a frame cursor; only widen the derived
+     sample-array index.
+- Status: CONFIRMED narrow-index arithmetic gap, particularly relevant
+  to large delay buffers on 64-bit systems.
+
+CORE-AUDIT-002 — PCM ring buffer wrappers still contain unchecked
+                    frame-to-byte conversions
+- Local locations:
+  ma_pcm_rb_acquire_read(): lines 56228–56251
+  ma_pcm_rb_commit_read(): lines 56254–56261
+  ma_pcm_rb_acquire_write(): lines 56263–56286
+  ma_pcm_rb_commit_write(): lines 56289–56296
+  ma_pcm_rb_seek_read(): lines 56298–56305
+  ma_pcm_rb_seek_write(): lines 56307–56314.
+- The initial ma_pcm_rb_init_ex() multiplication is now guarded, but the
+  six public operations still have separate requirements.
+- acquire_read/acquire_write:
+  - The batch checks bytes-per-frame != 0.
+  - It converts the requested frame count to size_t before multiplying.
+  - On a 32-bit size_t target, the size_t multiplication can still wrap
+    unless the code checks:
+        frameCount <= SIZE_MAX / bytesPerFrame
+- commit_read/commit_write/seek_read/seek_write:
+  - The product is still calculated as ma_uint32 * ma_uint32 before it
+    is passed to the ring-buffer helper, even on 64-bit systems.
+  - It can therefore wrap before the callee receives the byte count.
+- Required follow-up:
+  1. Keep the bpf == 0 check in all six paths.
+  2. Use frameCount <= SIZE_MAX / bpf before each size_t multiplication.
+  3. Convert the frame count to size_t before multiplying in every
+     commit/seek function.
+  4. Keep the API's existing MA_INVALID_ARGS/MA_OUT_OF_MEMORY/MA_TOO_BIG
+     conventions consistent, and ensure an oversized request is rejected
+     rather than silently committed or sought by a smaller byte count.
+  5. Add targeted boundary tests later for 32-bit size_t and for products
+     that cross UINT32_MAX on 64-bit.
+- Status: CONFIRMED incomplete arithmetic hardening.
+
+CORE-AUDIT-003 — ma_delay_init() and ma_pcm_rb_init_ex() do not enforce
+                    the configured maximum channel count
+- Local locations:
+  ma_delay_init(): lines 47685–47722
+  ma_pcm_rb_init_ex(): lines 56160–56203.
+- Both functions reject channels == 0 and check whether the returned
+  bytes-per-frame is zero.
+- Neither function explicitly rejects channels > MA_MAX_CHANNELS before
+  calling ma_get_bytes_per_frame().
+- ma_get_bytes_per_frame() returns ma_uint32. With a channel count
+  outside the library's declared supported range, its internal
+  bytes-per-sample * channels calculation can wrap to a nonzero value;
+  checking only bpf == 0 does not prove the computed frame size is valid.
+- The default MA_MAX_CHANNELS value is 254, and the header explicitly
+  reserves the 255 channel index as MA_CHANNEL_INDEX_NULL. Builds can
+  override MA_MAX_CHANNELS within the documented range.
+- Required follow-up: reject channels > MA_MAX_CHANNELS before deriving
+  bytes-per-frame in both APIs. Apply the same rule to other public
+  helpers that accept a channel count and use it to size or index arrays.
+- Status: CONFIRMED missing configured-range validation in these two
+  initialization paths.
+
+CORE-AUDIT-004 — DSP heap-layout calculations do not guard size_t
+                    multiplication/addition/alignment overflow
+- Local examples:
+  ma_biquad_get_heap_layout(): approximately lines 44360–44375
+  ma_gainer_get_heap_layout(): approximately lines 47870–47900
+  ma_spatializer_listener_get_heap_layout(): approximately
+  lines 49120–49155
+  ma_spatializer_get_heap_layout(): approximately lines 49469–49530
+  ma_channel_converter_get_heap_layout(): approximately
+  lines 52609–52670
+  ma_linear_resampler_get_heap_layout(): approximately
+  lines 50590–50665.
+- These helpers use size_t for the final heap size, which is appropriate,
+  but calculate terms such as:
+      sizeof(element) * channels
+      sizeof(float) * channelsIn * channelsOut
+  and add the results to sizeInBytes without checking multiplication
+  or addition overflow.
+- The alignment helper itself is:
+      #define ma_align(x, a) (((x) + ((a)-1)) & ~((a)-1))
+  Its addition can also wrap if x is already close to SIZE_MAX.
+- Some of the configs only require channel counts to be nonzero; they do
+  not first constrain the count to MA_MAX_CHANNELS. A wrapped size can
+  therefore produce an undersized heap, after which the init loop writes
+  per-channel arrays or a channel-weight matrix using the untruncated
+  counts.
+- The most significant matrix allocation is the channel-converter weight
+  table, whose size is proportional to channelsIn * channelsOut.
+- Required follow-up:
+  1. Use shared checked-size helpers for multiply, add and alignment.
+  2. Validate supported channel ranges where the relevant API is meant
+     to honor MA_MAX_CHANNELS.
+  3. For APIs intentionally supporting larger channel counts, retain that
+     flexibility but reject any heap layout that cannot be represented
+     in size_t.
+  4. Check every offset and cumulative size before calling ma_align()
+     or adding it to the heap size.
+  5. Add preallocated-heap capacity documentation/validation where the
+     public API cannot know the caller's actual allocation size.
+- Comparison note: the inspected expressions are present in the pinned
+  original. This is an unresolved hardening issue in the current batch,
+  not a regression shown to have been introduced by these edits.
+- Status: CONFIRMED checked-arithmetic gap; practical trigger is
+  configuration- and architecture-dependent (especially 32-bit size_t).
+
+C. DSP NUMERICAL VALIDATION NOTES
+---------------------------------
+
+1. LPF2 and HPF2 Q validation
+- LPF2 local locations: approximately lines 44988–45002, 45016–45030,
+  and 45073–45090.
+- HPF2 local locations: approximately lines 45886–45900, 45914–45928,
+  and 45971–45988.
+- The batch rejects q == 0 in get_heap_size/init/reinit validation.
+  Negative Q and NaN pass that test.
+- BPF2 and the other inspected second-order filters use !(q > 0),
+  which rejects both negative values and NaN.
+- Required follow-up: make LPF2 and HPF2 use the same positive-Q
+  predicate across get_heap_size, init and reinit. Then review all
+  filter frequency and coefficient inputs for finite values separately.
+- Status: CONFIRMED validation inconsistency (also recorded as
+  BATCH-AUDIT-004).
+
+2. Shelf-filter square-root clamping
+- The batch clamps a negative sqrt argument to zero in both low-shelf
+  and high-shelf coefficient paths.
+- This prevents sqrt() from receiving a negative value in that branch.
+  It does not prove that every invalid gain/slope/frequency combination
+  should be normalized this way instead of rejected.
+- Status: OPEN — requires a formula/domain review and numerical tests;
+  do not treat the clamp alone as proof of valid filter coefficients.
+
+D. REVIEW CORRECTIONS AND BOUNDARIES
+------------------------------------
+
+- ma_pcm_rb_init_ex() already has a good initial multiplication check in
+  the batch. The remaining problem is in later acquire/commit/seek APIs,
+  not in that initial size calculation.
+- ma_delay_init() now improves the original allocation check, but
+  ma_delay_process_pcm_frames() retains the original ma_uint32 sample
+  index expression. Allocation-width and indexing-width are separate
+  requirements.
+- The ring-buffer and delay findings above are not a claim that all
+  PCM ring-buffer operations fail in ordinary small audio buffers.
+  They concern representability at the API boundary and must be tested
+  with targeted edge conditions.
+- The resampler timer change uses wider intermediates and zero-rate
+  guards. No numerical regression was established by static inspection.
+- The fader cursor clamp is reasonable for its documented 32-bit
+  interpolation design. The remaining UINT_MAX portability assumption
+  should be addressed in the compiler/ABI matrix, not confused with a
+  confirmed runtime defect.
+- No complete DSP numerical comparison, filter sweep, sanitizer test,
+  fuzz test, 32-bit build, full miniaudio build or Audio Engine test
+  was performed.
+
+======================================================================
+END OF INITIAL DSP / CHANNEL CONVERSION / RING BUFFER REVIEW
+======================================================================
