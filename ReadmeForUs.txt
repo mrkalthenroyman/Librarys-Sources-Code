@@ -11595,9 +11595,10 @@ P0 — Memory ownership and direct bounds safety
    are returned, unprepared and safely closed before their backing memory
    and events are released.
 
-3. CORE-AUDIT-001 / CORE-AUDIT-002
-   Widen the ma_delay sample index and complete the PCM ring-buffer
-   frame-to-byte conversion checks in acquire/commit/seek operations.
+3. CORE-AUDIT-001 / CORE-AUDIT-002 / CORE-AUDIT-003
+   Repair the ma_delay size/index arithmetic and complete checked PCM
+   ring-buffer frame-to-byte conversion. Addressed in REPAIR-001 through
+   REPAIR-003.
 
 4. ANDROID-AUDIT-001, APPLE-AUDIT-001, JACK-AUDIT-001,
    LINUX-AUDIT-001/002, LINUX-AUDIT-003, POSIX-AUDIT-001/002/003/004,
@@ -11830,13 +11831,21 @@ Status:
 - README repair record appended separately.
 
 Remaining follow-up:
-- CORE-AUDIT-003 was addressed by REPAIR-003: both ma_pcm_rb_init_ex()
-  and ma_delay_init() now reject channels outside MA_MIN_CHANNELS ..
-  MA_MAX_CHANNELS before computing bytes-per-frame or allocating memory.
-- A separate ma_delay follow-up remains: ma_delay_process_pcm_frames()
-  currently forms its sample index in ma_uint32. Review and widen that
-  index in a separate repair after confirming the intended maximum delay
-  dimensions and supported allocation limits.
+- CORE-AUDIT-003 was addressed by REPAIR-003. ma_pcm_rb_init_ex()
+  now calculates bytes-per-frame in ma_uint64 and rejects only values
+  that cannot fit its ma_uint32 BPF representation. ma_delay_init()
+  calculates its f32 bytes-per-frame in ma_uint64, checks the complete
+  allocation size against overflow and MA_SIZE_MAX, and clears exactly
+  that validated byte count. ma_delay_process_pcm_frames() now uses
+  size_t for its per-frame sample index.
+- REPAIR-003 intentionally does not impose MA_MAX_CHANNELS on these
+  dynamic-channel APIs. The v0.11.0 change history explicitly removes
+  MA_MAX_CHANNELS dependencies from filters and data conversion; the
+  channel-map initializer also respects its caller-provided capacity.
+- A broader review of ma_get_bytes_per_frame() call sites remains
+  separate: the inline helper itself still multiplies in ma_uint32, so
+  other public APIs using it with unvalidated extreme channel counts
+  need targeted review before changing the helper globally.
 - CORE-AUDIT-004 remains open: the other DSP heap-layout functions need
   checked multiply/add/alignment operations.
 
@@ -11845,74 +11854,87 @@ END OF REPAIR-002
 ======================================================================
 
 
+
 ======================================================================
-REPAIR LOG — CORE-AUDIT-003: CHANNEL-COUNT INPUT BOUNDS
+REPAIR LOG — CORE-AUDIT-003: SAFE CHANNEL-SIZE ARITHMETIC
 ======================================================================
 
-REPAIR-003 — Enforce MA_MAX_CHANNELS before bytes-per-frame arithmetic
----------------------------------------------------------------------
+REPAIR-003 — Preserve dynamic channel counts while preventing BPF wrap
+----------------------------------------------------------------------
 
 Source comparison:
 - Pinned upstream: mackron/miniaudio, commit
   877ea4a7c2601c7b0f2a44e83dfac42e6470fea6.
 - Upstream miniaudio.h blob SHA:
   b8f61372d97c88b54b97227a5d1d60902726b8e4.
-- The source functions were fetched at the pinned commit and compared
-  with the uploaded S1–S40 working batch and fixed_v2.
-- The upstream source and the local batch both had no MA_MAX_CHANNELS
-  validation in these two initialization functions. The fixed_v2
-  arithmetic changes did not yet close this separate input-domain gap.
+- The source functions and the relevant v0.11.0 change-history entry
+  were checked at the pinned source revision.
+- The change history says that the dependency on MA_MAX_CHANNELS was
+  removed from filters and data conversion. MA_MAX_CHANNELS is needed
+  by fixed-capacity channel-map/device structures; it is not a universal
+  cap for APIs that store/process channel data dynamically.
+- ma_channel_map_init_standard() also respects the caller-provided
+  channelMapCap and stops when that capacity is exhausted. Therefore,
+  this repair does not impose MA_MAX_CHANNELS on ma_pcm_rb or ma_delay.
 
 Problem:
-- ma_get_bytes_per_frame(format, channels) is an inline helper that
-  returns ma_get_bytes_per_sample(format) * channels.
-- Both operands and the returned value are ma_uint32. Therefore the
-  multiplication can wrap before a later conversion to ma_uint64 or
-  size_t can detect anything.
-- MA_MAX_CHANNELS defaults to 254. It is configurable, but the header
-  requires it to remain between MA_MIN_CHANNELS and 255, and separately
-  reserves channel index 255 as MA_CHANNEL_INDEX_NULL.
-- ma_pcm_rb_init_ex() accepted a channels value above MA_MAX_CHANNELS
-  when its wrapped bytes-per-frame result was nonzero. It then sized the
-  generic ring buffer from that wrapped value and stored the invalid,
-  very large channel count in pRB.
-- ma_delay_init() had the same arithmetic issue. Its later ma_uint64
-  buffer-size calculation could only see the already-wrapped
-  ma_uint32 bytes-per-frame value. It could therefore allocate a small
-  buffer while retaining a much larger channel count for later delay
-  processing.
+- ma_get_bytes_per_frame(format, channels) returns
+  ma_get_bytes_per_sample(format) * channels.
+- Both operands and the return value are ma_uint32. The multiplication
+  can wrap before a caller widens the result to ma_uint64 or size_t.
+- ma_pcm_rb_init_ex() stores bytes-per-frame in ma_uint32 because its
+  PCM wrapper and ma_pcm_rb_get_bpf() use that representation. It must
+  reject a mathematically larger result before narrowing.
+- ma_delay_init() does not need the ma_uint32 bytes-per-frame result.
+  It can calculate the f32 frame size directly in ma_uint64 and retain
+  channel counts beyond MA_MAX_CHANNELS, provided the complete backing
+  allocation fits size_t.
+- ma_delay_process_pcm_frames() also calculated cursor * channels in
+  ma_uint32 for its per-frame sample index. That expression could wrap
+  for sufficiently large delay/channel dimensions even when the backing
+  allocation itself was representable.
 
 Concrete reproducer:
 - Format: ma_format_f32 (4 bytes per sample).
 - channels: 0x40000001.
-- 4 * 0x40000001 mathematically equals 0x100000004, but the ma_uint32
-  result wraps to 4 bytes per frame.
-- With a one-frame buffer, fixed_v2 accepted the oversized channel count
-  in both ma_pcm_rb_init() and ma_delay_init(). The test only initialized
-  and released those objects; it did not call unsafe processing functions.
+- The mathematical bytes-per-frame value is 0x100000004
+  (4,294,967,300), but a ma_uint32 multiplication wraps to 4.
+- Against fixed_v2, ma_pcm_rb_init() accepted the count and stored it.
+- Against fixed_v2, ma_delay_init() asked the supplied allocation
+  callback for only 4 bytes. The test callback refused the allocation,
+  preventing a multi-gigabyte allocation attempt.
 
 Change in the independent fixed_v3 working copy:
 - ma_pcm_rb_init_ex():
-  After validating pRB and zeroing it, reject
-      channels < MA_MIN_CHANNELS || channels > MA_MAX_CHANNELS
-  with MA_INVALID_ARGS, before calling ma_get_bytes_per_frame().
+  1. Reject channels == 0 and unknown/invalid sample formats.
+  2. Calculate bytesPerSample * channels in ma_uint64.
+  3. Return MA_TOO_BIG when the mathematical bytes-per-frame result
+     cannot fit the ma_uint32 BPF representation used by this API.
+  4. Narrow to ma_uint32 only after the representability check.
+  5. Preserve the existing size_t checks for subbuffer byte counts.
 - ma_delay_init():
-  Extend its basic configuration validation to reject
-      pConfig->channels < MA_MIN_CHANNELS ||
-      pConfig->channels > MA_MAX_CHANNELS
-  together with the existing zero-delay check, before calculating the
-  buffer size or allocating pBuffer.
-- The validation uses the configured MA_MAX_CHANNELS macro, not a
-  hard-coded value of 254. A project that deliberately lowers the cap
-  continues to use its configured limit.
-- No public function signature, structure layout, ABI field or valid
-  channel-count range was changed. The two functions now consistently
-  reject out-of-range channel counts with MA_INVALID_ARGS.
+  1. Calculate the f32 bytes-per-frame directly as
+     (ma_uint64)ma_get_bytes_per_sample(ma_format_f32) * channels.
+  2. Keep the delay-frame multiplication in ma_uint64.
+  3. Retain the division-based multiplication-overflow check and the
+     MA_SIZE_MAX limit before converting the allocation size to size_t.
+  4. Clear the allocated f32 buffer using ma_zero_memory_64() and the
+     exact already-validated bufferSizeInBytes value. This avoids
+     recomputing the frame size through the ma_uint32 helper.
+- ma_delay_process_pcm_frames():
+  Replace the ma_uint32 sample index with size_t and perform the cursor
+  by channel-count multiplication in size_t. The buffer-size validation
+  in ma_delay_init() ensures the total f32 sample count fits the
+  allocation's size_t byte limit.
+- No public function signature, structure layout or ABI field changed.
+- No MA_MAX_CHANNELS cap was added. A channel count of 255 remains valid
+  for these dynamic-channel APIs, even when a project configures a
+  smaller MA_MAX_CHANNELS value for fixed channel-map structures.
 
 Files:
 - Input batch: miniaudio_batch_s1_to_s40.h
 - Previous working copy: miniaudio_batch_s1_to_s40_fixed_v2.h
-- New working copy:
+- Corrected working copy:
   miniaudio_batch_s1_to_s40_fixed_v3.h
 - Incremental diff from fixed_v2 to fixed_v3:
   miniaudio_batch_s1_to_s40_fixed_v3.diff
@@ -11922,66 +11944,88 @@ Files:
   miniaudio_core_audit_003_baseline_repro.c
 - Regression test against fixed_v3:
   miniaudio_core_audit_003_test.c
+- Sanitizer-enabled regression test:
+  miniaudio_core_audit_003_test_sanitized.c
 - Working-copy paths at review time:
   /mnt/data/miniaudio_batch_s1_to_s40_fixed_v3.h
   /mnt/data/miniaudio_batch_s1_to_s40_fixed_v3.diff
   /mnt/data/miniaudio_batch_s1_to_s40_fixed_v3_full.diff
   /mnt/data/miniaudio_core_audit_003_baseline_repro.c
   /mnt/data/miniaudio_core_audit_003_test.c
+  /mnt/data/miniaudio_core_audit_003_test_sanitized.c
 
 Relevant locations in fixed_v3:
 - ma_delay_init(): approximately line 47693.
-- ma_pcm_rb_init_ex(): approximately line 56196.
-- Both checks occur before the bytes-per-frame calculation or allocation.
+- ma_delay_process_pcm_frames(): approximately line 47747.
+- ma_pcm_rb_init_ex(): approximately line 56200.
+- ma_get_bytes_per_frame() remains an unchecked ma_uint32 helper; its
+  other call sites require a separate focused audit before any global
+  change to its contract.
 
 Validation performed:
 1. Baseline reproduction against fixed_v2:
-   - Built a C23 executable from the S1–S40 partial implementation.
-   - Used channels=0x40000001 with ma_format_f32 and a one-frame
-     ring-buffer/delay configuration.
-   - Both ma_pcm_rb_init() and ma_delay_init() accepted the value.
-   - Baseline reproducer exit code: 0 (the test's expected baseline
-     acceptance was observed).
+   - Built the C23 partial-implementation test with a custom allocation
+     callback that records the requested size and refuses allocation.
+   - ma_pcm_rb_init() accepted channels=0x40000001 and stored that value.
+   - ma_delay_init() requested 4 bytes, demonstrating the wrapped
+     ma_uint32 bytes-per-frame result.
+   - Baseline reproducer exit code: 0 (expected vulnerable behavior
+     observed).
 
 2. Regression test against fixed_v3:
-   - Confirmed that MA_MAX_CHANNELS (254 by default) remains accepted
-     by both initialization functions.
-   - Confirmed that channels=0x40000001 returns MA_INVALID_ARGS in both
-     functions, and that the output objects remain zero/unallocated.
-   - Confirmed that zero channels remain rejected.
+   - Confirmed that 255 channels (above the default MA_MAX_CHANNELS=254)
+     are accepted by both ma_pcm_rb_init() and ma_delay_init().
+   - Processed two f32 frames with 255 channels through ma_delay and
+     checked the first and last sample values.
+   - Confirmed ma_pcm_rb_init() returns MA_TOO_BIG for
+     channels=0x40000001 because the mathematical BPF cannot fit
+     ma_uint32; the output ring-buffer object remains zeroed.
+   - Confirmed ma_delay_init() computes the true 4,294,967,300-byte
+     request for the same one-frame input. The custom allocator refused
+     it, and the API returned MA_OUT_OF_MEMORY without requesting only
+     the wrapped 4-byte size.
+   - Confirmed zero channels remain invalid.
    - C23 build completed with -Wall -Wextra -Wpedantic, -Wconversion
-     and -Wsign-conversion (using the same function/data-section and
-     linker-GC approach required by this intentionally partial batch).
+     and -Wsign-conversion using function/data sections and linker GC.
    - Runtime test exit code: 0.
 
-3. Configurable channel-cap test:
-   - Rebuilt the same regression test with MA_MAX_CHANNELS=32.
-   - The configured maximum remained accepted and the oversized input
-     was rejected.
-   - Runtime test exit code: 0.
+3. Configured MA_MAX_CHANNELS independence:
+   - Rebuilt the regression test with MA_MAX_CHANNELS=32.
+   - The dynamic-channel APIs still accepted 255 channels and completed
+     the targeted delay processing test.
+   - Runtime test exit code: 0. This confirms the repair did not
+     introduce an unintended dependency on the fixed channel-map cap.
 
-4. Scope and limitations:
-   - An AddressSanitizer/UndefinedBehaviorSanitizer build was attempted,
-     but linking the intentionally partial S1–S40 batch retained
-     references to Resource Manager job handlers whose definitions are
-     outside this batch. That sanitizer executable was not produced;
-     therefore no sanitizer result is claimed for REPAIR-003.
-   - No full miniaudio build, Audio Engine build, backend runtime test,
-     or Audio Engine integration/runtime test was performed.
+4. AddressSanitizer and UndefinedBehaviorSanitizer:
+   - Built and ran the same targeted regression test with
+     -fsanitize=address,undefined and leak detection enabled.
+   - The partial batch omits Resource Manager job-handler definitions.
+     Test-only stubs satisfied those static job-vtable references; none
+     of the stubbed Resource Manager paths were invoked by this test.
+   - Sanitized test exit code: 0; no sanitizer diagnostics were reported.
+
+5. Scope and limitations:
+   - No complete miniaudio build, Audio Engine build, backend runtime
+     test or Audio Engine integration/runtime test was performed.
    - No 32-bit runtime result is claimed in this repair.
+   - The inline ma_get_bytes_per_frame() helper itself remains unchanged.
+     Other public APIs that call it with user-controlled, extreme channel
+     counts need a call-site audit before a global helper modification.
 
 Status:
 - Implemented and targeted-runtime-tested in the independent fixed_v3
   working copy on x86_64.
-- Baseline comparison reproduced acceptance of the wrapped channel
-  count in fixed_v2.
-- Default and overridden MA_MAX_CHANNELS boundary tests passed.
+- The baseline test reproduced the original arithmetic wrap.
+- The repaired test verified full-size allocation arithmetic, dynamic
+  channel counts above 254, and the configured MA_MAX_CHANNELS=32 case.
+- AddressSanitizer and UndefinedBehaviorSanitizer targeted run passed.
 - Not merged into the uploaded source header or any source-code branch.
-- This README record is the only GitHub file updated by this operation.
+- This README record documents the local repair only.
 
 Remaining follow-up:
-- Review the ma_delay_process_pcm_frames() sample-index type and its
-  maximum supported dimensions as a separate repair.
+- Audit all remaining ma_get_bytes_per_frame() call sites and their input
+  validation before deciding whether to make the inline helper itself
+  overflow-aware.
 - CORE-AUDIT-004 remains open: check multiplication, addition and
   alignment in DSP heap-layout calculations.
 - Continue the agreed source-only/targeted-validation workflow. Full
