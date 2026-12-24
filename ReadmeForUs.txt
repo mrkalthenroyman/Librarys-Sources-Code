@@ -9544,3 +9544,253 @@ D. REVIEW PASS STATUS
 ======================================================================
 END OF INITIAL S1–S40 SOURCE-LEVEL AUDIT PASS
 ======================================================================
+
+
+======================================================================
+ANDROID BACKEND REVIEW — AAudio AND OpenSL ES (INITIAL PASS)
+======================================================================
+
+Scope:
+- Working file: miniaudio_batch_s1_to_s40.h
+- Android AAudio and OpenSL ES backend code was inspected in the current
+  batch and compared with the pinned miniaudio v0.11.26 source where
+  relevant.
+- The local line numbers below refer to the uploaded S1–S40 working batch.
+- No Android device/runtime test was performed.
+- No source header was modified.
+
+A. POSITIVE CHANGES CONFIRMED
+-----------------------------
+
+1. AAudio dynamic loading and API availability
+- Local locations: approximately lines 36939–37015.
+- The runtime-linking path checks the library handle before resolving
+  symbols.
+- The required AAudio entry points are validated as a group. If any
+  mandatory symbol is missing, the library is closed, its handle is
+  cleared, and MA_API_NOT_FOUND is returned.
+- Optional API functions such as setUsage, setContentType, setInputPreset
+  and setAllowedCapturePolicy are not treated as mandatory. Their call
+  sites check the resolved function pointer before calling them.
+- The statically linked path guards setAllowedCapturePolicy by the
+  appropriate Android API level.
+- The AAudio job-thread initialization failure path closes the dynamically
+  loaded library and clears its handle.
+- Assessment: good separation between required API functions and
+  version-dependent optional functions.
+
+2. AAudio reroute jobs are tracked
+- Local locations: callback approximately lines 36127–36168;
+  device uninitialization approximately lines 36501–36530;
+  reroute job completion approximately lines 37087–37140.
+- The callback increments pendingReroutes before checking isTearingDown
+  and before posting a job. It decrements the counter if teardown has
+  begun or if posting fails.
+- The worker job decrements the counter after its final device work.
+- Uninitialization sets isTearingDown, waits for pendingReroutes to
+  become zero, then locks rerouteLock, closes streams and destroys the
+  lock.
+- Assessment: the counter covers posted/running reroute jobs and the
+  lock-destruction concern addressed by the local comment.
+- Important boundary: the counter is not incremented at the very first
+  instruction of the error callback. Logging and AAudioStream_getState()
+  occur first. The lifetime of those initial callback operations relative
+  to uninitialization still needs a synchronization proof; this pass does
+  not call it a confirmed use-after-free.
+
+3. OpenSL ES partial-initialization cleanup
+- Local locations: ma_device_uninit__opensl() approximately lines
+  37677–37715; device initialization approximately lines 37850–38112.
+- Recorder, player and output-mix objects are checked before destruction.
+- Associated interface pointers are cleared after destroying their
+  owning objects.
+- Capture and playback buffers are freed and cleared independently.
+- The Realize, GetInterface and RegisterCallback operations now have
+  explicit result checks in the device initialization paths, with
+  cleanup attempted on failure.
+- The OpenSL engine's Realize result is also checked. Failed engine
+  realization or interface retrieval destroys the engine object, clears
+  the global pointers and decrements the global initialization counter.
+- Assessment: meaningful improvement to partial-initialization handling.
+  Backend object ownership and callback quiescence still need platform
+  validation.
+
+4. OpenSL ES runtime symbol handling
+- Local locations: approximately lines 38274–38443.
+- Each required SL_IID symbol is checked. On lookup failure, the dynamic
+  library is closed and its handle is cleared.
+- slCreateEngine is checked independently.
+- Context uninitialization decrements the global reference count under
+  the OpenSL spinlock. It destroys the global engine only when the count
+  reaches zero, then closes the context's dynamic library reference.
+- Assessment: the loader and shared-engine lifecycle are more defensive
+  than the original path.
+
+5. OpenSL ES queue operation failure paths
+- Local locations: capture/playback callbacks approximately lines
+  37594–37674; stop/drain paths approximately lines 38186–38272.
+- The buffer-queue callbacks now check Enqueue results and return instead
+  of advancing the circular buffer index after a failed enqueue.
+- Stop logic clears capture and playback queues after setting the
+  respective device states to stopped.
+- Drain code checks for a null queue and checks GetState failures before
+  using the returned queue state.
+- Assessment: good defensive changes. A queue Enqueue failure in a
+  callback still means that queue processing stops advancing; verify the
+  intended device recovery/notification behavior separately.
+
+B. ISSUES REQUIRING CORRECTION
+------------------------------
+
+ANDROID-AUDIT-001 — OpenSL ES buffer-size multiplication can overflow
+- Local locations:
+  capture allocation: lines 37957–37974
+  playback allocation: lines 38092–38109
+  capture callback: lines 37621–37635
+  playback callback: lines 37659–37673
+  start path: lines 38131–38180
+- In the allocation paths, bufferSizeInBytes is declared as size_t, but
+  the expression is evaluated from ma_uint32 operands:
+      periodSizeInFrames * ma_get_bytes_per_frame(...) * periodCount
+  Assignment to size_t happens only after the multiplication. Therefore
+  the intermediate calculation can wrap in ma_uint32 before the result
+  reaches the size_t destination.
+- The new checks for periodSizeInFrames == 0 and bufferSizeInBytes == 0
+  do not detect every overflow. A wrapped result can be nonzero and pass
+  those checks, allowing a smaller allocation than the buffer layout
+  actually requires.
+- The callback and start functions repeat the per-period expression:
+      internalPeriodSizeInFrames * ma_get_bytes_per_frame(...)
+  The operands are again ma_uint32 before assignment to size_t. A wrapped
+  period size then affects pointer offsets and the size passed to Enqueue.
+- The duplex initialization/start path also computes the total frame or
+  byte count using ma_uint32 products before passing the result to
+  MA_ZERO_MEMORY or ma_device__read_frames_from_client.
+- OpenSL ES SimpleBufferQueue Enqueue takes its size argument as SLuint32,
+  measured in bytes. Therefore merely switching the local variable to
+  size_t is not enough: the per-period byte count must also be representable
+  by SLuint32 before calling Enqueue.
+- The caller-supplied ma_device_config.periods value is copied into
+  descriptor.periodCount; zero is replaced by MA_DEFAULT_PERIODS, but
+  there is no general upper-bound validation at that point.
+- Required follow-up:
+  1. Calculate bytes-per-frame once and reject zero.
+  2. Widen operands before multiplication.
+  3. Check periodSizeInFrames * bytesPerFrame against SIZE_MAX.
+  4. Check totalPeriodBytes * periodCount against SIZE_MAX before
+     allocation and clearing.
+  5. Check that each per-period Enqueue size is <= UINT32_MAX (SLuint32).
+  6. Reuse the same validated sizes in callbacks, start and cleanup paths
+     rather than recalculating them with narrower expressions.
+  7. Apply the same checks to capture, playback and duplex.
+- Comparison note: the original source has the same narrow multiplication
+  pattern; the batch adds zero-result checks but does not yet make the
+  arithmetic overflow-safe. This is an unresolved defect in the current
+  working batch, not a regression introduced by the new checks.
+- External API reference: Khronos OpenSL ES 1.0 specification, Enqueue
+  signature and byte-size parameter:
+  https://registry.khronos.org/OpenSL-ES/specs/OpenSL_ES_Specification_1.0.pdf
+  Android NDK r27 header confirms SLAndroidSimpleBufferQueueItf::Enqueue
+  also takes SLuint32 size:
+  https://android.googlesource.com/toolchain/prebuilts/ndk/r27/+/refs/heads/androidx-room3-release/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include/SLES/OpenSLES_Android.h
+- Status: CONFIRMED arithmetic-width gap; triggering it requires large
+  configured period sizes/counts, but the arithmetic must still be
+  correct for the full input type range or explicitly reject the range.
+
+ANDROID-AUDIT-002 — AAudio optional buffer-capacity calculation can wrap
+- Local location: approximately lines 36247–36258.
+- When allowSetBufferCapacity is enabled, the code computes:
+      calculate_buffer_size_in_frames(...) * periodCount
+  into a ma_uint32 variable. Both operands are ma_uint32, so the product
+  can wrap before it is passed to AAudio.
+- The resulting value is passed to APIs whose parameter is int32_t:
+  AAudioStreamBuilder_setBufferCapacityInFrames() and
+  AAudioStreamBuilder_setFramesPerDataCallback().
+- The configured period count is copied from ma_device_config.periods
+  without a general upper-bound check.
+- Required follow-up: widen the multiplication, validate the result
+  against both the supported frame-count semantics and INT32_MAX, and
+  only then narrow to the AAudio API's int32_t parameter. Validate that
+  periodCount is nonzero before dividing by it.
+- Scope: this path is conditional on the user explicitly enabling
+  allowSetBufferCapacity and supplying the period configuration.
+- Status: CONFIRMED conditional arithmetic/narrowing gap.
+
+C. OPEN SYNCHRONIZATION AND PLATFORM QUESTIONS
+----------------------------------------------
+
+ANDROID-AUDIT-003 — AAudio error callback versus device teardown
+- Local locations:
+  error callback: approximately lines 36127–36168
+  uninitialization: approximately lines 36501–36530.
+- The callback logs and calls AAudioStream_getState() through pDevice
+  before incrementing pendingReroutes. The counter then protects job
+  posting and job execution, but does not represent those first callback
+  operations.
+- Uninitialization sets isTearingDown and waits for pendingReroutes to
+  reach zero before closing streams and destroying rerouteLock.
+- A callback that has already begun but has not yet incremented the
+  counter is therefore the boundary case that needs to be ruled out.
+- The Android NDK r27 AAudio.h contract says:
+  - The error callback can be caused by disconnection, timeout or an
+    unanticipated internal error.
+  - It must not stop or close the stream itself; a separate thread should
+    do that.
+  - It is not called as a result of application actions such as stopping
+    or closing a stream.
+  - AAudio callbacks are not called simultaneously from multiple threads.
+- This corrects the local comment saying that closing a stream may cause
+  a timeout error. The more precise situation is that an independent
+  timeout/error callback may already be in flight while application
+  teardown begins; closing itself is not documented as the cause.
+- The header documents that AAudioStream_release() may leave some
+  callbacks in process for non-MMAP streams. That note is specifically
+  about release; it must not be treated as proof either way about
+  AAudioStream_close().
+- Required follow-up: verify the exact synchronization guarantee of
+  AAudioStream_close() relative to a callback already in flight. Until
+  that contract is established, retain this as an open lifetime question;
+  do not claim a confirmed use-after-free.
+- External reference: Android NDK r27 AAudio.h, callback and stream
+  lifecycle documentation:
+  https://android.googlesource.com/toolchain/prebuilts/ndk/r27/+/77eba0d553f8f58557f99fa98f327eb5f46e0c8c/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include/aaudio/AAudio.h
+- Status: OPEN — needs API contract/source proof.
+
+ANDROID-AUDIT-004 — OpenSL ES sample-rate conversion multiplies before
+                         range selection
+- Local location: approximately line 37749.
+- ma_SLDataFormat_PCM_init__opensl() multiplies the configured ma_uint32
+  sampleRate by 1000 to obtain OpenSL's millihertz value before passing it
+  to ma_round_to_standard_sample_rate__opensl().
+- The multiplication is performed in ma_uint32. ma_device_init() does
+  not impose an upper bound on pConfig->sampleRate in the generic
+  validation inspected in this pass.
+- Extremely large caller-supplied sample rates can therefore wrap before
+  the Android 48 kHz clamp/range-selection logic. Some wrapped values can
+  select an unintended low sample rate rather than the intended fallback.
+- Required follow-up: widen and range-check the sample rate before
+  converting to millihertz; define the accepted input range and preserve
+  the Android 48 kHz maximum explicitly.
+- Status: CONDITIONAL input-range arithmetic issue; confirm whether the
+  project intends to reject invalid sample-rate configurations globally
+  or normalize them per backend.
+
+D. ANDROID REVIEW PASS STATUS
+-----------------------------
+
+- AAudio dynamic symbol validation and optional API handling are
+  satisfactory in the paths inspected.
+- OpenSL ES object cleanup, result handling and dynamic symbol cleanup
+  have useful improvements.
+- The major remaining Android issue is size arithmetic in OpenSL buffers
+  and the optional AAudio buffer-capacity path. Both require widened
+  calculation and explicit narrowing checks, not just zero-result tests.
+- AAudio callback lifetime during uninitialization remains open until the
+  stream-close synchronization contract is established.
+- No Android runtime test, full library build or Audio Engine integration
+  test was performed. Source inspection and references to the public
+  Android/Khronos API contracts do not replace platform runtime testing.
+
+======================================================================
+END OF INITIAL ANDROID BACKEND REVIEW
+======================================================================
