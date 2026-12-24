@@ -11496,3 +11496,193 @@ D. REVIEW CORRECTIONS AND BOUNDARIES
 ======================================================================
 END OF INITIAL DSP / CHANNEL CONVERSION / RING BUFFER REVIEW
 ======================================================================
+
+
+======================================================================
+REPAIR LOG — FIRST LOCAL SOURCE CORRECTION
+======================================================================
+
+REPAIR-001 — Make the MA_SIZE_MAX width branch preprocessor-safe
+----------------------------------------------------------------
+
+Problem:
+- The 64-bit MA_SIZE_MAX fallback expands to MA_UINT64_MAX.
+- MA_UINT64_MAX is a typed C expression containing casts to ma_uint64.
+- The implementation later compared MA_SIZE_MAX inside #if directives:
+      #if MA_SIZE_MAX > 0xFFFFFFFF
+- C preprocessor expressions cannot parse a cast to a typedef name.
+  The fallback therefore failed before C compilation when SIZE_MAX was
+  not defined and the target used the 64-bit fallback.
+
+Change made in the independent working copy:
+- Added:
+      #if MA_SIZEOF_PTR == 8
+          #define MA_SIZE_MAX_IS_64BIT 1
+      #else
+          #define MA_SIZE_MAX_IS_64BIT 0
+      #endif
+- Replaced both:
+      #if MA_SIZE_MAX > 0xFFFFFFFF
+  with:
+      #if MA_SIZE_MAX_IS_64BIT
+- Kept the MA_SIZE_MAX definition itself unchanged. It remains available
+  as the correctly typed C expression for ordinary C calculations.
+- No behavior in the copy/zero loops was changed; only the compile-time
+  selection of the 32-bit versus 64-bit path was separated from the
+  typed size-maximum expression.
+
+Files:
+- Input batch: miniaudio_batch_s1_to_s40.h
+- Independent corrected copy:
+  miniaudio_batch_s1_to_s40_fixed_v1.h
+- Minimal diff:
+  miniaudio_batch_s1_to_s40_fixed_v1.diff
+- Working-copy paths at review time:
+  /mnt/data/miniaudio_batch_s1_to_s40_fixed_v1.h
+  /mnt/data/miniaudio_batch_s1_to_s40_fixed_v1.diff
+
+Validation performed:
+1. C23 syntax pass with normal <stdint.h>/SIZE_MAX path:
+      gcc -std=c23 -fsyntax-only -Wall -Wextra -Wpedantic
+           probe_miniaudio_size_c23_impl.c
+   Result: exit code 0.
+2. C23 syntax pass with MA_NO_STDINT, forcing the 64-bit fallback:
+      gcc -std=c23 -fsyntax-only -Wall -Wextra -Wpedantic
+           probe_miniaudio_size_fallback_impl.c
+   Result: exit code 0.
+3. Both probes defined MINIAUDIO_IMPLEMENTATION, so the implementation
+   section containing ma_copy_memory_64() and ma_zero_memory_64() was
+   preprocessed and parsed.
+4. Both commands emitted warnings about static Resource Manager job
+   functions whose definitions are located in later source sections
+   intentionally absent from this partial S1–S40 batch. These warnings
+   are expected for this partial assembled file and do not indicate a
+   failure of REPAIR-001.
+5. No full link, complete-library build, backend test or Audio Engine
+   runtime test was performed.
+
+Portability note:
+- MA_SIZE_MAX_IS_64BIT follows the existing MA_SIZEOF_PTR architecture
+  classification. The supported compiler/ABI matrix should confirm the
+  existing assumption that size_t width follows pointer width on every
+  supported target.
+
+Status:
+- Implemented in the independent corrected working copy.
+- Not merged into the uploaded source file or any GitHub source branch.
+- README repair record appended separately.
+- This is a local working-copy correction, not a release-ready library.
+
+======================================================================
+REPAIR PRIORITY REGISTER — S1–S40
+======================================================================
+
+The priority order below is a review-based implementation order. It is
+not a claim that every issue has the same trigger probability. Confirmed
+memory-safety/lifecycle defects take precedence over extreme-input
+hardening and numerical polish.
+
+P0 — Memory ownership and direct bounds safety
+-----------------------------------------------
+
+1. DIRECTSOUND-AUDIT-002
+   Validate the native channel count and channel-map destination capacity
+   immediately after GetFormat(), before the driver-reported count can
+   be used to populate the fixed descriptor channel map.
+
+2. WINDOWS-AUDIT-002
+   Repair WinMM teardown so queued/prepared capture and playback headers
+   are returned, unprepared and safely closed before their backing memory
+   and events are released.
+
+3. CORE-AUDIT-001 / CORE-AUDIT-002
+   Widen the ma_delay sample index and complete the PCM ring-buffer
+   frame-to-byte conversion checks in acquire/commit/seek operations.
+
+4. ANDROID-AUDIT-001, APPLE-AUDIT-001, JACK-AUDIT-001,
+   LINUX-AUDIT-001/002, LINUX-AUDIT-003, POSIX-AUDIT-001/002/003/004,
+   WINDOWS-AUDIT-001/004, DIRECTSOUND-AUDIT-001/003
+   Apply checked arithmetic before the relevant allocation, byte-size
+   field assignment, pointer offset or native API call. Respect each
+   native API's narrower field limit (DWORD, SLuint32, PulseAudio uint32,
+   ALSA frame type, ssize_t, etc.).
+
+P1 — Partial initialization and asynchronous resource lifetime
+--------------------------------------------------------------
+
+1. NULL-AUDIT-001/002/004
+   Make partial event/semaphore/thread initialization unwind safely and
+   propagate synchronization failures without leaking resources or
+   waiting forever for a worker that was never signalled to exit.
+
+2. WEBAUDIO-AUDIT-001/002/003
+   Introduce an explicit asynchronous microphone acquisition state,
+   retain the MediaStream, stop tracks during teardown, and handle a
+   Promise that resolves after cancellation.
+
+3. JACK-AUDIT-002
+   Allocate both duplex replacement buffers before committing either
+   buffer or period-size field.
+
+4. ANDROID-AUDIT-003
+   Prove AAudio callback lifetime against stream close before changing
+   the pending-reroute protocol.
+
+5. WINDOWS-OPEN-006
+   Design deferred WASAPI COM teardown/reinitialization for routing
+   changes. Do not call IAudioClient::Release() directly from the
+   callback while the documented deadlock concern remains unresolved.
+
+P2 — Error propagation and recoverable backend states
+------------------------------------------------------
+
+1. WINDOWS-AUDIT-003 and WINDOWS-AUDIT-005
+   Check WinMM PrepareHeader results and WASAPI SetEventHandle/
+   GetBufferSize HRESULT values.
+
+2. DIRECTSOUND-AUDIT-004/005
+   Define recovery for DSERR_BUFFERLOST, propagate cursor failures and
+   check cleanup Unlock results without masking the primary error.
+
+3. NULL-AUDIT-002 and the backend queue/wait findings
+   Preserve actual operation and native API failures rather than
+   returning success after a failed primitive operation.
+
+4. APPLE-AUDIT-003
+   Respect the result of AVAudioSession setPreferredInput:error:.
+
+P3 — DSP numerical validity, ABI and portability consistency
+-------------------------------------------------------------
+
+1. BATCH-AUDIT-004 / DSP filter note
+   Make LPF2/HPF2 Q validation consistent with BPF2 and the other
+   second-order filters; then conduct coefficient-domain review.
+
+2. CORE-AUDIT-004
+   Add checked multiplication/addition/alignment in DSP heap-layout
+   functions, with supported channel-count rules made explicit.
+
+3. BATCH-AUDIT-008
+   Complete the MA_CPU_PAUSE compiler/architecture guard matrix.
+
+4. Atomic fields and platform structures
+   Verify size, alignment and source/ABI compatibility on all supported
+   compiler targets before treating public structure changes as stable.
+
+Suggested repair workflow:
+- Keep one logical defect or one tightly coupled function family per
+  patch/commit.
+- Compare the corrected code against both the uploaded working batch and
+  the pinned upstream source.
+- Update this README with exact location, cause, correction, compatibility
+  impact and validation result.
+- Use isolated compile/preprocessor checks and targeted unit tests as
+  appropriate. Do not run full Audio Engine tests before the agreed 1.0v
+  milestone.
+- After the current S1–S40 batch is repaired and reviewed, move to the
+  remaining source chunks, then perform the final assembly and full
+  cross-section consistency review.
+
+======================================================================
+END OF REPAIR-001 AND PRIORITY REGISTER
+======================================================================
