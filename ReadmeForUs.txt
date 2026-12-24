@@ -10190,3 +10190,327 @@ C. REVIEW PASS STATUS
 ======================================================================
 END OF INITIAL BSD / POSIX BACKEND REVIEW
 ======================================================================
+
+
+======================================================================
+WINDOWS BACKEND REVIEW — WASAPI AND WINMM (INITIAL PASS)
+======================================================================
+
+Scope:
+- Working file: miniaudio_batch_s1_to_s40.h
+- Reviewed selected WASAPI initialization/reinitialization, buffer sizing,
+  teardown, and WinMM allocation, header preparation, start/stop,
+  read/write, and teardown paths.
+- Compared the relevant WinMM code with the pinned upstream v0.11.26
+  blob. Findings identify both improvements made in the batch and
+  remaining conditions already present in the original.
+- External WinMM lifecycle statements below were checked against current
+  Microsoft Learn documentation.
+- No Windows runtime test or full library build was performed.
+- No miniaudio source code was modified.
+
+A. POSITIVE CHANGES CONFIRMED
+-----------------------------
+
+1. WinMM playback-header cleanup guard corrected
+- Local batch location: ma_device_init__winmm() error path, approximately
+  lines 24200–24215.
+- The playback cleanup branch now checks:
+      pDevice->winmm.pWAVEHDRPlayback != NULL
+- The pinned original incorrectly checked pWAVEHDRCapture in this
+  playback branch, even though it then iterated over pWAVEHDRPlayback.
+- This is a real repair: in playback-only initialization failure, the
+  original guard could skip unpreparing playback headers; in duplex mode
+  it could enter based on the capture pointer even if the playback
+  header array had not been established.
+- Assessment: correct pointer-guard repair. It does not fix the separate
+  successful-device teardown problem (see WINDOWS-AUDIT-002).
+
+2. WinMM period-count fallback
+- Local batch locations: approximately lines 24065 and 24103.
+- The batch assigns MA_DEFAULT_PERIODS when a descriptor period count is
+  zero, rather than repeating the original value in a self-assignment.
+- The public generic device initialization already normalizes
+  descriptorPlayback.periodCount and descriptorCapture.periodCount to
+  MA_DEFAULT_PERIODS before calling the backend (approximately lines
+  40850–40867).
+- Assessment: defensive and clearer backend code, but normally redundant
+  through the public initialization path. Do not count this as the only
+  protection for period counts if internal/reinitialization paths change.
+
+3. WinMM event and device-handle guards in uninitialization
+- Local batch location: ma_device_uninit__winmm(), approximately
+  lines 23956–23985.
+- The batch checks device handles and event handles against NULL before
+  closing them. The pinned original called close/CloseHandle
+  unconditionally for the relevant device types.
+- Assessment: correct defensive pointer checks. They do not make close
+  failures safe when the driver still owns queued headers.
+
+4. WinMM start/stop operation checks
+- Local locations: approximately lines 24240–24320.
+- waveInAddBuffer(), waveInStart() and waveOutWrite() results are checked
+  and translated/logged.
+- Stop calls waveInReset() and waveOutReset(), logging failure.
+- Assessment: useful runtime error handling. Partial-start rollback and
+  successful uninitialization still need a complete lifecycle protocol.
+
+5. WASAPI release paths
+- Local location: ma_device_uninit__wasapi(), approximately
+  lines 19965–20015.
+- Mapped render/capture buffers are released when present, service
+  interfaces and audio clients are released conditionally, and event
+  handles are closed conditionally.
+- The internal WASAPI initializer also has a common failure path that
+  releases interfaces it acquired.
+- Assessment: the inspected ordinary teardown and internal initialization
+  failure paths are reasonably structured. The separate routing-change
+  reinitialization leak is documented below.
+
+B. ISSUES REQUIRING CORRECTION
+------------------------------
+
+WINDOWS-AUDIT-001 — WinMM heap-size and buffer-size arithmetic can wrap
+- Local locations:
+  ma_get_period_size_in_bytes(): lines 23586–23589
+  heapSize declaration/calculation: lines 24003 and 24120–24129
+  per-period pointer offsets: lines 24154–24158 and 24184–24188
+  duplex playback-buffer base offset: approximately line 24181.
+- ma_get_period_size_in_bytes() returns ma_uint32 and multiplies
+  periodSizeInFrames by bytes-per-frame without checking the product.
+  The result is later assigned to WAVEHDR.dwBufferLength, which is a
+  32-bit DWORD field. The requested per-header byte count must therefore
+  be explicitly proven to fit that field before preparing the header.
+- heapSize itself is declared ma_uint32. It accumulates WAVEHDR array
+  sizes and audio-buffer sizes and is then passed to ma_calloc().
+  On 64-bit Windows the compound assignment can truncate a size_t
+  intermediate back to ma_uint32, limiting the allocation size to 32
+  bits. On 32-bit Windows, the size_t products also need independent
+  overflow checks.
+- The audio-buffer subexpressions:
+      periodSizeInFrames * periodCount * bytesPerFrame
+  are evaluated using ma_uint32 operands before they are added to the
+  size_t WAVEHDR expression. Those intermediate products can wrap
+  before heapSize is updated.
+- In duplex mode, the sum:
+      capturePeriodCount + playbackPeriodCount
+  is also evaluated as ma_uint32 inside the WAVEHDR offset expression.
+  It can wrap before sizeof(MA_WAVEHDR) converts the expression to
+  size_t.
+- The per-header pointer offsets:
+      periodSizeInBytes * iPeriod
+  are ma_uint32 products as well. A valid individual DWORD-sized header
+  does not guarantee that the aggregate buffer or its later header
+  offsets fit in the same type.
+- Required follow-up:
+  1. Replace the aggregate heap-size type with size_t.
+  2. Use checked addition/multiplication for each header array and each
+     capture/playback audio region before allocating.
+  3. Validate each periodSizeInFrames * bytesPerFrame product before
+     narrowing it to DWORD/WAVEHDR.dwBufferLength.
+  4. Use size_t for pointer offsets and checked region boundaries.
+  5. Validate the duplex header-count sum before multiplying by
+     sizeof(MA_WAVEHDR).
+  6. Do not let a narrowed or wrapped size reach ma_calloc(), memset,
+     or a WAVEHDR pointer.
+- Status: CONFIRMED narrow-intermediate and aggregate-size gaps.
+
+WINDOWS-AUDIT-002 — WinMM successful-device teardown does not return
+                       and unprepare all queued buffers
+- Local location: ma_device_uninit__winmm(), lines 23956–23985.
+- The generic ma_device_uninit() explicitly does not call
+  ma_device_stop() first (lines approximately 41216–41249). It sets the
+  device state to uninitialized and invokes the backend uninitialization
+  callback. Therefore the backend teardown must handle a device that
+  was still running.
+- In the current batch's capture teardown, waveInClose() is called
+  without first calling waveInReset(). The code then closes the event,
+  frees _pHeapData and clears the backend state without checking the
+  return value from waveInClose().
+- Microsoft documents that waveInClose() fails with WAVERR_STILLPLAYING
+  when buffers submitted through waveInAddBuffer() have not been returned.
+  The documented remedy is waveInReset(), which stops input and returns
+  all pending buffers marked done.
+- In the playback teardown, waveOutReset() is called before waveOutClose(),
+  which is the correct first step for queued output. However, the code
+  does not call waveOutUnprepareHeader() for the prepared headers before
+  freeing _pHeapData.
+- Microsoft documents that waveInUnprepareHeader() and
+  waveOutUnprepareHeader() must be called before freeing the buffers
+  prepared by waveInPrepareHeader()/waveOutPrepareHeader(). An
+  unprepare call fails with WAVERR_STILLPLAYING if the header is still
+  in the queue.
+- Consequence: the capture close can fail while the driver still owns
+  queued WAVEHDRs; regardless, the current code proceeds to free the
+  memory those headers reference and discards its handle. Playback also
+  frees header/data memory without explicitly unpreparing its prepared
+  headers.
+- Required follow-up:
+  1. Reset capture before closing it, even when the caller did not
+     explicitly call ma_device_stop().
+  2. Reset playback and then unprepare every prepared header on both
+     sides after the driver has returned it.
+  3. Check unprepare/close results. Do not free header or audio memory
+     while the driver can still reference it.
+  4. Close event handles only after the relevant backend operations
+     have been safely completed.
+  5. Make cleanup safe for partially initialized devices and for
+     capture-only, playback-only and duplex configurations.
+- Status: CONFIRMED lifecycle defect in the inspected uninitialization
+  path, based on the generic uninit call sequence and Microsoft's API
+  contract.
+- External references:
+  waveInClose:
+  https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveinclose
+  waveInReset:
+  https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveinreset
+  waveInUnprepareHeader:
+  https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveinunprepareheader
+  waveOutUnprepareHeader:
+  https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveoutunprepareheader
+  waveOutReset:
+  https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveoutreset
+
+WINDOWS-AUDIT-003 — WinMM PrepareHeader return values are ignored
+- Local locations:
+  capture preparation loop: approximately lines 24149–24162
+  playback preparation loop: approximately lines 24179–24192.
+- The batch calls waveInPrepareHeader() and waveOutPrepareHeader() but
+  discards each returned MA_MMRESULT. The function then returns
+  MA_SUCCESS even if a header was not prepared.
+- Later waveInAddBuffer()/waveOutWrite() requires a prepared WAVEHDR.
+  Microsoft documents WAVERR_UNPREPARED for waveOutWrite() when the
+  header has not been prepared. The corresponding input queue operation
+  also requires the prepared header state.
+- Required follow-up:
+  1. Check each prepare result immediately.
+  2. On failure, enter a cleanup path that unprepares only headers that
+     were successfully prepared, or rely on the documented harmless
+     behavior for unpreparing an unprepared header while still checking
+     the result.
+  3. Preserve the first failing result for diagnostics.
+  4. Test failure at every header index so partial preparation does not
+     leak prepared headers or leave a device half-initialized.
+- Status: CONFIRMED ignored API-result gap.
+- External reference:
+  waveOutWrite:
+  https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveoutwrite
+  waveInPrepareHeader:
+  https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveinprepareheader
+
+WINDOWS-AUDIT-004 — WASAPI buffer-duration calculations need range checks
+- Local locations:
+  requested format and nAvgBytesPerSec: lines 20219–20223
+  period duration: lines 20256–20271
+  exclusive buffer duration: lines 20274–20294
+  shared buffer duration: lines 20410–20424
+  process-loopback buffer calculation: lines 20436–20445.
+- wf.nSamplesPerSec is used as a divisor at line 20271 without an
+  explicit nonzero check. It comes from the native mix format or can be
+  replaced with the caller's requested sample rate when automatic SRC
+  is enabled. Validate the final format before calculating durations.
+- When automatic SRC is enabled, nAvgBytesPerSec is computed using
+  wf.nSamplesPerSec * wf.nBlockAlign into a DWORD field. The expression
+  is not checked against the 32-bit WAVEFORMATEX field range before
+  assignment.
+- MA_REFERENCE_TIME is ma_int64. The products:
+      periodDurationInMicroseconds * periodsOut * 10
+  at the exclusive/shared initialization sites are performed in the
+  signed reference-time type. pData->periodsOut is a caller-configurable
+  ma_uint32 and there is no general upper-bound validation before this
+  multiplication. Extreme but representable configuration values can
+  overflow signed 64-bit arithmetic before the value reaches
+  IAudioClient::Initialize().
+- In process-loopback mode, the calculation:
+      periodDurationInMicroseconds * periodsOut * sampleRateOut
+  is also performed before conversion to ma_uint32. It can overflow
+  the signed 64-bit intermediate or exceed the output frame-count range.
+- Required follow-up:
+  1. Validate sample rate, channels, block alignment and the computed
+     bytes-per-second field before using the WAVEFORMATEX structure.
+  2. Check periodDuration and periodsOut against INT64_MAX before each
+     multiply; never rely on a later WASAPI Initialize failure to detect
+     an already-overflowed expression.
+  3. Calculate process-loopback frame count with checked wide arithmetic,
+     validate the final value against UINT32_MAX, and only then narrow.
+  4. Define sensible upper bounds for caller-provided period size/count
+     consistent with supported WASAPI buffer durations.
+- Status: CONFIRMED arithmetic/range-check gap for extreme input
+  values; ordinary default device settings do not approach these limits.
+
+WINDOWS-AUDIT-005 — WASAPI SetEventHandle/GetBufferSize results ignored
+- Local locations:
+  reinitialization: lines 20624–20648
+  initial capture: lines 20730–20733
+  initial playback: lines 20826–20829.
+- The HRESULT returned by IAudioClient::SetEventHandle() is ignored.
+  The HRESULT returned by IAudioClient::GetBufferSize() is also ignored.
+  The same pattern occurs in capture, playback and the routing-change
+  reinitialization path.
+- If SetEventHandle fails, the event-driven stream may not be configured
+  as expected. If GetBufferSize fails, the stored actual buffer size
+  remains zero or stale but the initializer/reinitializer continues and
+  can report success.
+- Required follow-up: check both HRESULT values in each path. On
+  initialization failure, release the new service/client interfaces and
+  close the new event handle through the appropriate partial-init
+  cleanup. On reinitialization failure, retain a valid/known device
+  state rather than publishing zero or stale buffer metadata.
+- Status: CONFIRMED unchecked HRESULTs; the practical trigger depends on
+  the COM/audio-client state and driver behavior.
+
+C. KNOWN WASAPI LIMITATION — ROUTING-CHANGE REINITIALIZATION LEAK
+-----------------------------------------------------------------
+
+WINDOWS-OPEN-006 — Existing IAudioClient reference leak during reroute
+- Local location: ma_device_reinit__wasapi(), lines approximately
+  20545–20583.
+- The code explicitly documents a known memory leak: when routing-change
+  notification arrives, it releases the IAudioCaptureClient or
+  IAudioRenderClient service interface but sets the old
+  pAudioClientCapture/pAudioClientPlayback pointer to NULL without
+  calling IAudioClient::Release().
+- The source comment explains that releasing IAudioClient from within
+  the routing-change callback can deadlock, and suggests posting delayed
+  work to another command thread after the callback returns.
+- Assessment: this is a known upstream limitation, not an accidental
+  new regression in this working batch. Each reroute can leave a COM
+  reference outstanding. Do not simply uncomment Release() in the
+  callback: first design and prove a safe deferred teardown/reinit
+  protocol, including callback lifetime and reroute serialization.
+- Status: OPEN — architectural fix required.
+
+D. CORRECTION TO THE PREVIOUS ANDROID AUDIT
+-------------------------------------------
+
+ANDROID-AUDIT-002 clarification:
+- The batch already guards the optional AAudio buffer-capacity calculation
+  with pDescriptor->periodCount > 0 at approximately line 36247.
+- Therefore division by zero through that specific path is already
+  prevented by the outer condition. The remaining confirmed defect is
+  that the frame-count product is performed in ma_uint32 and then passed
+  to AAudio's signed 32-bit frame-count parameters without a widened
+  calculation and explicit range check.
+- This clarification supersedes the earlier wording that separately
+  instructed the code to validate periodCount before the division.
+
+E. WINDOWS REVIEW PASS STATUS
+-----------------------------
+
+- The WinMM playback-header pointer guard in the error cleanup path is
+  a verified repair compared with the pinned original.
+- The principal WinMM problems still outstanding are the aggregate
+  allocation-size arithmetic, ignored header-preparation results, and
+  incomplete uninitialization of prepared/queued buffers.
+- The generic device uninitializer intentionally does not call
+  ma_device_stop(), so each backend teardown must be independently safe
+  for a device that was still running.
+- WASAPI needs checked format/range arithmetic, checked HRESULT handling
+  for event/buffer setup, and a future safe solution for the documented
+  COM reference leak during rerouting.
+- This pass did not run a Windows runtime test, complete library build,
+  Audio Engine test, or fault-injection test of WinMM/COM failures.
+
+======================================================================
+END OF INITIAL WINDOWS BACKEND REVIEW
+======================================================================
