@@ -10815,3 +10815,420 @@ C. REVIEW PASS STATUS
 ======================================================================
 END OF INITIAL APPLE / JACK BACKEND REVIEW
 ======================================================================
+
+
+======================================================================
+WEB AUDIO, DIRECTSOUND AND NULL BACKEND REVIEW — INITIAL PASS
+======================================================================
+
+Scope:
+- Working file: miniaudio_batch_s1_to_s40.h
+- Reviewed Web Audio AudioWorklet and ScriptProcessor paths, the DirectSound
+  backend, and the Null backend's worker/event lifecycle.
+- The pinned original v0.11.26 blob was checked for representative
+  expressions. The unresolved patterns noted below are also present in
+  the original source where explicitly stated; they are not automatically
+  regressions introduced by the S1–S40 edits.
+- Browser/Emscripten and Microsoft API contracts are cited by URL below.
+- No browser, DirectSound hardware, Null backend runtime, or full library
+  tests were performed.
+- No miniaudio source code was modified.
+
+A. WEB AUDIO BACKEND
+--------------------
+
+1. Confirmed positive design observations
+- The AudioWorklet branch checks whether emscripten_create_audio_context()
+  returns a zero handle.
+- It waits for the asynchronous AudioWorklet thread/processor setup to
+  update initResult before returning from backend initialization.
+- Failure callbacks set initResult to an error and free the parameter
+  object; the outer initialization path then releases the intermediary
+  buffer and AudioContext.
+- The AudioWorklet stack allocation is intentionally retained after
+  handing it to Emscripten. Do not report this as an ordinary leak without
+  considering the Emscripten API contract: the current Emscripten
+  documentation says a Wasm AudioWorklet scope is initialized once per
+  page lifetime and has no shutdown/uninitialization mechanism.
+- The ScriptProcessor period calculator constrains its frame count to a
+  power of two between 256 and 16384.
+- Generic ma_device_init() validates user-supplied capture/playback
+  channel counts against MA_MAX_CHANNELS before calling the backend.
+  Therefore, the earlier concern that a huge user channel count alone
+  could overflow the Web Audio intermediary allocation is not retained
+  as a finding. The generic validation makes that scenario unsupported.
+
+WEBAUDIO-AUDIT-001 — getUserMedia Promise failures are reported too late
+- Local locations:
+  AudioWorklet: lines 38920–38938
+  ScriptProcessor: lines 39244–39259.
+- In the AudioWorklet branch, EM_ASM_INT initializes getUserMediaResult
+  to zero, calls navigator.mediaDevices.getUserMedia(), attaches then()
+  and catch() handlers, and returns getUserMediaResult immediately.
+- getUserMedia() returns a Promise. The then/catch handlers execute
+  asynchronously after the current JavaScript stack has returned.
+  Therefore, the C-side EM_ASM_INT return is zero before permission or
+  device acquisition has completed. Assigning -1 inside catch() cannot
+  change the already returned C value.
+- The callback then proceeds to set initResult = MA_SUCCESS. A denied
+  permission or unavailable microphone is therefore not reported as a
+  backend initialization failure by this path; it is only logged to the
+  browser console.
+- In the ScriptProcessor fallback, the getUserMedia() catch handler also
+  only logs an error. The C-side initialization proceeds to track the
+  device and return MA_SUCCESS without receiving the asynchronous error.
+- MDN documents getUserMedia() as returning a Promise which resolves to a
+  MediaStream or rejects for cases such as permission denial or missing
+  matching devices. It can also remain pending if the user does not make
+  a permission choice.
+- Required follow-up:
+  1. Model microphone acquisition as an asynchronous operation with an
+     explicit pending/success/failure state.
+  2. Notify the C side when the Promise resolves or rejects; do not
+     interpret the synchronous EM_ASM_INT return as the Promise result.
+  3. Define what the public device-init contract should be while
+     permission is pending. Avoid blocking forever when the user leaves
+     the permission prompt unanswered.
+  4. Ensure duplex/playback graph connection occurs only after successful
+     capture attachment.
+  5. Preserve the actual rejection reason for diagnostics.
+- Status: CONFIRMED asynchronous-result handling defect.
+- External reference:
+  https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia
+
+WEBAUDIO-AUDIT-002 — MediaStream tracks are not explicitly stopped on
+                       device uninitialization
+- Local locations:
+  AudioWorklet uninit: lines 38664–38690
+  ScriptProcessor uninit: lines 38691–38722
+  AudioWorklet source attachment: lines 38920–38938
+  ScriptProcessor source attachment: lines 39244–39259.
+- Both capture paths obtain a MediaStream from getUserMedia() and create
+  a MediaStreamAudioSourceNode from it.
+- The ScriptProcessor teardown disconnects device.streamNode and closes
+  the AudioContext, but it does not retain the MediaStream or call
+  stop() on its tracks.
+- The AudioWorklet path stores the source node on the raw JavaScript
+  AudioContext object as audioContext.streamNode. However, its teardown
+  retrieves the tracked device object and checks device.streamNode.
+  The tracked object instead stores the raw AudioContext in
+  device.webaudio. The worklet cleanup therefore looks for the source
+  node in a different object from the one to which initialization
+  assigned it.
+- Neither branch explicitly stops the acquired MediaStream tracks.
+  Closing an AudioContext releases context resources and stops its
+  processing/output, but the Web Audio specification says streams
+  connected to a closed context have their output ignored; that is not
+  a substitute for explicitly stopping the acquired MediaStreamTrack.
+- MDN documents MediaStreamTrack.stop() as the operation that tells the
+  user agent the track source is no longer needed by that track.
+- Required follow-up:
+  1. Retain the MediaStream object in the tracked device state.
+  2. Disconnect the source node using the same property path used during
+     initialization.
+  3. Call stop() on each acquired track during teardown.
+  4. Clear the retained stream and source-node references after teardown.
+  5. Make the same ownership rule apply to AudioWorklet and
+     ScriptProcessor.
+- Status: CONFIRMED incomplete stream ownership/teardown; whether a
+  browser indicator remains active in a particular browser is runtime
+  dependent and was not tested.
+- External references:
+  https://www.w3.org/TR/webaudio/#AudioContext
+  https://developer.mozilla.org/en-US/docs/Web/API/MediaStreamTrack/stop
+
+WEBAUDIO-AUDIT-003 — A pending getUserMedia Promise can outlive teardown
+- Local locations: Promise attachment callbacks in lines 38920–38938
+  and 39244–39259; backend teardown in lines 38664–38722.
+- The Promise callbacks close over the AudioContext/device JavaScript
+  objects. The device teardown can close or clear those objects before
+  the user makes a permission choice.
+- If the Promise later resolves, the callback may attempt to create or
+  connect a source node against an already closed or cleared context.
+  The catch handler logs the failure but does not stop the MediaStream
+  that was just acquired.
+- MDN explicitly notes that getUserMedia() may remain pending indefinitely
+  when the user ignores the permission prompt. This means the gap between
+  initiating acquisition and receiving the Promise result is not bounded
+  by the API.
+- Required follow-up:
+  1. Add a cancellation/teardown state associated with the tracked device.
+  2. When a pending Promise resolves after cancellation, stop all tracks
+     immediately and do not attach the source node.
+  3. When a pending Promise rejects after cancellation, discard the stale
+     notification safely.
+  4. Avoid dereferencing device/context state after it has been cleared.
+- Status: OPEN — asynchronous teardown race; browser runtime proof and
+  the eventual state-machine design are required.
+
+B. DIRECTSOUND BACKEND
+----------------------
+
+1. Positive changes/behavior observed
+- The dynamic loader resolves DirectSoundCreate, DirectSoundEnumerateA,
+  DirectSoundCaptureCreate and DirectSoundCaptureEnumerateA, then rejects
+  backend initialization if any required pointer is missing.
+- The loader closes the DLL and clears the handle on missing symbols.
+- The inspected COM creation paths initialize output pointers to NULL,
+  check HRESULT values and release the DirectSound object when setting
+  the cooperative level fails.
+- Device uninitialization checks each COM object pointer before Release().
+- Device initialization checks most creation and format HRESULTs and
+  routes partial failures through ma_device_uninit__dsound().
+- The capture path retrieves the actual format after creating its first
+  buffer and attempts to recreate the buffer when the actual bytes-per-
+  frame imply a different frame count. This is a useful format-
+  reconciliation step; its size arithmetic and failure-state ownership
+  still need hardening.
+
+DIRECTSOUND-AUDIT-001 — Buffer-size calculations can overflow before
+                           assignment to DWORD
+- Local locations:
+  capture buffer request: lines 22614–22622
+  capture post-format recalculation: lines 22654–22662
+  playback buffer request: lines 227xx–228xx
+  repeated circular-buffer size calculations: lines 22912–23356.
+- DSCBUFFERDESC.dwBufferBytes and DSBUFFERDESC.dwBufferBytes are DWORD
+  fields. The current code calculates:
+      periodSizeInFrames * periodCount * wf.nBlockAlign
+  and:
+      periodSizeInFrames * periodCount * bytesPerFrame
+  using 32-bit operands before assigning the result to dwBufferBytes.
+- The post-GetFormat capture recreation repeats the same narrow
+  multiplication with ma_get_bytes_per_frame().
+- The DirectSound data loop repeatedly recomputes the circular buffer
+  byte size using:
+      internalPeriodSizeInFrames * internalPeriods * bytesPerFrame
+  and computes period byte counts such as:
+      internalPeriodSizeInFrames * bytesPerFrame
+      internalPeriodSizeInFrames * 2 * bytesPerFrame
+  These expressions are also evaluated with 32-bit operands before
+  assignment to DWORD variables or comparison with DWORD cursors.
+- A wrapped result can produce a different buffer size from the frame
+  configuration the code believes it has, and can invalidate circular
+  cursor calculations.
+- Required follow-up:
+  1. Calculate bytes-per-frame once and reject zero.
+  2. Widen before multiplying period frames, period count and bytes/frame.
+  3. Check the total against UINT32_MAX before storing it in DWORD.
+  4. Enforce the documented DirectSound secondary-buffer size range
+     (DSBSIZE_MIN/DSBSIZE_MAX) and the capture API's representable size.
+  5. Store the validated byte size once per stream and reuse it in the
+     data loop instead of repeating unchecked products.
+  6. Derive period byte size from the checked total and period count,
+     then validate every pointer/cursor offset against the same buffer
+     size.
+- The same principal dwBufferBytes multiplication patterns are present
+  in the pinned upstream source; these are unresolved correctness gaps
+  in the working batch, not new regressions from the present edits.
+- Status: CONFIRMED narrow-intermediate arithmetic gap.
+- External references:
+  https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ee416823(v=vs.85)
+  https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ee416820(v=vs.85)
+
+DIRECTSOUND-AUDIT-002 — Native channel count is not bounded before
+                           channel-map conversion
+- Local locations:
+  capture native format assignment and map conversion: lines 22638–22648
+  playback native format assignment and map conversion: approximately
+  lines 227xx–228xx
+  ma_channel_mask_to_channel_map__win32(): approximately lines 18022–18040.
+- After GetFormat(), the code assigns the driver's pActualFormat->nChannels
+  to the descriptor and immediately calls
+  ma_channel_mask_to_channel_map__win32().
+- The descriptor's channelMap has a fixed MA_MAX_CHANNELS capacity.
+  When the native channel mask is zero, the helper calls
+  ma_channel_map_init_standard() with channelMapCap set equal to the
+  untrusted channel count, rather than the actual destination capacity.
+  A driver-reported channel count greater than MA_MAX_CHANNELS can
+  therefore write beyond the descriptor's channelMap array before the
+  later generic ma_device_post_init() validation runs.
+- With a nonzero mask, the helper iterates at most 32 mask bits, but the
+  descriptor's channel count still needs an early supported-range check.
+- Required follow-up:
+  1. Validate native format, nonzero sample rate and
+     1 <= nChannels <= MA_MAX_CHANNELS immediately after GetFormat().
+  2. Pass ma_countof(pDescriptor->channelMap) as the actual map capacity.
+  3. Reject unsupported native channel counts before any channel-map
+     conversion or use of the descriptor.
+- Status: CONFIRMED validation-order/memory-boundary defect if a backend
+  returns a channel count beyond the library's fixed channel-map capacity.
+  The exact hardware trigger was not tested.
+
+DIRECTSOUND-AUDIT-003 — WAVEFORMATEX average-byte-rate multiplication
+                           needs a representability check
+- Local locations:
+  ma_config_to_WAVEFORMATEXTENSIBLE(): lines 22495–22545
+  capture format setup: approximately line 22608
+  playback native/fallback format setup: approximately lines 227xx–228xx.
+- nAvgBytesPerSec is a DWORD field. The code calculates
+  nBlockAlign * nSamplesPerSec without checking whether the product fits
+  in DWORD.
+- nBlockAlign is normally small because the public channel count is
+  bounded, but sampleRate is a ma_uint32 and is not bounded by the
+  early generic config checks. Very large sample rates can wrap
+  nAvgBytesPerSec before the WAVEFORMATEX is passed to DirectSound.
+- Required follow-up: validate nBlockAlign > 0 and
+  nSamplesPerSec <= UINT32_MAX / nBlockAlign before assigning
+  nAvgBytesPerSec. Apply the same rule to fallback/native format values.
+- Status: CONFIRMED field-width validation gap for extreme sample-rate
+  inputs.
+
+DIRECTSOUND-AUDIT-004 — Lost playback buffers are not restored
+- Local locations: playback Lock/error paths around lines 23027 and
+  23266; backend has a Restore wrapper around line 21882.
+- The backend defines a wrapper for IDirectSoundBuffer::Restore(), but
+  the inspected data-loop paths do not call it when Lock/Play reports
+  DSERR_BUFFERLOST. Failures are converted to a generic miniaudio result
+  and the data loop returns/fails instead of restoring the buffer and
+  repopulating valid audio data.
+- Microsoft documents DSERR_BUFFERLOST as a possible Lock/Play result
+  and documents Restore() as the method for restoring lost buffer memory;
+  restored memory contents must be written again.
+- Required follow-up: decide whether the backend should attempt Restore()
+  for recoverable lost-buffer errors, then rewrite the required silence/
+  audio region before resuming. Do not blindly retry if Restore itself
+  fails due to focus/cooperative-level constraints.
+- Status: OPEN — recovery policy and restart sequence need design.
+- External reference:
+  https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ee418075(v=vs.85)
+
+DIRECTSOUND-AUDIT-005 — Some playback cursor HRESULT failures are ignored
+- Local locations:
+  playback-only GetCurrentPosition(): approximately lines 23194–23197
+  duplex inner playback loop: approximately lines 22968–22970
+  conversion-error Unlock cleanup: approximately line 23062.
+- In the playback-only branch, a failed GetCurrentPosition() executes
+  break from the switch, not from the surrounding while loop, and leaves
+  result as MA_SUCCESS. The outer loop can immediately retry the same
+  failing operation without a delay or error propagation.
+- In the duplex inner loop, a failed playback GetCurrentPosition()
+  breaks only the inner loop; the capture processing path can continue
+  without explicitly recording the failure.
+- If the data converter fails after a playback buffer has been locked,
+  the cleanup Unlock() call's HRESULT is ignored.
+- Required follow-up:
+  1. Preserve and propagate the relevant HRESULT (or use a bounded retry
+     policy for explicitly transient results).
+  2. Prevent a tight loop on persistent GetCurrentPosition failure.
+  3. Check/log the Unlock result on the conversion-error cleanup path
+     without overwriting the primary conversion error.
+- Status: CONFIRMED error-path handling gaps in the inspected code.
+
+C. NULL BACKEND
+----------------
+
+1. Intended worker design
+- A dedicated thread waits for an operation event. Start/suspend/kill
+  requests are sent through a single-slot semaphore/event protocol, and
+  the worker signals an operation-completion event and releases the slot.
+- This design can work when all synchronization operations succeed.
+  The issues below concern failed initialization and failed primitive
+  operations.
+
+NULL-AUDIT-001 — Partial initialization leaks events/semaphore on failure
+- Local locations: ma_device_init__null(), lines 17594–17612.
+- The backend initializes operationEvent, then operationCompletionEvent,
+  then operationSemaphore, then the worker thread.
+- If operationCompletionEvent initialization fails, the already
+  initialized operationEvent is not uninitialized.
+- If semaphore initialization fails, both events remain initialized.
+- If thread creation fails, both events and the semaphore remain
+  initialized.
+- The generic ma_device_init() path that handles a failed onDeviceInit()
+  only uninitializes the generic device events/mutex. It does not call
+  the backend's onDeviceUninit() callback. The Null backend therefore
+  must clean up its own partially initialized objects before returning
+  failure.
+- Required follow-up: track which Null objects were initialized and
+  unwind them in reverse order on every failure path. Do not call
+  ma_device_uninit__null() unless the worker thread was successfully
+  created and can receive a kill operation.
+- Status: CONFIRMED partial-initialization resource leak.
+
+NULL-AUDIT-002 — Operation failures are discarded by start/stop/uninit
+- Local locations:
+  ma_device_do_operation__null(): lines 17426–17462
+  ma_device_uninit__null(): lines 17535–17550
+  ma_device_start__null(): lines 17617–17624
+  ma_device_stop__null(): lines 17627–17634.
+- ma_device_do_operation__null() waits on operationSemaphore, writes
+  the operation field, signals operationEvent and waits for the
+  completion event.
+- If operationEvent signaling fails after the semaphore wait succeeds,
+  the function returns MA_ERROR without releasing the semaphore slot.
+  Subsequent operations can then remain blocked waiting for the slot.
+- ma_device_start__null() and ma_device_stop__null() ignore the return
+  from ma_device_do_operation__null(), update isStarted as though the
+  operation succeeded, and return MA_SUCCESS.
+- ma_device_uninit__null() also ignores the result of the KILL operation
+  and proceeds to ma_thread_wait(). If the kill request was not delivered,
+  the worker may remain blocked waiting for operationEvent while the
+  caller waits for the worker to exit.
+- Required follow-up:
+  1. Propagate start/stop operation failures instead of always returning
+     MA_SUCCESS.
+  2. Repair the operation-slot protocol on signal failure without
+     introducing a race with a worker that may already have observed
+     the event.
+  3. Make uninitialization handle a failed KILL signal without blindly
+     waiting forever or destroying synchronization objects while the
+     worker may still use them.
+  4. Check and preserve the result from ma_thread_wait().
+- Status: CONFIRMED error-propagation/worker-lifecycle defect on
+  synchronization failure paths.
+
+NULL-AUDIT-003 — Capture read byte offsets use 32-bit multiplication
+- Local location: ma_device_read__null(), lines 17724–17769.
+- The code calculates:
+      totalPCMFramesProcessed * bpf
+      framesToProcess * bpf
+  where all operands are ma_uint32. The products are evaluated in
+  ma_uint32 before being passed to ma_offset_ptr() or MA_ZERO_MEMORY().
+- This can wrap even on 64-bit targets because the intermediate type
+  is still ma_uint32. A large public frameCount can therefore zero the
+  wrong byte range or compute an incorrect destination offset.
+- Required follow-up:
+  1. Validate bpf > 0.
+  2. Widen the products before multiplication.
+  3. Check frameCount <= SIZE_MAX / bpf before calculating the total
+     byte range, especially on 32-bit platforms.
+  4. Use size_t for both the destination offset and zeroing byte count.
+- Status: CONFIRMED narrow-intermediate pointer/length arithmetic gap.
+
+NULL-AUDIT-004 — Worker thread ignores operationEvent wait failure
+- Local location: ma_device_thread__null(), approximately lines
+  17366–17423.
+- The worker ignores the return value of ma_event_wait() and reads
+  pDevice->null_device.operation regardless. If the wait fails, the
+  worker can interpret a stale operation value as a new request or
+  loop without a valid signal.
+- Required follow-up: check the wait result and use a defined worker
+  shutdown/error strategy that cannot race with destruction of the
+  event or device object.
+- Status: OPEN — primitive failure handling needs a deliberate policy.
+
+D. REVIEW CORRECTIONS AND SCOPE
+-------------------------------
+
+- The generic device initializer rejects user-provided channel counts
+  greater than MA_MAX_CHANNELS before calling any backend. The Web Audio
+  allocation/cast concern based solely on a huge caller channel count
+  is therefore removed from this issue ledger.
+- Driver-returned format metadata is a separate boundary: DirectSound
+  receives its native channel count after backend setup and must validate
+  it before writing into the fixed-size descriptor channel map.
+- The Web Audio stack allocation retained for the AudioWorklet is
+  intentional under the Emscripten API's page-lifetime worklet-scope
+  model; it must not be "fixed" by freeing the stack while the worklet may
+  still reference it.
+- The DirectSound dwBufferBytes products and Null initialization sequence
+  checked above are also present in the pinned upstream source. They are
+  unresolved issues in the current working batch, not regressions proven
+  to have been introduced by the current edits.
+- No browser, DirectSound, Null runtime, complete miniaudio build or
+  Audio Engine integration test was performed.
+
+======================================================================
+END OF WEB AUDIO / DIRECTSOUND / NULL BACKEND REVIEW
+======================================================================
