@@ -9268,3 +9268,279 @@ that the documentation pass alone proves implementation behavior.
 ======================================================================
 END OF OPENING MANUAL COMMENT DOCUMENTATION REVIEW
 ======================================================================
+
+
+======================================================================
+MINIAUDIO SOURCE-LEVEL AUDIT — BATCH S1–S40 (INITIAL PASS)
+======================================================================
+
+Review target:
+- Working batch: miniaudio_batch_s1_to_s40.h
+- The uploaded batch is a partial, intentionally assembled working set.
+  It is NOT a complete replacement for miniaudio.h.
+- The batch currently contains selected source sections and preliminary
+  fixes. Its intentional omissions must not be reported as missing API
+  declarations or removed implementation features.
+- Pinned comparison source:
+  Miniaudio Library- Source Code/miniaudio.h
+- Version: miniaudio v0.11.26
+- Upstream revision: 877ea4a7c2601c7b0f2a44e83dfac42e6470fea6
+- Original source blob SHA:
+  b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+Review method and boundaries:
+- Reviewed selected declarations and implementation sections in the
+  uploaded S1–S40 batch against the pinned original source.
+- Findings below distinguish observed code facts from conditional risks
+  and questions that still need proof.
+- The line numbers below refer to the uploaded working batch, not to the
+  original upstream file.
+- One isolated GCC preprocessor probe was used to reproduce the
+  MA_SIZE_MAX fallback problem described below.
+- No miniaudio source code was edited during this review.
+- No complete library build, backend runtime test, or Audio Engine
+  integration/runtime test was performed.
+- This is an initial source-audit pass, not a declaration that all forty
+  parts have been fully audited.
+
+A. POSITIVE CHANGES CONFIRMED IN THIS PASS
+------------------------------------------
+
+1. MA_PRIVATE guard correction
+- Batch location: approximately line 324.
+- The local condition is now:
+      #if !defined(MA_PRIVATE)
+- The pinned original used:
+      #if !defined(MA_STATIC)
+- This corrects the guard so that the fallback definition is controlled
+  by whether MA_PRIVATE is already defined, rather than by MA_STATIC.
+- Assessment: correct and useful preprocessor fix.
+
+2. Atomic field typing
+- ma_fence.counter is changed to ma_atomic_uint32.
+- ma_async_notification_poll.signalled is changed to ma_atomic_bool32.
+- AAudio pendingReroutes is changed to ma_atomic_uint32.
+- The inspected implementation paths use the corresponding atomic
+  helper functions rather than direct scalar reads/writes.
+- Assessment: internally consistent in the inspected code.
+- Compatibility note: these are visible structure fields. External code
+  that directly accesses the old scalar fields may require source changes.
+  Confirm structure size/alignment and ABI for the supported compiler
+  matrix before treating the change as ABI-neutral.
+
+3. Biquad cache clearing
+- Batch location: approximately line 44517.
+- ma_biquad_clear_cache() now clears pR1 and pR2 for every configured
+  channel instead of only clearing channel zero.
+- Assessment: this fixes incomplete cache/state reset for multichannel
+  filters.
+
+4. Allocation-size hardening
+- ma_aligned_malloc() now validates alignment and guards the calculations
+  for extra alignment bytes and total allocation size before adding them.
+- The inspected audio-buffer and paged-audio-buffer allocation paths also
+  add bytes-per-frame and SIZE_MAX checks before allocation.
+- Assessment: useful hardening. Continue reviewing all related allocation
+  and release paths to ensure identical assumptions and allocator pairing.
+
+5. Device initialization cleanup
+- A new ma_device__cleanup_init_failure() helper consolidates cleanup for
+  failures after backend initialization has succeeded.
+- It calls backend uninitialization, tears down device synchronization
+  objects and converters, frees intermediary/input-cache allocations,
+  and clears the device structure.
+- The inspected call sites use it for post-init and later allocation or
+  worker-thread/duplex-buffer failures.
+- Assessment: promising centralization. The backend-specific partial
+  initialization and failure contracts still need a backend-by-backend
+  audit; do not yet assume every onDeviceUninit callback is safe after
+  every possible partial initialization state.
+
+B. ISSUES REQUIRING CORRECTION
+------------------------------
+
+BATCH-AUDIT-001 — MA_SIZE_MAX fallback is not usable in #if expressions
+- Batch locations: lines 123–130; preprocessor use at lines 9767 and 9787.
+- The 64-bit fallback defines MA_SIZE_MAX in terms of MA_UINT64_MAX.
+  MA_UINT64_MAX contains casts to ma_uint64.
+- The two later #if directives compare MA_SIZE_MAX as a preprocessor
+  integer expression.
+- C preprocessor expressions do not accept a typedef-name cast such as
+  (ma_uint64). The isolated GCC preprocessor probe reproduced:
+      error: missing binary operator before token "long"
+- Trigger condition: SIZE_MAX is not defined and MA_SIZEOF_PTR is 8.
+  This is therefore a conditional portability/build failure, not a
+  failure expected in every modern C23 configuration where <stdint.h>
+  supplies SIZE_MAX.
+- Required follow-up: make the preprocessor branch depend on a
+  preprocessor-safe numeric property (for example the existing
+  MA_SIZEOF_PTR distinction), while keeping the runtime size maximum
+  correctly typed. Do not place a cast-based C expression in a #if.
+- Status: CONFIRMED for the stated fallback condition.
+
+BATCH-AUDIT-002 — PCM ring-buffer byte-count arithmetic is incomplete
+- Batch locations:
+  ma_pcm_rb_acquire_read(): lines 56228–56251
+  ma_pcm_rb_commit_read(): lines 56254–56261
+  ma_pcm_rb_acquire_write(): lines 56263–56286
+  ma_pcm_rb_commit_write(): lines 56289–56296
+  ma_pcm_rb_seek_read(): lines 56298–56305
+  ma_pcm_rb_seek_write(): lines 56307–56314
+- The acquire functions now reject bytes-per-frame equal to zero and
+  store the byte count in size_t. However, they multiply after converting
+  the frame count to size_t without first proving the multiplication is
+  representable. On 32-bit size_t, that multiplication can wrap.
+- The commit and seek functions still multiply two ma_uint32 values
+  directly. The multiplication can overflow in ma_uint32 before its
+  result is passed to ma_rb_commit_* or ma_rb_seek_*.
+- An overflow can cause the ring buffer to receive a smaller byte count
+  than the frame count requested by the caller, resulting in incorrect
+  acquire/commit/seek behavior. In particular, the four commit/seek
+  paths need to avoid narrow-width multiplication.
+- Required follow-up: review all six functions as one unit. Validate
+  bytes-per-frame, check frameCount <= SIZE_MAX / bytesPerFrame before
+  multiplication, widen the operation before multiplying, and preserve
+  the API's established error conventions.
+- Status: CONFIRMED arithmetic-hardening gap. The acquire-specific
+  representability problem is conditional on 32-bit size_t; the
+  ma_uint32 commit/seek multiplication is narrow on both 32-bit and
+  64-bit targets.
+
+BATCH-AUDIT-003 — ma_log_postv still forms length + 1 as signed int
+- Batch locations: lines 10162–10209; legacy MSVC branch around
+  lines 10220–10245.
+- The new heap-size check is useful, but the subsequent call:
+      vsnprintf(pFormattedMessageHeap, length + 1, ...)
+  computes length + 1 while length is an int.
+- If the formatter reports INT_MAX, length + 1 overflows signed int
+  before conversion to the size argument type. The legacy formattedLen
+  allocation and vsprintf_s size expressions have the same pattern.
+- Required follow-up: convert the validated length to size_t first and
+  perform the addition in size_t, with a corresponding bound check.
+  Keep the older MSVC path under review rather than assuming it is
+  protected by the modern branch's check.
+- Status: CONFIRMED edge-case arithmetic defect; extremely large
+  formatted messages are required to reach it.
+
+BATCH-AUDIT-004 — LPF2 and HPF2 accept negative or NaN Q values
+- Batch locations:
+  LPF2: lines 44988–45002, with matching init/reinit checks nearby.
+  HPF2: lines 45886–45900, with matching init/reinit checks nearby.
+- These paths reject q == 0, but q < 0 and NaN both pass that condition.
+- The coefficient calculations divide by 2*q and use the resulting
+  value to construct the biquad coefficients. A negative or NaN Q can
+  therefore produce invalid or unintended filter coefficients.
+- The BPF2 path at lines 46475–46490 uses !(q > 0), which rejects both
+  negative values and NaN. LPF2 and HPF2 should use a consistent
+  positivity check, and the complete filter family should agree on
+  whether non-finite positive values are accepted.
+- Required follow-up: update all corresponding get_heap_size, init and
+  reinit validations together. Review frequency and sample-rate bounds
+  separately; this finding is specifically about Q.
+- Status: CONFIRMED validation inconsistency.
+
+BATCH-AUDIT-005 — ma_delay_init does not enforce the channel-count limit
+- Batch locations: lines 47685–47722.
+- The function now rejects zero channels and checks the resulting
+  allocation size, but does not reject channels greater than
+  MA_MAX_CHANNELS.
+- ma_get_bytes_per_frame() returns ma_uint32 and multiplies bytes per
+  sample by the supplied channel count. An extreme channel count can
+  overflow that calculation. ma_delay_process_pcm_frames() subsequently
+  uses config.channels to calculate channel offsets and iterate the
+  delay buffer, so a wrapped bytes-per-frame value can disagree with the
+  indexing requirements.
+- Required follow-up: validate the channel count against the library's
+  accepted maximum before computing bytes per frame or allocating.
+  Return the established invalid-argument result for an invalid config.
+- Status: CONFIRMED missing input-bound validation in this function.
+
+C. CONDITIONAL HARDENING AND OPEN QUESTIONS
+-------------------------------------------
+
+BATCH-AUDIT-006 — Device input-cache multiplication is checked too late
+- Batch locations: lines 39688–39704.
+- newInputCacheSizeInBytes is calculated by multiplying a ma_uint64 frame
+  count by bytes-per-frame, and only afterwards compared with MA_SIZE_MAX.
+- If the multiplication itself exceeds the ma_uint64 range, the result
+  can wrap before the comparison. The current post-multiplication check
+  would not detect that wrap.
+- The normal device sample-rate and period-size ranges may make this
+  unreachable on ordinary hardware. However, the arithmetic should be
+  made self-validating: reject zero bytes-per-frame and check the frame
+  count against MA_SIZE_MAX / bytesPerFrame before multiplying.
+- Also review the bounds of ma_calculate_frame_count_after_resampling()
+  for extreme sample-rate ratios before relying on its output.
+- Status: CONDITIONAL hardening gap; verify which input ranges the
+  surrounding device/backend contract guarantees.
+
+BATCH-AUDIT-007 — AAudio callback lifetime and reroute-counter ordering
+- Batch locations: error callback around lines 36135–36168;
+  uninitialization around lines 36508–36528;
+  reroute job completion around lines 37105–37115.
+- The callback logs through pDevice and queries AAudio stream state before
+  it increments pendingReroutes. The uninitialization path sets
+  isTearingDown and waits for pendingReroutes to reach zero before taking
+  rerouteLock and closing the streams.
+- The counter protects posted/running reroute jobs after the increment,
+  but the initial callback work before that increment is not represented
+  in the counter. This is a lifetime/synchronization question that needs
+  a proof from the backend callback/close contract; do not label it a
+  confirmed use-after-free without that proof.
+- There is also a wording question in the local comment that says closing
+  streams may cause a timeout error callback. The Android NDK r27 AAudio
+  header says the error callback is not called because of application
+  actions such as stopping or closing a stream, and that AAudio callbacks
+  are not called simultaneously from multiple threads. A timeout that
+  occurs independently of the application's close action is a different
+  case and should be described precisely.
+- External reference used for this question:
+  Android NDK r27 AAudio.h, especially the error-callback contract around
+  lines 1432–1447:
+  https://android.googlesource.com/toolchain/prebuilts/ndk/r27/+/77eba0d553f8f58557f99fa98f327eb5f46e0c8c/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include/aaudio/AAudio.h
+- Required follow-up: establish when AAudio error callbacks can still be
+  in flight relative to AAudioStream_close(), whether close synchronizes
+  callback completion, and whether the callback's first pDevice access
+  must be covered by a lifetime mechanism. Reassess the counter/lock
+  protocol using that documented contract.
+- Status: OPEN — synchronization proof required; comment wording needs
+  clarification.
+
+BATCH-AUDIT-008 — MA_CPU_PAUSE architecture/compiler coverage
+- Batch location: around line 13920.
+- The x86 branches use _mm_pause / __builtin_ia32_pause. The ARM branch
+  emits the YIELD hint for every GCC/Clang target defining __arm__ or
+  __aarch64__.
+- This is a sensible optimization on supported targets, but __arm__ alone
+  does not prove that every older ARM assembler target accepts YIELD.
+  The MSVC branch also assumes immintrin.h and _mm_pause for all x86/x64
+  compiler versions.
+- Required follow-up: define the minimum compiler and architecture
+  versions that are supported, then guard the intrinsic/assembly paths
+  accordingly. Keep a no-op or architecture-appropriate fallback where
+  the hint is unavailable.
+- Status: OPEN — compatibility matrix required; no unsupported target
+  has been compiled in this pass.
+
+D. REVIEW PASS STATUS
+---------------------
+
+- The first pass has identified several correct preliminary fixes and
+  the issues/open questions listed above.
+- The current batch remains a working repair baseline, not an approved
+  final header.
+- Do not infer that an issue is fixed merely because a nearby allocation,
+  zero-value or null-pointer check was added; validate the complete
+  arithmetic and lifecycle path.
+- Continue reviewing by functional family. Keep fixes separate from
+  refactoring, and keep each issue tied to the pinned v0.11.26 source.
+- The next review pass should continue the platform backends and the
+  remaining modified memory/conversion paths, then reconcile the full
+  issue ledger before making source edits.
+- Per the project testing policy, this pass did not perform full Audio
+  Engine tests. Structural/source checks and isolated compiler probes
+  remain separate from the later engine test milestone.
+
+======================================================================
+END OF INITIAL S1–S40 SOURCE-LEVEL AUDIT PASS
+======================================================================
