@@ -11686,3 +11686,156 @@ Suggested repair workflow:
 ======================================================================
 END OF REPAIR-001 AND PRIORITY REGISTER
 ======================================================================
+
+
+======================================================================
+REPAIR LOG — CORE-AUDIT-002: PCM RING-BUFFER FRAME/BYTE CONVERSION
+======================================================================
+
+REPAIR-002 — Centralize checked frame-to-byte conversion for PCM RB
+-------------------------------------------------------------------
+
+Problem:
+- The PCM ring-buffer public API accepts frame counts as ma_uint32.
+- The underlying generic ring buffer API accepts byte counts as size_t.
+- acquire_read/acquire_write converted frame counts to bytes using
+  size_t, but did not first check whether the multiplication fit size_t.
+  On 32-bit size_t this could wrap before the generic ring-buffer API
+  received it.
+- commit_read/commit_write/seek_read/seek_write multiplied ma_uint32
+  frame counts by ma_uint32 bytes-per-frame. This multiplication could
+  overflow in ma_uint32 even on 64-bit systems, before the resulting
+  value reached the size_t-based generic ring-buffer function.
+- The generic ring buffer encodes its byte offset and loop flag in a
+  ma_uint32. Its initialized subbuffer is limited to approximately 2 GB.
+  Its commit/seek functions validate the requested byte count against
+  the current subbuffer boundary, but they cannot detect a product that
+  already wrapped to a smaller byte count in the PCM wrapper.
+
+Change made in the independent working copy:
+- Added the internal helper:
+      ma_pcm_rb_get_size_in_bytes()
+- The helper:
+  1. Rejects null ring-buffer/output pointers.
+  2. Retrieves bytes-per-frame and rejects zero.
+  3. Converts the frame count to size_t and verifies that the value
+     survived the conversion.
+  4. Checks frameCount <= SIZE_MAX / bytesPerFrame using
+     (size_t)-1, avoiding a narrow intermediate multiplication.
+  5. Returns MA_TOO_BIG if the frame count cannot be represented or
+     the multiplication would overflow size_t.
+  6. Writes the output byte count only after all checks succeed.
+- All six PCM ring-buffer operations now call this helper before
+  forwarding the byte count to the generic ma_rb_* API:
+      ma_pcm_rb_acquire_read()
+      ma_pcm_rb_commit_read()
+      ma_pcm_rb_acquire_write()
+      ma_pcm_rb_commit_write()
+      ma_pcm_rb_seek_read()
+      ma_pcm_rb_seek_write()
+- The acquire functions retain the generic ring-buffer behavior: valid
+  oversized requests are clamped to currently available bytes and then
+  converted back to frames. On an unrepresentable request, the wrapper
+  returns before calling the generic ring buffer or changing the
+  caller's frame-count value.
+- The commit/seek functions pass the full checked size_t byte count to
+  ma_rb_*. If the product is representable but exceeds the ring's actual
+  capacity/current boundary, the generic ring-buffer API returns its
+  existing MA_INVALID_ARGS result. Thus arithmetic overflow and
+  insufficient ring capacity remain distinct outcomes.
+- No public function signature, structure layout, public ABI field or
+  ring-buffer capacity rule was changed.
+
+Files:
+- Input batch: miniaudio_batch_s1_to_s40.h
+- Previous corrected working copy:
+  miniaudio_batch_s1_to_s40_fixed_v1.h
+- New corrected working copy:
+  miniaudio_batch_s1_to_s40_fixed_v2.h
+- Incremental diff from v1 to v2:
+  miniaudio_batch_s1_to_s40_fixed_v2.diff
+- Full diff from the original uploaded batch through repairs 001 and 002:
+  miniaudio_batch_s1_to_s40_fixed_v2_full.diff
+- Working-copy paths at review time:
+  /mnt/data/miniaudio_batch_s1_to_s40_fixed_v2.h
+  /mnt/data/miniaudio_batch_s1_to_s40_fixed_v2.diff
+  /mnt/data/miniaudio_batch_s1_to_s40_fixed_v2_full.diff
+
+Relevant locations in fixed_v2:
+- Shared conversion helper: approximately line 56169.
+- ma_pcm_rb_acquire_read(): approximately line 56264.
+- ma_pcm_rb_commit_read(): approximately line 56287.
+- ma_pcm_rb_acquire_write(): approximately line 56304.
+- ma_pcm_rb_commit_write(): approximately line 56327.
+- ma_pcm_rb_seek_read(): approximately line 56344.
+- ma_pcm_rb_seek_write(): approximately line 56361.
+
+Validation performed:
+1. Actual x86_64 miniaudio partial-implementation test:
+   - Compiled the S1–S40 partial implementation with
+     MINIAUDIO_IMPLEMENTATION, MA_NO_DECODING, MA_NO_RESOURCE_MANAGER
+     and MA_NO_ENGINE, using function/data sections and linker garbage
+     collection to avoid linking intentionally omitted later modules.
+   - Created an actual f32 stereo, 8-frame PCM ring buffer (64 bytes).
+   - Exercised normal acquire_write, commit_write, acquire_read and
+     commit_read operations.
+   - Exercised both seek functions with normal offsets.
+   - Sent a request of 0x20000008 frames to commit/seek. With 8 bytes
+     per frame the mathematical product is 0x100000040 bytes, but a
+     32-bit multiplication wraps to 0x40 (64) bytes.
+   - Confirmed that fixed_v2 does not accept the wrapped 64-byte
+     commit/seek request. The ring buffer rejects the real, much larger
+     byte count with MA_INVALID_ARGS.
+   - Confirmed that oversized but representable acquire requests are
+     clamped by the generic ring buffer to the actual 8-frame capacity.
+   - Compiler command used C23 plus -Wall -Wextra -Wpedantic,
+     -Wconversion and -Wsign-conversion.
+   - Result: build succeeded; test process exit code 0.
+
+2. Baseline comparison against fixed_v1:
+   - Rebuilt the same runtime test against fixed_v1.
+   - The baseline returned success for the crafted commit_write request
+     because its ma_uint32 product wrapped to exactly the 64-byte ring
+     capacity.
+   - The test stopped at the expected failure point with exit code 6.
+   - This demonstrates that REPAIR-002 closes a real narrow-intermediate
+     arithmetic bug, not just a hypothetical 32-bit size_t case.
+
+3. 32-bit compiler/link validation:
+   - Extracted the exact helper and six wrapper function bodies from
+     fixed_v2 into a freestanding 32-bit harness. The generic ma_rb
+     endpoints were stubbed only for this narrow arithmetic check.
+   - Compiled and linked with:
+       gcc -m32 -std=c23 -ffreestanding -nostdlib -fno-pie -no-pie
+           -O0 -Wall -Wextra -Wpedantic -Wconversion
+           -Wsign-conversion -Werror
+   - Result: compile and link passed with warnings treated as errors.
+   - Runtime limitation: the environment could not execute the resulting
+     i386 binary and returned an Exec format error. Therefore no 32-bit
+     runtime result is claimed. The 32-bit helper/wrapper code was
+     compiled and linked, but runtime behavior still needs validation
+     on an executable 32-bit environment or emulator.
+
+4. No complete miniaudio build, Audio Engine build, backend runtime test,
+   sanitizer run or Audio Engine integration/runtime test was performed.
+
+Status:
+- Implemented in the independent fixed_v2 working copy.
+- Runtime-tested against the actual partial implementation on x86_64.
+- The crafted baseline comparison confirmed the original wrap behavior.
+- 32-bit compile/link passed; 32-bit execution remains unverified here.
+- Not merged into the uploaded source file or any GitHub source branch.
+- README repair record appended separately.
+
+Remaining follow-up:
+- CORE-AUDIT-003 remains open: ma_pcm_rb_init_ex() and ma_delay_init()
+  still need explicit channel-count validation before using
+  ma_get_bytes_per_frame() if their APIs are intended to honor
+  MA_MAX_CHANNELS. This is a separate input-domain issue from the
+  frame-to-byte overflow fixed here.
+- CORE-AUDIT-004 remains open: the other DSP heap-layout functions need
+  checked multiply/add/alignment operations.
+
+======================================================================
+END OF REPAIR-002
+======================================================================
