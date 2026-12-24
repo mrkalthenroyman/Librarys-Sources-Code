@@ -11830,14 +11830,163 @@ Status:
 - README repair record appended separately.
 
 Remaining follow-up:
-- CORE-AUDIT-003 remains open: ma_pcm_rb_init_ex() and ma_delay_init()
-  still need explicit channel-count validation before using
-  ma_get_bytes_per_frame() if their APIs are intended to honor
-  MA_MAX_CHANNELS. This is a separate input-domain issue from the
-  frame-to-byte overflow fixed here.
+- CORE-AUDIT-003 was addressed by REPAIR-003: both ma_pcm_rb_init_ex()
+  and ma_delay_init() now reject channels outside MA_MIN_CHANNELS ..
+  MA_MAX_CHANNELS before computing bytes-per-frame or allocating memory.
+- A separate ma_delay follow-up remains: ma_delay_process_pcm_frames()
+  currently forms its sample index in ma_uint32. Review and widen that
+  index in a separate repair after confirming the intended maximum delay
+  dimensions and supported allocation limits.
 - CORE-AUDIT-004 remains open: the other DSP heap-layout functions need
   checked multiply/add/alignment operations.
 
 ======================================================================
 END OF REPAIR-002
+======================================================================
+
+
+======================================================================
+REPAIR LOG — CORE-AUDIT-003: CHANNEL-COUNT INPUT BOUNDS
+======================================================================
+
+REPAIR-003 — Enforce MA_MAX_CHANNELS before bytes-per-frame arithmetic
+---------------------------------------------------------------------
+
+Source comparison:
+- Pinned upstream: mackron/miniaudio, commit
+  877ea4a7c2601c7b0f2a44e83dfac42e6470fea6.
+- Upstream miniaudio.h blob SHA:
+  b8f61372d97c88b54b97227a5d1d60902726b8e4.
+- The source functions were fetched at the pinned commit and compared
+  with the uploaded S1–S40 working batch and fixed_v2.
+- The upstream source and the local batch both had no MA_MAX_CHANNELS
+  validation in these two initialization functions. The fixed_v2
+  arithmetic changes did not yet close this separate input-domain gap.
+
+Problem:
+- ma_get_bytes_per_frame(format, channels) is an inline helper that
+  returns ma_get_bytes_per_sample(format) * channels.
+- Both operands and the returned value are ma_uint32. Therefore the
+  multiplication can wrap before a later conversion to ma_uint64 or
+  size_t can detect anything.
+- MA_MAX_CHANNELS defaults to 254. It is configurable, but the header
+  requires it to remain between MA_MIN_CHANNELS and 255, and separately
+  reserves channel index 255 as MA_CHANNEL_INDEX_NULL.
+- ma_pcm_rb_init_ex() accepted a channels value above MA_MAX_CHANNELS
+  when its wrapped bytes-per-frame result was nonzero. It then sized the
+  generic ring buffer from that wrapped value and stored the invalid,
+  very large channel count in pRB.
+- ma_delay_init() had the same arithmetic issue. Its later ma_uint64
+  buffer-size calculation could only see the already-wrapped
+  ma_uint32 bytes-per-frame value. It could therefore allocate a small
+  buffer while retaining a much larger channel count for later delay
+  processing.
+
+Concrete reproducer:
+- Format: ma_format_f32 (4 bytes per sample).
+- channels: 0x40000001.
+- 4 * 0x40000001 mathematically equals 0x100000004, but the ma_uint32
+  result wraps to 4 bytes per frame.
+- With a one-frame buffer, fixed_v2 accepted the oversized channel count
+  in both ma_pcm_rb_init() and ma_delay_init(). The test only initialized
+  and released those objects; it did not call unsafe processing functions.
+
+Change in the independent fixed_v3 working copy:
+- ma_pcm_rb_init_ex():
+  After validating pRB and zeroing it, reject
+      channels < MA_MIN_CHANNELS || channels > MA_MAX_CHANNELS
+  with MA_INVALID_ARGS, before calling ma_get_bytes_per_frame().
+- ma_delay_init():
+  Extend its basic configuration validation to reject
+      pConfig->channels < MA_MIN_CHANNELS ||
+      pConfig->channels > MA_MAX_CHANNELS
+  together with the existing zero-delay check, before calculating the
+  buffer size or allocating pBuffer.
+- The validation uses the configured MA_MAX_CHANNELS macro, not a
+  hard-coded value of 254. A project that deliberately lowers the cap
+  continues to use its configured limit.
+- No public function signature, structure layout, ABI field or valid
+  channel-count range was changed. The two functions now consistently
+  reject out-of-range channel counts with MA_INVALID_ARGS.
+
+Files:
+- Input batch: miniaudio_batch_s1_to_s40.h
+- Previous working copy: miniaudio_batch_s1_to_s40_fixed_v2.h
+- New working copy:
+  miniaudio_batch_s1_to_s40_fixed_v3.h
+- Incremental diff from fixed_v2 to fixed_v3:
+  miniaudio_batch_s1_to_s40_fixed_v3.diff
+- Full diff from the original uploaded batch through repairs 001–003:
+  miniaudio_batch_s1_to_s40_fixed_v3_full.diff
+- Baseline reproducer against fixed_v2:
+  miniaudio_core_audit_003_baseline_repro.c
+- Regression test against fixed_v3:
+  miniaudio_core_audit_003_test.c
+- Working-copy paths at review time:
+  /mnt/data/miniaudio_batch_s1_to_s40_fixed_v3.h
+  /mnt/data/miniaudio_batch_s1_to_s40_fixed_v3.diff
+  /mnt/data/miniaudio_batch_s1_to_s40_fixed_v3_full.diff
+  /mnt/data/miniaudio_core_audit_003_baseline_repro.c
+  /mnt/data/miniaudio_core_audit_003_test.c
+
+Relevant locations in fixed_v3:
+- ma_delay_init(): approximately line 47693.
+- ma_pcm_rb_init_ex(): approximately line 56196.
+- Both checks occur before the bytes-per-frame calculation or allocation.
+
+Validation performed:
+1. Baseline reproduction against fixed_v2:
+   - Built a C23 executable from the S1–S40 partial implementation.
+   - Used channels=0x40000001 with ma_format_f32 and a one-frame
+     ring-buffer/delay configuration.
+   - Both ma_pcm_rb_init() and ma_delay_init() accepted the value.
+   - Baseline reproducer exit code: 0 (the test's expected baseline
+     acceptance was observed).
+
+2. Regression test against fixed_v3:
+   - Confirmed that MA_MAX_CHANNELS (254 by default) remains accepted
+     by both initialization functions.
+   - Confirmed that channels=0x40000001 returns MA_INVALID_ARGS in both
+     functions, and that the output objects remain zero/unallocated.
+   - Confirmed that zero channels remain rejected.
+   - C23 build completed with -Wall -Wextra -Wpedantic, -Wconversion
+     and -Wsign-conversion (using the same function/data-section and
+     linker-GC approach required by this intentionally partial batch).
+   - Runtime test exit code: 0.
+
+3. Configurable channel-cap test:
+   - Rebuilt the same regression test with MA_MAX_CHANNELS=32.
+   - The configured maximum remained accepted and the oversized input
+     was rejected.
+   - Runtime test exit code: 0.
+
+4. Scope and limitations:
+   - An AddressSanitizer/UndefinedBehaviorSanitizer build was attempted,
+     but linking the intentionally partial S1–S40 batch retained
+     references to Resource Manager job handlers whose definitions are
+     outside this batch. That sanitizer executable was not produced;
+     therefore no sanitizer result is claimed for REPAIR-003.
+   - No full miniaudio build, Audio Engine build, backend runtime test,
+     or Audio Engine integration/runtime test was performed.
+   - No 32-bit runtime result is claimed in this repair.
+
+Status:
+- Implemented and targeted-runtime-tested in the independent fixed_v3
+  working copy on x86_64.
+- Baseline comparison reproduced acceptance of the wrapped channel
+  count in fixed_v2.
+- Default and overridden MA_MAX_CHANNELS boundary tests passed.
+- Not merged into the uploaded source header or any source-code branch.
+- This README record is the only GitHub file updated by this operation.
+
+Remaining follow-up:
+- Review the ma_delay_process_pcm_frames() sample-index type and its
+  maximum supported dimensions as a separate repair.
+- CORE-AUDIT-004 remains open: check multiplication, addition and
+  alignment in DSP heap-layout calculations.
+- Continue the agreed source-only/targeted-validation workflow. Full
+  Audio Engine tests remain deferred until the agreed 1.0v milestone.
+
+======================================================================
+END OF REPAIR-003
 ======================================================================
