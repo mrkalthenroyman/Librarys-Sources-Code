@@ -9794,3 +9794,180 @@ D. ANDROID REVIEW PASS STATUS
 ======================================================================
 END OF INITIAL ANDROID BACKEND REVIEW
 ======================================================================
+
+
+======================================================================
+LINUX BACKEND REVIEW — ALSA AND PULSEAUDIO (INITIAL PASS)
+======================================================================
+
+Scope:
+- Working file: miniaudio_batch_s1_to_s40.h
+- Reviewed the batch's ALSA and PulseAudio initialization, buffer sizing,
+  poll descriptor handling and read/write result paths.
+- Compared the arithmetic patterns with the pinned upstream v0.11.26
+  source. The uncorrected arithmetic patterns described below are also
+  present in the original source; they are unresolved hardening gaps in
+  this working batch, not regressions introduced by its recent edits.
+- No Linux backend runtime test or Audio Engine integration test was run.
+- No miniaudio source code was modified.
+
+A. POSITIVE CHANGES / CORRECT BEHAVIOR OBSERVED
+-----------------------------------------------
+
+1. PulseAudio period-count normalization
+- Local location: ma_device__pa_buffer_attr_new(), lines 28237–28249.
+- The batch now changes a zero periods argument to 1 before calculating
+  maxlength and dividing to compute tlength and fragsize.
+- The pinned original function did not contain this guard and divided
+  attr.maxlength by periods directly.
+- Assessment: correct protection against division by zero for this
+  helper. This does not, by itself, protect the preceding multiplication
+  from overflow (see LINUX-AUDIT-002).
+
+2. PulseAudio channel-count clamp
+- Local location: lines 28739–28742 for playback; the corresponding
+  capture path also validates its returned sample specification.
+- Playback channel count is capped at 32 before channel-map creation,
+  consistent with the comment that PulseAudio has a 32-channel maximum.
+- The actual capture/playback sample specifications are checked for
+  unknown format, zero channels and zero sample rate before use.
+- Assessment: useful validation of backend-returned format metadata.
+
+3. ALSA signed frame-result handling
+- Local locations: ma_device_read__alsa() lines 26336–26391 and
+  ma_device_write__alsa() lines 26394–26455.
+- The result variable uses ma_snd_pcm_sframes_t, preserving ALSA's
+  signed frame-count/error return type.
+- Negative results are handled before conversion to ma_uint32.
+- Assessment: correct type choice. The final narrowing to ma_uint32 is
+  consistent with the functions' requested frameCount type provided the
+  ALSA readi/writei contract returns no more frames than requested.
+  Preserve that condition if these functions are refactored.
+
+4. ALSA initialization cleanup paths
+- Local location: ma_device_init_by_type__alsa(), approximately
+  lines 25703–26138.
+- On the inspected failure paths, hardware/software parameter allocations
+  are freed and the PCM handle is closed.
+- After a successful eventfd creation, later poll-descriptor or
+  snd_pcm_prepare failures close the eventfd, free the descriptor array
+  and close the PCM handle.
+- If the capture half of a duplex initialization succeeds and playback
+  initialization subsequently fails, ma_device_uninit__alsa() is used
+  to release the already-initialized half.
+- Assessment: the inspected early-return paths are generally careful
+  about ownership. Continue checking the remaining backend error paths
+  and ensure cleanup is called only for resources that were initialized.
+
+B. ISSUES REQUIRING CORRECTION
+------------------------------
+
+LINUX-AUDIT-001 — ALSA frame-count products are evaluated as ma_uint32
+- Local locations:
+  initial buffer-size calculation: line 25907
+  fallback buffer boundary: line 25965
+  playback start threshold: line 25973
+- ma_snd_pcm_uframes_t is either ALSA's snd_pcm_uframes_t or, in the
+  runtime-linking declaration path, unsigned long.
+- In the initial buffer calculation, both multiplication operands are
+  returned/stored as ma_uint32:
+      ma_calculate_buffer_size_in_frames_from_descriptor(...) *
+      internalPeriods
+  The expression is therefore evaluated in ma_uint32 before it is
+  assigned to the potentially wider ma_snd_pcm_uframes_t variable.
+- The bufferBoundary fallback has the same issue:
+      internalPeriodSizeInFrames * internalPeriods
+- The playback start threshold also multiplies in ma_uint32:
+      internalPeriodSizeInFrames * 2
+  before conversion to ma_snd_pcm_uframes_t.
+- These can wrap on both 32-bit and 64-bit platforms because the
+  arithmetic type is determined by the operands, not the destination.
+- The internalPeriods == 0 check currently occurs after the initial
+  buffer-size multiplication and the call to
+  snd_pcm_hw_params_set_buffer_size_near(). Check the count before
+  calculating/passing the requested frame count.
+- Required follow-up:
+  1. Validate internalPeriods > 0 before calculating buffer size.
+  2. Widen at least one operand before every multiplication.
+  3. Check the result against the maximum representable
+     ma_snd_pcm_uframes_t value before assignment or API call.
+  4. Apply the same treatment to the buffer-boundary fallback and
+     start-threshold calculation.
+  5. Keep any ALSA-specific maximum and device-driver limits explicit.
+- Status: CONFIRMED narrow-intermediate arithmetic gap. The practical
+  trigger depends on unusually large period sizes/counts and backend
+  limits, but the expression itself is narrow regardless of whether
+  the destination type is wider.
+
+LINUX-AUDIT-002 — PulseAudio maxlength multiplication can wrap in uint32
+- Local location: ma_device__pa_buffer_attr_new(), lines 28237–28249.
+- ma_pa_buffer_attr fields maxlength, tlength, prebuf, minreq and fragsize
+  are all ma_uint32.
+- The batch computes:
+      periodSizeInFrames * periods * bytesPerFrame
+  where all three operands are ma_uint32. The multiplication is evaluated
+  in ma_uint32 before assignment to attr.maxlength.
+- The zero-period guard prevents division by zero, but does not prevent
+  this multiplication from wrapping to an arbitrary nonzero result.
+  The subsequent tlength and fragsize values are then derived from that
+  potentially corrupted maxlength.
+- The function is used for both capture and playback stream attributes.
+- Required follow-up:
+  1. Validate bytesPerFrame is nonzero.
+  2. Widen before multiplying periodSizeInFrames by periods.
+  3. Check the final byte count against UINT32_MAX, because the PulseAudio
+     buffer-attribute fields are 32-bit.
+  4. Define the intended policy if the requested buffer exceeds the
+     PulseAudio representation: reject with a clear error before stream
+     creation, or apply a documented safe clamp that preserves valid
+     period/tlength relationships. Do not silently accept a wrapped
+     value.
+  5. Because this helper currently returns ma_pa_buffer_attr rather than
+     ma_result, consider changing the helper contract or validating the
+     parameters in its callers before invoking it.
+- Status: CONFIRMED narrow-intermediate arithmetic gap. Triggering it
+  requires a large requested buffer, but the current expression itself
+  cannot represent the full product safely.
+
+LINUX-AUDIT-003 — ALSA poll descriptor count + 1 can overflow signed int
+- Local locations:
+  count validation and allocation: lines 26066–26078
+  final descriptor-count storage: lines 26117–26128
+  wait wrappers: lines 26326–26334.
+- snd_pcm_poll_descriptors_count() returns int. The code rejects values
+  <= 0, then evaluates pollDescriptorCount + 1 as a signed int inside
+  the allocation expression:
+      sizeof(*pPollDescriptors) * (pollDescriptorCount + 1)
+- If the backend/library returned INT_MAX, the addition would overflow
+  before the multiplication is converted to size_t.
+- The stored capture/playback counts are also int, and the wait wrappers
+  again add 1 in int arithmetic to include the wakeup descriptor.
+- Required follow-up: ensure count is strictly below INT_MAX before
+  adding one; convert to size_t before allocation-size multiplication;
+  check count-plus-one against SIZE_MAX / sizeof(*pPollDescriptors);
+  and preserve a safe representation for the total poll() count.
+- The ALSA API's practical descriptor count is expected to be small, so
+  this is a defensive boundary condition rather than evidence of a
+  likely everyday failure.
+- Status: CONDITIONAL hardening gap; preserve in the issue ledger.
+
+C. REVIEW NOTES / SCOPE
+-----------------------
+
+- The ALSA and PulseAudio arithmetic findings above also exist in the
+  pinned original source. The current batch has not yet addressed them.
+  They must not be described as regressions caused by this batch.
+- The PulseAudio periods == 0 normalization is a positive change compared
+  with the original source and should be retained.
+- The ALSA read/write functions correctly use the signed ALSA frame
+  result type and only narrow after checking for a nonnegative result.
+  Keep the relationship between the API's requested frameCount and its
+  returned frame count explicit when reviewing any future changes.
+- This pass was limited to the inspected ALSA/PulseAudio sections. It
+  does not establish that every Linux backend path is correct.
+- No ALSA/PulseAudio runtime test, complete miniaudio build or Audio
+  Engine integration test was performed.
+
+======================================================================
+END OF INITIAL LINUX BACKEND REVIEW
+======================================================================
