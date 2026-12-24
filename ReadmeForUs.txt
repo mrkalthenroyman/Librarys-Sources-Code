@@ -10514,3 +10514,304 @@ E. WINDOWS REVIEW PASS STATUS
 ======================================================================
 END OF INITIAL WINDOWS BACKEND REVIEW
 ======================================================================
+
+
+======================================================================
+APPLE / JACK BACKEND REVIEW — CORE AUDIO AND JACK
+======================================================================
+
+Scope:
+- Working file: miniaudio_batch_s1_to_s40.h
+- Reviewed the Core Audio AudioUnit initialization, AudioBufferList
+  allocation and callback buffer sizing; also reviewed the JACK client,
+  port setup, process callback and buffer-size callback.
+- Compared key JACK callback logic and the Core Audio allocation helper
+  with the pinned upstream v0.11.26 source.
+- External API contracts below were checked against Apple Developer
+  Documentation and JACK API documentation.
+- No Apple or JACK runtime test was run.
+- No miniaudio source code was modified.
+
+A. POSITIVE CHANGES CONFIRMED
+-----------------------------
+
+1. JACK capture buffer-size metadata bug corrected
+- Local location: ma_device__jack_buffer_size_callback(), approximately
+  lines 29585–29616.
+- In the capture branch, the batch now updates:
+      pDevice->capture.internalPeriodSizeInFrames = frameCount;
+- The pinned original source mistakenly updated:
+      pDevice->playback.internalPeriodSizeInFrames = frameCount;
+  while reallocating the capture intermediary buffer.
+- This was a real cross-stream state bug. Capture-only devices could
+  update playback metadata, and duplex devices could update the playback
+  period field during the capture half of the resize operation.
+- Assessment: correct targeted fix. Retain it.
+
+2. JACK dynamic symbol validation and client initialization
+- Local locations: approximately lines 29944–30020.
+- Runtime linking resolves the required JACK symbols, validates the
+  function pointers as a group, and closes/nulls the library handle if
+  a required entry point is missing.
+- The code opens a temporary client to verify that the server/library
+  combination is usable; on failure it frees the copied client name and
+  closes the runtime library.
+- The device initialization checks the return values of
+  jack_set_process_callback() and jack_set_buffer_size_callback().
+  Failure invokes backend cleanup and returns an error.
+- Assessment: good loader and callback-registration handling.
+
+3. Core Audio framework loading and cleanup
+- Local location: ma_context_init__coreaudio(), approximately
+  lines 33199–33320.
+- Runtime loading of CoreFoundation, CoreAudio and AudioUnit is checked.
+  The AudioToolbox fallback is attempted if AudioComponentFindNext is
+  unavailable from AudioUnit.
+- All resolved function pointers used by the backend are checked before
+  context initialization succeeds. On a missing symbol, the loaded
+  frameworks are closed and their handles are cleared.
+- Core Audio device initialization checks the principal AudioUnit
+  creation, property, callback registration and initialization statuses.
+  Failure paths dispose the AudioUnit and free a capture AudioBufferList
+  if it had already been allocated.
+- Assessment: solid loader validation and generally careful
+  AudioUnit/AudioBufferList cleanup on the inspected initialization
+  paths.
+
+B. ISSUES REQUIRING CORRECTION
+------------------------------
+
+APPLE-AUDIT-001 — Core Audio AudioBufferList allocation arithmetic is
+                    not overflow-safe
+- Local locations:
+  ma_allocate_AudioBufferList__coreaudio(): lines 31659–31702
+  ma_device_realloc_AudioBufferList__coreaudio(): lines 31705–31728
+  input callback buffer-byte-size assignment: approximately line 31876.
+- The helper calculates:
+      allocationSize += sizeInFrames * ma_get_bytes_per_frame(format, channels)
+  The operands are ma_uint32. The multiplication is therefore evaluated
+  as 32-bit arithmetic before it is added to size_t allocationSize.
+  This can wrap even on a 64-bit process; the fact that the destination
+  is size_t does not widen the multiplication.
+- The per-channel size is also calculated as:
+      (UInt32)(sizeInFrames * ma_get_bytes_per_sample(format))
+  The product is formed before the cast. UInt32 is 32-bit, and
+  AudioBuffer.mDataByteSize is also UInt32.
+- In the interleaved case, the expression:
+      audioBufferSizeInBytes * channels
+  is another UInt32 multiplication assigned to mDataByteSize.
+- In the deinterleaved case, the pointer offset:
+      audioBufferSizeInBytes * iBuffer
+  is formed from UInt32 operands before it is added to the pointer.
+- The capture callback independently assigns:
+      audioBufferCapInFrames * bytesPerSample * mNumberChannels
+  to mDataByteSize. That expression also needs checked widened
+  arithmetic before narrowing to UInt32.
+- Apple documents AudioBuffer.mDataByteSize as UInt32 and states that
+  its byte size and channel count must match the memory layout of mData.
+  Therefore it is not sufficient to widen the malloc size alone: every
+  mDataByteSize field must also be proven to fit UInt32.
+- Required follow-up:
+  1. Validate sizeInFrames > 0, channels > 0 and bytes-per-frame > 0
+     at runtime, not only with MA_ASSERT.
+  2. Widen operands before multiplication.
+  3. Check the total allocation size against SIZE_MAX before adding it
+     to the AudioBufferList structure size.
+  4. Check each individual AudioBuffer byte size against UINT32_MAX
+     before storing it in mDataByteSize.
+  5. Use size_t for all pointer offsets, with checked multiplication.
+  6. Apply the same checks to the dynamic reallocation path and to the
+     AudioUnitRender callback's mDataByteSize update.
+  7. Do not free/replace the old capture list until the complete new
+     allocation has been validated and allocated.
+- This helper is unchanged in the inspected portion of the pinned
+  original. The batch has not addressed these arithmetic gaps yet.
+- Status: CONFIRMED narrow-intermediate and API-field-width gaps.
+- External API references:
+  Apple AudioBuffer.mDataByteSize (UInt32):
+  https://developer.apple.com/documentation/coreaudiotypes/audiobuffer/mdatabytesize
+  Apple AudioBuffer layout and relationship between mDataByteSize,
+  mNumberChannels and mData:
+  https://developer.apple.com/documentation/coreaudiotypes/audiobuffer
+
+APPLE-AUDIT-002 — Core Audio sample-rate and frame-count conversions need
+                    explicit bounds
+- Local locations:
+  sample rate assignment: approximately lines 32615–32618
+  buffer-size selection: approximately lines 32681–32710
+  iOS IOBufferDuration conversion: approximately lines 32718–32725
+  AudioBufferList creation: approximately lines 32770–32782.
+- bestFormat.mSampleRate is a floating-point value, and the code converts
+  it to ma_uint32:
+      pData->sampleRateOut = (ma_uint32)bestFormat.mSampleRate
+  without first verifying that it is finite, positive and representable
+  by ma_uint32.
+- A non-finite, negative or out-of-range floating-point value must not be
+  converted to an integer. Validate the source value before the cast.
+- On iOS, IOBufferDuration * sampleRate is converted to ma_uint32 and
+  passed to ma_next_power_of_2(). The code does not first verify that
+  the product is finite, positive and within the supported frame-count
+  range. The resulting value should also be checked for zero or overflow
+  before it is used as MaximumFramesPerSlice or to allocate a buffer.
+- On desktop, the selected AudioObject buffer-size bounds are converted
+  from AudioValueRange floating-point values to ma_uint32 in the helper
+  that chooses the closest buffer size. Verify those values are finite,
+  ordered and representable before narrowing them.
+- Required follow-up:
+  1. Validate bestFormat.mSampleRate with an explicit finite/positive
+     check and an upper bound before integer conversion.
+  2. Validate the active AVAudioSession sample rate and IOBufferDuration
+     before multiplying or converting.
+  3. Validate the selected period size is nonzero and representable
+     before setting MaximumFramesPerSlice.
+  4. Validate Core Audio's returned buffer-size range before narrowing
+     its floating-point endpoints.
+- These values are normally supplied by the operating system or audio
+  driver; this is primarily defensive validation against invalid or
+  unexpected platform metadata. The integer-conversion rule still needs
+  to be explicit.
+- Status: CONDITIONAL range-validation gap.
+
+APPLE-AUDIT-003 — Explicit iOS input selection can fail silently
+- Local location: ma_device_init_internal__coreaudio(), approximately
+  lines 32510–32530.
+- When pDeviceID is supplied for capture, the code finds a matching
+  AVAudioSessionPortDescription and calls:
+      [AVAudioSession sharedInstance] setPreferredInput:pPortDesc error:nil
+  It then sets found = MA_TRUE without checking the BOOL result.
+- Apple's API contract says setPreferredInput:error: returns true when
+  the request succeeds and false otherwise. It also requires the audio
+  session to be active before setting a preferred input port.
+- The Core Audio context has a noAudioSessionActivate option. If the
+  session is not active, or if the requested routing change is rejected,
+  the current code can still proceed as if it selected the requested
+  device. This can produce successful device initialization on a
+  different input route than the caller requested.
+- Required follow-up:
+  1. Check the BOOL return value from setPreferredInput:error:.
+  2. Where possible, capture/log the NSError rather than passing nil.
+  3. If the request fails, return an appropriate error or clearly document
+     a fallback policy; do not mark the requested port as selected merely
+     because its UID was found in the route list.
+  4. Consider verifying currentRoute after the routing request if the
+     backend promises that a requested device ID must be honored.
+- Status: CONFIRMED unchecked routing-request result; runtime behavior
+  depends on session activation and route availability.
+- External reference:
+  Apple setPreferredInput:error: return value and active-session
+  requirement:
+  https://developer.apple.com/documentation/avfaudio/avaudiosession/setpreferredinput%28_%3A%29?language=objc
+
+JACK-AUDIT-001 — JACK intermediary buffer-size calculations can wrap
+- Local locations:
+  buffer-size callback: lines 29585–29616
+  capture initial allocation: approximately line 29778
+  playback initial allocation: approximately line 29835.
+- ma_jack_nframes_t is jack_nframes_t in the direct-linking path and
+  ma_uint32 in the runtime-linking declaration path. The frame count,
+  channels and bytes-per-sample operands are 32-bit values in the paths
+  inspected.
+- The callback calculates:
+      size_t newBufferSize =
+          frameCount * (channels * bytesPerSample);
+  Although the destination is size_t, the multiplication is evaluated
+  from the narrower operands before assignment. It can wrap before the
+  allocator receives the size.
+- The initial capture/playback allocations similarly pass:
+      periodSizeInFrames * ma_get_bytes_per_frame(format, channels)
+  where the multiplication is performed using ma_uint32 operands.
+- Required follow-up:
+  1. Reject frameCount == 0 and invalid channel/format metadata.
+  2. Calculate bytesPerFrame once and check it is nonzero.
+  3. Check frameCount <= SIZE_MAX / bytesPerFrame before multiplication.
+  4. Use the checked size for both initialization and buffer-size changes.
+  5. Validate the initial JACK-reported sample rate and buffer size before
+     publishing them in the device descriptor.
+- Status: CONFIRMED narrow-intermediate arithmetic gap.
+
+JACK-AUDIT-002 — Duplex buffer resize partially commits on allocation
+                    failure
+- Local location: ma_device__jack_buffer_size_callback(), lines
+  approximately 29585–29616.
+- In duplex mode, the callback allocates and installs the new capture
+  buffer first, frees the old capture buffer, and updates capture period
+  metadata. It then attempts to allocate the playback buffer.
+- If playback allocation fails, the callback returns MA_OUT_OF_MEMORY
+  after capture has already been replaced. The callback has therefore
+  partially changed the device's state even though the buffer-size
+  callback reports an error.
+- JACK's API says the buffer-size callback returns zero on success and
+  nonzero on error. It is called before the process callback receives the
+  changed buffer size. The process cycle is suspended during this callback,
+  and allocation is explicitly permitted there.
+- Required follow-up:
+  1. Allocate the new capture and playback buffers into temporary
+     pointers first.
+  2. If either allocation fails, free only the temporary allocations
+     and leave both current buffers and both period-size fields unchanged.
+  3. Only after all allocations succeed, replace the old buffers and
+     update the two metadata fields together.
+  4. Apply the checked byte-size calculations in JACK-AUDIT-001 to both
+     temporary allocations.
+- Status: CONFIRMED partial-state mutation on the duplex allocation-failure
+  path. The exact server-level response to a client callback error is not
+  assumed here; the local callback itself does mutate one half before
+  returning failure.
+- External JACK API references:
+  Buffer-size callback prototype, callback-thread behavior and return
+  contract:
+  https://jackaudio.org/api/types_8h.html
+  Callback registration and requirement to register before activation:
+  https://jackaudio.org/api/group__ClientCallbacks.html
+
+JACK-AUDIT-003 — Backend-reported size/rate and port count should be
+                    validated before resource setup
+- Local locations: ma_device_init__jack(), approximately
+  lines 29722–29835.
+- The initial JACK buffer size and sample rate are retrieved but not
+  explicitly rejected when zero before they are assigned to the
+  descriptors or used in buffer setup.
+- Physical port counts are accumulated into descriptor.channels and
+  port arrays are allocated/registered before the later generic
+  ma_device_post_init() validates that channels are no greater than
+  MA_MAX_CHANNELS.
+- The generic validation eventually rejects an unsupported channel
+  count and ma_device_init() invokes ma_device__cleanup_init_failure()
+  on post-init failure. Therefore this is not evidence of an unchecked
+  port-array write or a successful unsupported device; the problem is
+  that backend resources/ports and buffer calculations are performed
+  before rejecting an invalid descriptor.
+- Required follow-up:
+  1. Validate the JACK sample rate and buffer size immediately after
+     querying them.
+  2. Stop counting/allocating/registering ports once MA_MAX_CHANNELS
+     is exceeded and return a clear unsupported-channel result.
+  3. Ensure the size calculations are checked before allocating either
+     intermediary buffer.
+- Status: CONFIRMED late-validation/initialization-order issue; no
+  runtime out-of-bounds access was established in this pass.
+
+C. REVIEW PASS STATUS
+---------------------
+
+- The JACK capture-period metadata correction is a verified repair
+  relative to the pinned original.
+- JACK dynamic symbol validation and callback registration checks are
+  useful and should be retained.
+- The most important remaining issues in the inspected JACK/Core Audio
+  paths are unchecked allocation arithmetic and the JACK duplex resize
+  callback's partial update on failure.
+- Core Audio's AudioBufferList helper still needs checked arithmetic
+  for allocation size, UInt32 byte-size fields and pointer offsets.
+- Core Audio's explicit iOS input selection should not silently ignore
+  a failed setPreferredInput request.
+- The inspected Core Audio loader and AudioUnit initialization failure
+  paths include useful cleanup. This does not establish that every
+  listener/callback teardown race or every platform route-change path
+  is correct; those require separate lifecycle review.
+- No macOS/iOS build, JACK build, runtime audio test, full miniaudio build
+  or Audio Engine integration test was performed.
+
+======================================================================
+END OF INITIAL APPLE / JACK BACKEND REVIEW
+======================================================================
