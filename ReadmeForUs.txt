@@ -11756,6 +11756,8 @@ Files:
   miniaudio_batch_s1_to_s40_fixed_v2.diff
 - Full diff from the original uploaded batch through repairs 001 and 002:
   miniaudio_batch_s1_to_s40_fixed_v2_full.diff
+- Reproducible x86_64 runtime test source:
+  miniaudio_pcm_rb_repair_002_test.c
 - Working-copy paths at review time:
   /mnt/data/miniaudio_batch_s1_to_s40_fixed_v2.h
   /mnt/data/miniaudio_batch_s1_to_s40_fixed_v2.diff
