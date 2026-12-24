@@ -9971,3 +9971,222 @@ C. REVIEW NOTES / SCOPE
 ======================================================================
 END OF INITIAL LINUX BACKEND REVIEW
 ======================================================================
+
+
+======================================================================
+BSD / POSIX BACKEND REVIEW — sndio, audio4 AND OSS
+======================================================================
+
+Scope:
+- Working file: miniaudio_batch_s1_to_s40.h
+- Reviewed selected initialization, buffer-size, read/write and cleanup
+  paths in the sndio, audio4 and OSS backends.
+- Compared the read/write implementations with the pinned upstream
+  v0.11.26 source where the corresponding functions were inspected.
+- No BSD/POSIX backend runtime test was performed.
+- No miniaudio source code was edited.
+
+A. POSITIVE CHANGES CONFIRMED
+-----------------------------
+
+1. sndio read/write result and byte-count handling
+- Local locations:
+  write: lines 34174–34198
+  read: lines 34201–34225
+- The batch now uses size_t for the byte count and result returned by
+  sio_write()/sio_read(), rather than the original int result and
+  ma_uint32 frameCount * bytesPerFrame expression.
+- It also checks bytes-per-frame for zero before using it and derives the
+  reported frame count from the actual number of bytes returned.
+- The pinned original returned frameCount whenever the operation
+  succeeded, without accounting for a partial byte transfer.
+- Assessment: clear improvement. The multiplication still needs a
+  representability check on platforms where size_t is 32-bit
+  (see POSIX-AUDIT-001).
+
+2. audio4 read/write hardening
+- Local locations:
+  write: lines 35156–35180
+  read: lines 35183–35208
+- The batch changes the syscall result to ssize_t, rejects
+  bytes-per-frame equal to zero, converts the frame and byte operands to
+  size_t before multiplication, and computes returned frames from the
+  actual byte count.
+- The pinned original used int for the read/write result and passed the
+  raw ma_uint32 multiplication directly to read()/write().
+- Assessment: meaningful type and partial-I/O improvements. The
+  size_t multiplication still requires an overflow check on 32-bit
+  targets, and POSIX read/write count limits should be considered.
+
+3. OSS read/write hardening
+- Local locations:
+  write: lines 35786–35818
+  read: lines 35820–35851
+- The batch changes the result type to ssize_t, checks bytes-per-frame
+  for zero and computes the byte request using size_t operands.
+- The pinned original used int for the result and passed
+  frameCount * bytesPerFrame directly to read()/write().
+- Assessment: good improvement, with the same remaining 32-bit
+  size_t and syscall-count limits noted below.
+
+4. Duplex cleanup and invalid descriptor checks
+- sndio closes and clears the already-open capture handle if playback
+  initialization fails in duplex mode (approximately lines 34113–34120).
+- audio4 initializes both descriptors to -1 and closes/clears the
+  capture descriptor if playback initialization fails in duplex mode
+  (approximately lines 35064–35079).
+- OSS initializes both file descriptors to -1 and closes/clears the
+  capture descriptor if playback initialization fails in duplex mode
+  (approximately lines 35716–35740).
+- The shared ma_device_descriptor_is_valid() check rejects an unknown
+  format, zero channels, channels greater than MA_MAX_CHANNELS and zero
+  sample rate before post-init consumes the descriptor.
+- Assessment: useful ownership and final descriptor validation.
+  Important boundary: this shared descriptor check occurs after the
+  backend-specific setup has already calculated some buffer sizes. It
+  does not replace validation before those calculations.
+
+B. ISSUES REQUIRING CORRECTION
+------------------------------
+
+POSIX-AUDIT-001 — size_t frameCount * bytesPerFrame can still overflow
+- Local locations:
+  sndio read/write: lines 34188 and 34215
+  audio4 read/write: lines 35170 and 35197
+  OSS read/write: lines 35807 and 35841
+- The batch improves the original expression by converting each operand
+  to size_t before multiplying:
+      (size_t)frameCount * (size_t)bpf
+- This avoids the original ma_uint32 intermediate overflow on platforms
+  with a wider size_t. It does not make the expression safe when
+  SIZE_MAX is 32-bit: frameCount can still be large enough that the
+  size_t multiplication wraps.
+- Required follow-up for all six functions:
+  1. Reject bpf == 0 (already present).
+  2. Before multiplying, check frameCount <= SIZE_MAX / bpf.
+  3. Compute the byte count only after that check.
+  4. For audio4 and OSS, also account for the POSIX read()/write()
+     contract when the requested byte count exceeds SSIZE_MAX; reject
+     or split the request instead of relying on implementation-defined
+     behavior for a count above SSIZE_MAX.
+  5. Keep the partial-I/O handling and returned-frame calculation.
+- Status: CONFIRMED conditional arithmetic gap on 32-bit size_t. The
+  casts are a correct improvement over the original but do not provide
+  a complete overflow guarantee.
+
+POSIX-AUDIT-002 — sndio appbufsz multiplication can wrap
+- Local location: lines 34052–34055.
+- The batch calculates:
+      par.appbufsz = par.round * pDescriptor->periodCount;
+- In the local sndio compatibility structure, both par.round and
+  par.appbufsz are unsigned int, and periodCount is ma_uint32.
+  The product is therefore evaluated in a 32-bit unsigned integer before
+  it is assigned to appbufsz.
+- A large period size/count can wrap to a smaller appbufsz and cause the
+  device to be configured with a smaller buffer than requested.
+- After sio_getpar(), the code checks par.round for zero but does not
+  reject appbufsz == 0 or appbufsz < round before calculating:
+      internalPeriods = par.appbufsz / par.round;
+  A zero appbufsz therefore produces an internal period count of zero,
+  and a non-integral appbufsz/round ratio is silently truncated.
+- Required follow-up:
+  1. Check par.round > 0 before multiplication.
+  2. Check periodCount <= UINT_MAX / par.round before multiplication.
+  3. After sio_getpar(), require appbufsz >= round and decide whether
+     appbufsz must be an exact multiple of round.
+  4. Require the resulting internalPeriods to be nonzero.
+  5. Validate returned channels against MA_MAX_CHANNELS before calling
+     channel-map and byte-count helpers.
+- Status: CONFIRMED unsigned-width gap in requested buffer calculation;
+  returned appbufsz consistency checks remain an additional validation
+  gap.
+
+POSIX-AUDIT-003 — audio4 buffer-byte multiplication and validation order
+- Local locations:
+  new API path: lines 34908–34949
+  older API path: lines 34967–35010.
+- In both branches, the code calculates:
+      internalPeriodSizeInFrames * ma_get_bytes_per_frame(...)
+  into ma_uint32 internalPeriodSizeInBytes.
+- Both operands are effectively 32-bit, so the multiplication can wrap
+  before it is assigned. The result is then used as blocksize/round in
+  AUDIO_SETINFO or AUDIO_SETPAR.
+- The returned channel count is not consistently validated against
+  MA_MAX_CHANNELS before this calculation. The generic descriptor
+  validation rejects excessive channel counts later in ma_device_post_init(),
+  but only after this backend has already used the count in
+  ma_get_bytes_per_frame() and computed its block size.
+- In the old API path, the code also divides fdPar.round by
+  ma_get_bytes_per_frame() without a local zero check. It checks
+  internalChannels == 0, but does not cap the returned channel count
+  before calculating bytes-per-frame.
+- The new API path adds a bpf == 0 check after AUDIO_SETINFO, but this
+  check is too late to protect the earlier block-size calculation.
+- Required follow-up:
+  1. Validate internalFormat, internalChannels > 0 and
+     internalChannels <= MA_MAX_CHANNELS, and internalSampleRate > 0
+     immediately after retrieving device parameters.
+  2. Compute bpf once and reject zero before using it.
+  3. Check periodSizeInFrames <= UINT32_MAX / bpf before creating
+     internalPeriodSizeInBytes.
+  4. Validate the target audio4 blocksize field's range before ioctl.
+  5. In the old API path, validate bpf before dividing fdPar.round.
+- Status: CONFIRMED validation-order and narrow-arithmetic gaps in the
+  inspected paths. The exact maximum blocksize must be tied to each
+  supported BSD audio4 structure definition.
+
+POSIX-AUDIT-004 — OSS fragment-size and period-count packing
+- Local locations: lines 35644–35668, with returned parameter validation
+  at lines 35671–35705.
+- The batch computes:
+      periodSizeInFrames * ma_get_bytes_per_frame(...)
+  in ma_uint32 before passing it to ma_round_to_power_of_2().
+- A large product can wrap before rounding. In addition,
+  ma_round_to_power_of_2() is based on ma_next_power_of_2(); values beyond
+  the highest representable power of two can wrap the next-power result
+  to zero. The OSS fragment size should be range-checked before this
+  helper is called, rather than relying on its wrapped result.
+- OSS encodes period count and fragment-size power into one int:
+      (pConfig->periods << 16) | ossFragmentSizePower
+  The high 16 bits carry the period count. Values above 65535 cannot be
+  represented faithfully in that field; shifting a larger ma_uint32
+  silently drops high bits before the int cast.
+- The code also checks ossChannels <= 0, ossSampleRate <= 0 and
+  fragShift >= 31 only after calculating the requested byte size and
+  issuing SNDCTL_DSP_SETFRAGMENT. The descriptor validation at the
+  later post-init stage is too late to protect this arithmetic.
+- Required follow-up:
+  1. Validate the negotiated OSS format, channel count and sample rate
+     immediately after the relevant ioctl operations.
+  2. Reject channels outside the supported MA_MAX_CHANNELS range before
+     calling ma_get_bytes_per_frame().
+  3. Widen and range-check periodSizeInFrames * bpf before rounding.
+  4. Limit the rounded fragment size to a value representable by the OSS
+     fragment-power field and the accepted OSS shift range.
+  5. Validate periods <= 65535 before packing the high 16 bits, and
+     preserve the existing meaning of periods == 0 if the driver uses it
+     to select a default.
+  6. Validate the returned period count and fragment shift before
+     publishing them in the device descriptor.
+- Status: CONFIRMED narrow-intermediate and field-width gaps for large
+  values; validation order also needs correction.
+
+C. REVIEW PASS STATUS
+---------------------
+
+- The sndio, audio4 and OSS read/write functions contain real improvements
+  over the pinned original: bpf-zero guards, size_t byte calculations
+  and wider signed syscall result types.
+- These improvements should be retained, but the size_t multiplication
+  needs division-based overflow guards on 32-bit targets.
+- The sndio buffer setup, audio4 blocksize setup and OSS packed fragment
+  setup need separate widened calculations and explicit API-field range
+  checks.
+- Final descriptor validation is useful but happens after backend setup;
+  it cannot protect arithmetic performed before the backend returns.
+- No runtime test on sndio, BSD audio4 or OSS hardware was performed.
+  No complete library build or Audio Engine integration test was run.
+
+======================================================================
+END OF INITIAL BSD / POSIX BACKEND REVIEW
+======================================================================
