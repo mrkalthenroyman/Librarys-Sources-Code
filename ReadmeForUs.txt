@@ -12102,8 +12102,9 @@ Changes in the independent fixed_v2 working copy:
    - ma_pcm_rb_init_ex() validates the widened BPF before narrowing to the
      generic ring-buffer byte-size fields.
    - ma_delay_init() validates the full f32 allocation size before
-     converting it to size_t; ma_delay_process_pcm_frames() uses a size_t
-     sample index for cursor * channels.
+     converting it to size_t; ma_delay_process_pcm_frames() checks the
+     caller's input/output range and uses a size_t sample index for
+     cursor * channels.
    - These changes do not impose MA_MAX_CHANNELS on dynamic channel counts.
 
 5. Public processing entry points and generators:
@@ -12147,13 +12148,15 @@ Files:
 - Corrected independent working copy:
   miniaudio_batch_s1_to_s45_fixed_v2.c
 - SHA-256:
-  3baf2b26929d9316489a599407a2cfbed2c7d2cc5c830318eb965c57ddf552b0
+  bc63b297716159f57b9fa4b55116ac627a6732139944ef18c9ac1af7a3eafefe
 - Unified diff from the exact uploaded input:
   miniaudio_batch_s1_to_s45_fixed_v2.diff
 - Diff SHA-256:
-  cf91fb463ed60b269a5cd1a97eaf0bd5edaa48f07c92630745a5f58214fa89e8
+  7f5f4668edd9dabe3af6a9f21e5d74f1afd4c3bcff3cfae1472dec96578045c1
 - Targeted regression test:
   miniaudio_bpf_repair_test_v2.c
+- Regression test SHA-256:
+  9b36385092320dca6eaa02d5b3e4129e1c86a48fcc3bb8d43938b37d8d8660ad
 - Baseline vulnerable-behavior reproducer:
   miniaudio_bpf_repair_baseline.c
 - 32-bit freestanding compile-only harness:
