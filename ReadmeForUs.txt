@@ -14631,3 +14631,176 @@ Remaining follow-up:
 ======================================================================
 END OF REPAIR-014
 ======================================================================
+
+======================================================================
+CORE-AUDIT-013 — DATA CONVERTER / DECODER INTERMEDIARY BUFFERS
+======================================================================
+
+REPAIR-015 — Preserve partial Decoder progress and guard local buffer sizing
+------------------------------------------------------------------------
+
+Input and parent:
+- User's partial source: miniaudio_batch_s1_to_s45.c
+- Original source SHA-256:
+  64c94b25c676aa3b43ac9b27dbb0435e6a037dd731252e3f89e0f1ba5e6f7fb9
+- Parent working copy: miniaudio_batch_s1_to_s45_fixed_v12.c
+- Parent SHA-256:
+  77d18b472dd0cf1726afd3231a3bdbff5e8caa2867596e00aa199f7af5032803
+- Upstream reference: miniaudio v0.11.26, commit
+  877ea4a7c2601c7b0f2a44e83dfac42e6470fea6
+- Upstream header blob: b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+Confirmed problems reproduced against fixed_v12:
+1. Decoder heap input-cache path:
+   - A converter error after valid partial input consumption/output production
+     caused the old Decoder path to break before updating inputCacheConsumed,
+     inputCacheRemaining, total output frames and the output pointer.
+   - Data Source errors accompanied by valid frames were returned before those
+     frames could be converted.
+   - An empty source error prevented the converter from being called with zero
+     new input to drain output already buffered by the Resampler.
+2. Decoder stack-intermediary path:
+   - Partial converter progress was not consistently published before returning
+     a conversion error.
+   - Valid partial input accompanying a Data Source error was discarded.
+   - Empty-source errors stopped processing before buffered Resampler output
+     could be drained.
+3. Data Converter local stack-buffer capacity:
+   - The channels-only path divided a fixed temporary-buffer size by a
+     bytes-per-frame value without first rejecting zero.
+   - The resample/format-conversion path had the same zero-divisor risk.
+   - Targeted invalid-state tests against fixed_v12 reached SIGFPE in these
+     zero-bytes-per-frame cases.
+4. Decoder input-cache allocation:
+   - The input cache capacity byte count was changed to use checked
+     multiplication and explicit size_t representability before allocation.
+     The previous capacity formula is bounded, but the explicit checked
+     operation makes the allocation contract robust against future changes.
+
+Changes in the independent fixed_v13 working copy:
+1. Heap input-cache Decoder processing:
+   - Validate converter-consumed and converter-produced counts against the
+     supplied input cache and remaining output request.
+   - Commit valid consumed/produced progress and advance the output pointer
+     even when the converter returns an error.
+   - Process frames returned by a Data Source together with an error before
+     propagating the source error.
+   - Once the source has ended or failed, call the converter with zero new
+     input to drain already-buffered output, bounded by the remaining output
+     request and terminated on zero progress.
+   - Converter errors take precedence over a previously observed source error.
+2. Stack-intermediary Decoder processing:
+   - Validate the source's actual read count against the stack buffer capacity.
+   - Process valid partial input even if the source also reports an error.
+   - Publish partial output and cursor progress before propagating conversion
+     or source errors.
+   - Allow a zero-input converter pass to drain buffered output after an empty
+     source read, while terminating if neither input nor output progresses.
+3. Data Converter:
+   - Compute bytes-per-frame once and check for zero before dividing the
+     fixed temporary-buffer size in channels-only and resample/format paths.
+   - Invalid/corrupted converter state returns MA_INVALID_OPERATION instead
+     of invoking undefined division-by-zero behavior.
+4. Decoder cache allocation:
+   - Use ma_uint64_mul_checked() for inputCacheCap * bytesPerFrame.
+   - Reject values not representable by MA_SIZE_MAX before allocation.
+5. Compatibility decision:
+   - The old heap-cache path returns MA_AT_END together with the last four
+     valid frames in the normal terminal-read regression case. This existing
+     result behavior was preserved.
+   - The old stack-intermediary path returns MA_SUCCESS with the same four
+     frames in its corresponding test. This pre-existing heap/stack distinction
+     remains; REPAIR-015 does not attempt to normalize public result semantics.
+6. No public function signature or public structure layout changed.
+
+Files and identities:
+- Working copy: miniaudio_batch_s1_to_s45_fixed_v13.c
+- SHA-256:
+  7111b9cc4c60ca2e2a25c5be408124918b6cd7a4d34996b86fea117f0b343139
+- Incremental diff fixed_v12 -> fixed_v13:
+  miniaudio_decoder_intermediary_repair.diff
+- Incremental diff SHA-256:
+  eea1ad33efd429da2eab660afaec28790c06eb0afaf76a1fe2e97ab266016c51
+- Full diff original S1-S45 -> fixed_v13:
+  miniaudio_batch_s1_to_s45_fixed_v13_full.diff
+- Full diff SHA-256:
+  113ea461c57d623847abbbd1a62f167a69e8e591eae5e043441b9dce62970fd9
+- New regression test:
+  miniaudio_decoder_intermediary_regression_test.c
+- Regression test SHA-256:
+  99127eda9a353b5f459bbc4d3b3b0c15cd24d184e6a48e570482a1a8a034dc9e
+- Baseline reproducer using fixed_v12:
+  miniaudio_decoder_intermediary_baseline_v12.c
+- Baseline expected-failure record:
+  miniaudio_decoder_intermediary_baseline_v12.txt
+- Configuration matrix:
+  miniaudio_decoder_intermediary_config_matrix.txt
+- Sanitizer record:
+  miniaudio_decoder_intermediary_sanitizer.txt
+- Earlier suites rebuilt against fixed_v13:
+  miniaudio_decoder_intermediary_prior_suites_v13_validation.txt
+- C89 syntax check:
+  miniaudio_decoder_intermediary_c89_compile.txt
+- Strict diagnostic output and comparison:
+  miniaudio_decoder_intermediary_strict_v13.txt
+  miniaudio_decoder_intermediary_strict_comparison.txt
+- Validation report:
+  miniaudio_decoder_intermediary_validation.txt
+- SHA-256 manifest:
+  miniaudio_decoder_intermediary.sha256
+
+Validation:
+1. New targeted regression:
+   - 34 checks, zero failures.
+2. Configuration matrix:
+   - C23 default: PASS (34).
+   - MA_NO_STDINT: PASS (34).
+   - MA_MAX_CHANNELS=32: PASS (34).
+   - MA_NO_THREADING with MA_NO_DEVICE_IO: PASS (34).
+   - MA_USE_REFERENCE_CONVERSION_APIS: PASS (34).
+3. Baseline reproduction:
+   - 10 targeted progress/cache/drain cases fail against fixed_v12.
+   - The baseline then reaches SIGFPE in the zero-bytes-per-frame guard case.
+   - The expected normal heap-cache terminal status compatibility case passes
+     when checked as MA_AT_END with four valid frames.
+4. Sanitizers for the new 34-check suite:
+   - AddressSanitizer, UndefinedBehaviorSanitizer, float-cast-overflow and
+     pointer-overflow all pass with leak detection enabled; no diagnostics.
+5. Earlier suites rebuilt and run against fixed_v13:
+   - Data Source / Resampler: 2,081 checks.
+   - Decoder I/O: 6 checks.
+   - PCM pointer / Ring Buffer: 29 checks.
+   - Typed PCM conversion / interleave / deinterleave: 52 checks, one
+     documented skip.
+   - DSP processing: 62 checks.
+   - Data Converter partial-error: 21 checks.
+   - Device cache partial-error: 24 checks.
+   - Device fixed-size buffer guard: 19 checks.
+   - PulseAudio / JACK callback stubs: 23 checks.
+   - Previous-suite total: 2,317 checks, zero failures, one documented skip.
+   - Including the new suite: 2,351 checks, zero failures, one documented skip.
+   - These earlier suites were functionally re-run; they were not all re-run
+     under sanitizers in this REPAIR-015 pass.
+6. Compiler/source checks:
+   - C89 syntax-only compile: exit 0. This is not a full C89 link/build.
+   - Strict C23 syntax-only compile with -Wall, -Wextra, -Wpedantic,
+     -Wconversion and -Wsign-conversion: exit 0.
+   - Strict warning count is 41 in fixed_v12 and 41 in fixed_v13.
+   - No strict warning occurred in the modified Data Converter/Decoder function
+     ranges.
+7. Scope:
+   - S1-S45 remains a partial fragment, not the complete miniaudio.h.
+   - No full-header build, native audio backend SDK build, native hardware test,
+     codec integration test or Audio Engine integration test was performed.
+   - Full Audio Engine testing remains deferred until milestone 1.0v.
+   - The original source and upstream miniaudio were not modified.
+
+Remaining follow-up:
+- Revisit these paths after complete header assembly and verify the behavior
+  with the full translation unit.
+- Continue reviewing fixed-size local buffers in filters, effects and encoding.
+- Keep full Audio Engine integration testing deferred until milestone 1.0v.
+
+======================================================================
+END OF REPAIR-015
+======================================================================
