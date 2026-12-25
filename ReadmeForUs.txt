@@ -15086,15 +15086,15 @@ Changes in the independent fixed_v15 working copy:
 Files and identities:
 - Working copy: miniaudio_batch_s1_to_s45_fixed_v15.c
 - SHA-256:
-  b29af102219df7466ae96b01e6fb9edd8ccf184ac2b45892e6baae861b990a88
+  34b6b046508e8f76fb3583276e89e660f3f976f91c6346d60a687f842aa3b212
 - Incremental diff fixed_v14 -> fixed_v15:
   miniaudio_generation_codec_repair.diff
 - Incremental diff SHA-256:
-  fa24b6cc83422429377614f5ae276de8f48bffd832e20f8350f7c766d67641eb
+  be3878f11bd2196099f1770eba18c43d9a0174bc354f281e45aa36152fd43b10
 - Full diff original S1-S45 -> fixed_v15:
   miniaudio_batch_s1_to_s45_fixed_v15_full.diff
 - Full diff SHA-256:
-  679e76511f684795ec992a87cc7748bed00acf59acc885aeb4c19effcd9b01dc
+  9b8aa90588762135ec302017af1e0cbeabae58b68cfc99720fa477302c380c8b
 - New focused regression:
   miniaudio_generation_codec_regression_test.c
 - Test SHA-256:
