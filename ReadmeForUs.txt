@@ -14507,3 +14507,127 @@ Remaining follow-up:
 ======================================================================
 END OF REPAIR-013
 ======================================================================
+
+======================================================================
+CORE-AUDIT-012 — DEVICE FIXED-SIZE BUFFERS / PLATFORM BACKEND ERROR PATHS
+======================================================================
+
+REPAIR-014 — Validate Device I/O capacities and preserve backend errors
+------------------------------------------------------------------------
+
+Input and parent:
+- Partial input: miniaudio_batch_s1_to_s45.c
+- Original input SHA-256:
+  64c94b25c676aa3b43ac9b27dbb0435e6a037dd731252e3f89e0f1ba5e6f7fb9
+- Parent: fixed_v11
+- Parent SHA-256:
+  aea201ae500b11c87c957a3e2dcbc5d87ca6030841394bfa48cb2569d53d2ce2
+- Upstream: miniaudio v0.11.26, commit
+  877ea4a7c2601c7b0f2a44e83dfac42e6470fea6,
+  header blob b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+Findings and changes in the independent fixed_v12 copy:
+1. Added checked frame-capacity calculation for fixed-size Device I/O stack
+   buffers. It rejects zero bytes-per-frame, zero capacity and capacities
+   not representable by ma_uint32.
+2. Applied capacity checks to generic default read/write buffers, nested
+   client-format arrays, DirectSound duplex client arrays and CoreAudio
+   temporary buffers.
+3. Validated onDeviceRead/onDeviceWrite counts against requested counts,
+   and validated Device I/O converter consumed/produced counts against
+   their original capacities.
+4. Prevented a successful zero-consumed/zero-produced duplex conversion
+   loop. Failed playback reads no longer send uninitialized stack data to
+   a backend writer; the output is silenced and the error returned.
+5. Fixed an early-return hole in duplex playback: invalid cache/format
+   state now silences the requested output range before returning.
+6. Added an asynchronous device error notification carrying ma_result.
+   The new enum value is appended as 6; existing notification values
+   0..5 are unchanged. On the x86_64 host sizeof(ma_device_notification)
+   remained 16 bytes in both fixed_v11 and fixed_v12.
+7. Worker data-loop and onDeviceStop failures now reach the new error
+   notification without losing their original result.
+8. PulseAudio mainloop iteration failures now return MA_ERROR. JACK
+   returns a nonzero process result after dispatcher failure. AAudio
+   capture/playback callbacks return STOP after dispatcher failure.
+9. CoreAudio stack capacity and byte-size arithmetic received source-level
+   guards. DirectSound converter counts are bounded, and its duplex input
+   cache cursor now advances by input frames consumed, not output frames
+   produced.
+10. Error notifications may be delivered on an audio/backend callback
+    thread and may repeat while failures continue. The notification
+    callback must be real-time safe and nonblocking; applications should
+    defer recovery to a control thread.
+11. No original S1-S45 file or upstream source was modified.
+
+Files and identities:
+- Working copy: miniaudio_batch_s1_to_s45_fixed_v12.c
+- SHA-256:
+  77d18b472dd0cf1726afd3231a3bdbff5e8caa2867596e00aa199f7af5032803
+- Incremental diff fixed_v11 -> fixed_v12:
+  miniaudio_device_backend_repair.diff
+- Incremental diff SHA-256:
+  7657f0b06e2cb329372a25f8e6a8974631be496846f2e88091cadf3a3cb5b591
+- Full diff original S1-S45 -> fixed_v12:
+  miniaudio_batch_s1_to_s45_fixed_v12_full.diff
+- Full diff SHA-256:
+  3c6f235a19d5ba99f279276d60e8d47deed25539b5577826c487dcd7ce5de9fe
+- Device backend guard test:
+  miniaudio_device_backend_guard_test.c
+  SHA-256 cf630faf4d694dd40290f318b7b1a3b4f6fed12b0cb38a7777eee6f4897c4572
+- PulseAudio/JACK callback-stub test:
+  miniaudio_platform_callback_stub_test.c
+  SHA-256 f28792972f8c4231aa0ff0bd01bf8e4bc00fc0a725e8b9163a171d9de7fc4059
+- Device cache test SHA-256:
+  ac8ae12ccf0114433038508ad1afb340f83b10550dd0cca893dcfdaa8d68110a
+- Data Converter test SHA-256:
+  517f70fee12b85d61066fb3e31a21b4359919dd3c1077c59ad27b65a592c8490
+- Test logs, sanitizer logs, ABI comparison, strict-warning logs,
+  validation report and SHA-256 manifest are retained with the artifacts.
+
+Validation:
+1. New focused functional suites:
+   - Device backend guard: 19 checks, zero failures.
+   - PulseAudio/JACK stubs: 23 checks, zero failures.
+   - Device cache partial-error: 24 checks, zero failures.
+   - Data Converter partial-error: 21 checks, zero failures.
+2. Earlier groups re-run against fixed_v12:
+   - Data Source/Resampler: 2,081 checks.
+   - Decoder I/O: 6 checks.
+   - PCM pointer/Ring Buffer: 29 checks.
+   - Typed PCM entry points: 52 checks, one documented skip.
+   - DSP processing: 62 checks.
+   - Combined distinct suite counter: 2,317 checks, zero failures,
+     one documented skip.
+3. The 19-check Device backend guard suite passed C23 default,
+   MA_NO_STDINT, MA_MAX_CHANNELS=32 and
+   MA_USE_REFERENCE_CONVERSION_APIS.
+4. Four focused suites (19, 23, 24 and 21 checks) passed ASan, UBSan,
+   float-cast-overflow and pointer-overflow with leak detection. The five
+   earlier regression suites were re-run functionally, not under
+   sanitizers in this REPAIR-014 pass.
+5. Freestanding C89 syntax-only checks passed for the Device guard and
+   PulseAudio/JACK stub translation units.
+6. Strict C23 warning count fell from 48 in fixed_v11 to 45 in fixed_v12.
+   No new warning appeared in modified Device/backend processing lines.
+7. PulseAudio and JACK source branches were host-compiled and tested with
+   function stubs, not with live servers/devices.
+8. DirectSound, CoreAudio and AAudio were source-reviewed but not compiled
+   against native Windows/Apple/Android SDKs. OpenSL, WASAPI, ALSA and
+   WebAudio runtime paths were not exercised.
+9. The S1-S45 fragment is not a complete miniaudio.h. No complete-header
+   build, native hardware test, 32-bit Device I/O build, codec integration
+   test or Audio Engine integration test was performed.
+10. Full Audio Engine testing remains deferred until milestone 1.0v.
+
+Remaining follow-up:
+- Verify DirectSound, CoreAudio and AAudio with native SDK/toolchains.
+- Continue reviewing remaining converter/decoder stack intermediaries
+  and backend callback paths after full-header assembly.
+- Decide the Audio Engine adapter's error coalescing and recovery policy;
+  a generic callback error must not automatically imply blocking teardown.
+- Keep full Audio Engine testing deferred until 1.0v.
+
+======================================================================
+END OF REPAIR-014
+======================================================================
