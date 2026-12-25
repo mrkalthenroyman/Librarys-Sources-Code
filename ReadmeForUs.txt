@@ -14804,3 +14804,194 @@ Remaining follow-up:
 ======================================================================
 END OF REPAIR-015
 ======================================================================
+
+======================================================================
+CORE-AUDIT-014 — DSP FILTER / ENCODER RANGE AND CALLBACK SAFETY
+======================================================================
+
+REPAIR-016 — Guard filter frame ranges and preserve WAV encoder I/O errors
+------------------------------------------------------------------------
+
+Input and parent:
+- User's partial source: miniaudio_batch_s1_to_s45.c
+- Original SHA-256:
+  64c94b25c676aa3b43ac9b27dbb0435e6a037dd731252e3f89e0f1ba5e6f7fb9
+- Parent working copy: miniaudio_batch_s1_to_s45_fixed_v13.c
+- Parent SHA-256:
+  7111b9cc4c60ca2e2a25c5be408124918b6cd7a4d34996b86fea117f0b343139
+- Upstream: miniaudio v0.11.26, commit
+  877ea4a7c2601c7b0f2a44e83dfac42e6470fea6
+- Upstream header blob:
+  b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+Source review findings:
+1. The leaf filters Biquad, LPF1 and HPF1 walked input/output pointers for
+   frameCount*channels samples without validating the full byte range first.
+   Their state pointers also needed validation before nonzero-frame processing.
+2. The composite LPF, HPF and BPF APIs contain non-in-place paths that copy
+   and advance frame pointers directly. They do not necessarily route through
+   the leaf process functions, so leaf-only guards were insufficient.
+3. Gainer uses fixed 32-channel stack arrays only on its <=32-channel path;
+   the >32-channel fallback is a separate path. The 33-channel fallback was
+   tested and retained.
+4. Spatializer invokes channel-map, copy, silence and Gainer paths over a
+   caller-supplied frameCount. It now validates both f32 input and output
+   frame byte ranges before processing.
+5. Delay, Panner and Fader already had relevant range protections in the
+   reviewed source and were not changed in this repair.
+6. Fixed CoreAudio/Device and Data Source temporary arrays already had
+   capacity guards in the reviewed fragment. Decoder and Data Converter
+   stack intermediary guards were added in earlier repairs.
+
+Changes in the independent fixed_v14 working copy:
+1. Added complete PCM frame-range validation before pointer-walking loops in:
+   - ma_biquad_process_pcm_frames()
+   - ma_lpf1_process_pcm_frames()
+   - ma_hpf1_process_pcm_frames()
+   - ma_lpf_process_pcm_frames()
+   - ma_hpf_process_pcm_frames()
+   - ma_bpf_process_pcm_frames()
+2. The three composite filter functions validate their own ranges even when
+   the caller selects non-in-place processing and no leaf filter stage is
+   called.
+3. Filter state pointers are checked when frameCount is nonzero. Existing
+   zero-frame behavior is preserved, including calls with null filter-state
+   pointers where no frame is actually processed.
+4. ma_gainer_process_pcm_frames() validates f32 frame range before calling
+   the internal processing function.
+5. ma_spatializer_process_pcm_frames() validates f32 input and output frame
+   ranges using channelsIn and channelsOut before copy/channel-map/silence
+   processing.
+6. WAV Encoder now uses a private ma_encoder_wav_internal wrapper containing
+   the ma_dr_wav object, parent ma_encoder pointer and first callback result.
+   No field was added to the public ma_encoder structure.
+7. WAV write callback failures and seek callback failures are retained and
+   propagated through encoder initialization/write calls. Valid partial byte
+   and frame progress is preserved.
+8. Encoder callbacks that report bytes or frames greater than requested are
+   rejected with MA_INVALID_DATA.
+9. ma_encoder_write_pcm_frames() validates the requested input frame range
+   before invoking the writer and validates the backend frame count.
+10. WAV blockAlign is checked against its 16-bit RIFF field and
+    sampleRate*blockAlign is checked against the 32-bit avgBytesPerSec field.
+11. If the WAV initializer succeeds but a header write/seek callback has
+    already failed, the partially initialized WAV object and private wrapper
+    are uninitialized/freed and the callback's ma_result is returned.
+12. No public function signature or public structure layout changed.
+
+Files and identities:
+- Working copy: miniaudio_batch_s1_to_s45_fixed_v14.c
+- SHA-256:
+  c6a513bdc5fee48ddcb0570c58430fb924df14731e9a169f4e1f6a796543454b
+- Incremental diff fixed_v13 -> fixed_v14:
+  miniaudio_dsp_encoder_range_repair.diff
+- Incremental diff SHA-256:
+  df6c801be7c4871ab0aec80536a5b198ecfff753ddd86c8aebca7ec68efcbc16
+- Full diff original S1-S45 -> fixed_v14:
+  miniaudio_batch_s1_to_s45_fixed_v14_full.diff
+- Full diff SHA-256:
+  8cc906908322d06e0f9d6dfcd32deaadbafce6a9e197f1ff8192df451c8021a3
+- Targeted regression test:
+  miniaudio_dsp_encoder_range_regression_test.c
+- Test SHA-256:
+  33d683efab86ec2a25afb657483b94768c70c483803bd4684ca75b923fdf8c65
+- Encoder baseline against fixed_v13:
+  miniaudio_encoder_baseline_v13_test.c
+  miniaudio_encoder_baseline_v13.txt
+- Configuration matrix:
+  miniaudio_dsp_encoder_range_config_matrix.txt
+- Sanitizer record:
+  miniaudio_dsp_encoder_range_sanitizer.txt
+- C89 syntax check:
+  miniaudio_dsp_encoder_range_c89_compile.txt
+- Strict diagnostics and comparison:
+  miniaudio_dsp_encoder_range_strict_v13.txt
+  miniaudio_dsp_encoder_range_strict_v14_scoped.txt
+  miniaudio_dsp_encoder_range_strict_comparison.txt
+- DSP compatibility probe and results:
+  miniaudio_dsp_compatibility_probe.c
+  miniaudio_dsp_compatibility_v13.txt
+  miniaudio_dsp_compatibility_v14.txt
+- Earlier suites rebuilt against fixed_v14:
+  miniaudio_dsp_encoder_range_prior_suites_v14_validation.txt
+- Full validation report:
+  miniaudio_dsp_encoder_range_validation.txt
+- SHA-256 manifest:
+  miniaudio_dsp_encoder_range_repair.sha256
+
+Validation:
+1. New focused regression:
+   - 53 checks, zero failures.
+   - Covers leaf/composite filter overflow, no-write guarantees, in-place and
+     non-in-place paths, zero-frame state compatibility, normal composite
+     copy behavior, Spatializer input/output ranges, 33-channel Gainer
+     fallback, Encoder partial/full writes, write/seek errors, callback
+     over-reporting, input range overflow, WAV field representability and
+     header-initialization callback failure cleanup.
+2. Configuration matrix:
+   - C23 default: PASS (53).
+   - MA_NO_STDINT: PASS (53).
+   - MA_MAX_CHANNELS=32: PASS (53).
+   - MA_NO_THREADING with MA_NO_DEVICE_IO: PASS (53).
+   - MA_USE_REFERENCE_CONVERSION_APIS: PASS (53).
+3. Sanitizers for the 53-check new regression:
+   - AddressSanitizer, UndefinedBehaviorSanitizer, float-cast-overflow and
+     pointer-overflow passed with leak detection enabled.
+   - No sanitizer diagnostics.
+4. Compatibility:
+   - Normal Biquad/LPF1/HPF1/Gainer output hash is unchanged:
+     fixed_v13 = 64CA9D9E1EC294B3
+     fixed_v14 = 64CA9D9E1EC294B3
+   - Composite LPF/HPF/BPF zero-stage non-in-place copies matched input bytes.
+   - WAV adapter callback behavior was tested with dr_wav function stubs;
+     an actual WAV byte stream was not generated or externally decoded.
+5. Baseline reproduction against fixed_v13:
+   - 11 Encoder checks; six failed.
+   - Reproduced missing propagation of write/seek errors, byte-count
+     over-reporting, oversized encoder input acceptance, blockAlign overflow
+     acceptance and avgBytesPerSec overflow acceptance.
+   - The old oversized filter calls were not executed because doing so would
+     walk invalid caller memory with the unguarded implementation. Those
+     filter range gaps were established by source-path inspection.
+6. Earlier regression groups re-run functionally against fixed_v14:
+   - Decoder intermediary: 34 checks.
+   - Decoder I/O: 6 checks.
+   - Data Source / Resampler: 2,081 checks.
+   - PCM pointer / Ring Buffer: 29 checks.
+   - Typed PCM entry points: 52 checks, one documented skip.
+   - DSP processing: 62 checks.
+   - Data Converter partial-error: 21 checks.
+   - Device cache partial-error: 24 checks.
+   - Device fixed-size backend guard: 19 checks.
+   - PulseAudio / JACK callback stubs: 23 checks.
+   - Earlier suite counter: 2,351; zero failures; one documented skip.
+   - Including the new 53 checks: 2,404 total check counters; zero failures;
+     one documented skip.
+   - Earlier suites were functionally re-run; they were not all re-run under
+     sanitizers during this repair.
+7. Compiler/source checks:
+   - C89 syntax-only: PASS.
+   - Strict C23 syntax-only with -Wall -Wextra -Wpedantic -Wconversion
+     -Wsign-conversion: PASS.
+   - The warning count remains 41 in fixed_v13 and fixed_v14.
+   - No warning occurred in the modified function ranges.
+   - These are syntax/source checks, not complete-header builds.
+8. Scope:
+   - S1-S45 remains a partial fragment, not the complete upstream miniaudio.h.
+   - No full-header build, native platform SDK build, native hardware test,
+     actual WAV-file validation, codec integration or Audio Engine integration
+     test was performed.
+   - Full Audio Engine testing remains deferred until milestone 1.0v.
+   - The original source and upstream miniaudio were not modified.
+
+Remaining follow-up:
+- After assembling the complete header, run full implementation builds and
+  verify the encoder adapter against the actual dr_wav implementation.
+- Continue source review of other local buffers in encoding and optional
+  codecs not fully present in this S1-S45 fragment.
+- Keep native Windows/Apple/Android backend checks tied to their native SDKs.
+- Keep full Audio Engine testing deferred until milestone 1.0v.
+
+======================================================================
+END OF REPAIR-016
+======================================================================
