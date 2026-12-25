@@ -12131,6 +12131,9 @@ Changes in the independent fixed_v2 working copy:
    - audio(4): signed int period-byte-size bound.
    - OSS: period-byte-size bound before power-of-two rounding.
    - OpenSL ES: SLuint32 per-buffer length and size_t aggregate allocation.
+   - OpenSL ES runtime callbacks/start: validate period bytes, aggregate
+     bytes, current period index and pointer offset before Enqueue/zero/read;
+     reject invalid runtime dimensions before changing native device state.
    - Device input/intermediary cache allocations: checked multiplication
      and MA_SIZE_MAX before allocation.
    - PulseAudio buffer-attribute reference:
@@ -12148,15 +12151,20 @@ Files:
 - Corrected independent working copy:
   miniaudio_batch_s1_to_s45_fixed_v2.c
 - SHA-256:
-  bc63b297716159f57b9fa4b55116ac627a6732139944ef18c9ac1af7a3eafefe
+  11f8ba7601f9dd6897a1492f36c5393f0bb80423d5f695b5890ef6e8f3292d7c
 - Unified diff from the exact uploaded input:
   miniaudio_batch_s1_to_s45_fixed_v2.diff
 - Diff SHA-256:
-  7f5f4668edd9dabe3af6a9f21e5d74f1afd4c3bcff3cfae1472dec96578045c1
+  2b5952d27680e359e39523f0d6d805ee4fdac011a1932b8b72cca2612cd6b49b
 - Targeted regression test:
   miniaudio_bpf_repair_test_v2.c
 - Regression test SHA-256:
   9b36385092320dca6eaa02d5b3e4129e1c86a48fcc3bb8d43938b37d8d8660ad
+- Backend arithmetic guard test (exact helper bodies extracted from the
+  fixed source):
+  miniaudio_backend_size_guard_test.c
+- Backend arithmetic guard test SHA-256:
+  b5db90a3d9fc53f240bf3ccef1ff44346fb6465d8cb33504fb0de8771e716156
 - Baseline vulnerable-behavior reproducer:
   miniaudio_bpf_repair_baseline.c
 - 32-bit freestanding compile-only harness:
@@ -12186,6 +12194,19 @@ Validation performed:
      channel/data converter range checks, and panner/fader range checks.
    - Result: BPF_REPAIR_TEST=PASS.
 
+3a. Targeted native-backend arithmetic helper test:
+   - Extracted the exact ma_get_period_size_in_bytes() and
+     ma_opensl_get_buffer_sizes__checked() helper bodies from fixed_v2
+     into a standalone C23 harness.
+   - Verified normal period/aggregate sizes, a WinMM uint64 multiplication
+     overflow sentinel, OpenSL per-period SLuint32 overflow rejection,
+     zero period size and zero period count.
+   - Compiled with -Wall -Wextra -Wpedantic -Wconversion,
+     -Wsign-conversion and -Werror.
+   - Result: BACKEND_SIZE_GUARD_TEST=PASS.
+   - This tests the extracted arithmetic helpers only. It is not an
+     Android/WinMM backend build or device-runtime test.
+
 3. Configuration variants:
    - C23 with MA_NO_STDINT: PASS.
    - C23 with MA_MAX_CHANNELS=32: PASS; dynamic-channel tests still
@@ -12211,7 +12232,8 @@ Validation performed:
      produced no diagnostics in this build.
    - Backend-specific code was source-reviewed, but was not compiled
      against Windows, Apple, Android, PulseAudio, JACK, OSS or other
-     target SDKs in this environment.
+     target SDKs in this environment. The OpenSL/WinMM helper arithmetic
+     harness does not replace native SDK compilation.
    - No complete miniaudio build, no Audio Engine build, no backend device
      runtime test and no Audio Engine integration test was performed.
    - Full Audio Engine tests remain deferred until the agreed 1.0v milestone.
