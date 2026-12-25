@@ -12134,6 +12134,8 @@ Changes in the independent fixed_v2 working copy:
    - OpenSL ES runtime callbacks/start: validate period bytes, aggregate
      bytes, current period index and pointer offset before Enqueue/zero/read;
      reject invalid runtime dimensions before changing native device state.
+   - The shared OpenSL size helper is kept outside the MA_ANDROID callback
+     guard because the start helper is compiled in the common backend section.
    - Device input/intermediary cache allocations: checked multiplication
      and MA_SIZE_MAX before allocation.
    - PulseAudio buffer-attribute reference:
@@ -12151,11 +12153,11 @@ Files:
 - Corrected independent working copy:
   miniaudio_batch_s1_to_s45_fixed_v2.c
 - SHA-256:
-  11f8ba7601f9dd6897a1492f36c5393f0bb80423d5f695b5890ef6e8f3292d7c
+  ebb853cb3b449b2c0464bc368a4454402a64c7bdec70514a63f2ca0595b0005c
 - Unified diff from the exact uploaded input:
   miniaudio_batch_s1_to_s45_fixed_v2.diff
 - Diff SHA-256:
-  2b5952d27680e359e39523f0d6d805ee4fdac011a1932b8b72cca2612cd6b49b
+  a058661a6baeea6cade709831610f79b6f0f712394e06ad2e0ea07d1e47b6d16
 - Targeted regression test:
   miniaudio_bpf_repair_test_v2.c
 - Regression test SHA-256:
