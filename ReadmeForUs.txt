@@ -12272,3 +12272,211 @@ Status:
 ======================================================================
 END OF REPAIR-004
 ======================================================================
+
+
+
+======================================================================
+CORE-AUDIT-004 — CHECKED DSP / INTERNAL HEAP-LAYOUT ARITHMETIC
+======================================================================
+
+REPAIR-005 — Checked heap-layout arithmetic and Pink Noise alignment
+---------------------------------------------------------------------
+
+Input and baseline:
+- User-provided partial source:
+  miniaudio_batch_s1_to_s45.c
+- Original input SHA-256:
+  64c94b25c676aa3b43ac9b27dbb0435e6a037dd731252e3f89e0f1ba5e6f7fb9
+- Parent working copy before this repair:
+  miniaudio_batch_s1_to_s45_fixed_v2.c
+- Parent SHA-256:
+  ebb853cb3b449b2c0464bc368a4454402a64c7bdec70514a63f2ca0595b0005c
+- Pinned upstream identity remains miniaudio v0.11.26:
+  commit 877ea4a7c2601c7b0f2a44e83dfac42e6470fea6
+  upstream header blob b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+Scope:
+The audit covers in-file heap-layout calculations and the immediate use
+of their offsets in initialization. It includes slot allocator/job queue,
+DSP filters, gainer, spatializer, linear resampler, channel converter,
+data converter and noise. Delegated sizing APIs which merely forward to
+a caller-provided backend or node vtable were not rewritten as if they
+owned the delegate's layout arithmetic.
+
+Confirmed problems:
+1. Multiple layout functions accumulated array sizes with unchecked
+   multiplication and addition. Large channel/capacity/configuration
+   values could wrap size_t, producing a smaller heap requirement than
+   the corresponding initializer later uses.
+2. Several functions aligned sizes using the upstream ma_align_64(x)
+   macro. Despite its historical name, this macro aligns to 8 bytes
+   (ma_align(x, 8)); its x + 7 operation can overflow size_t.
+3. ma_data_converter_get_heap_layout() added sizes returned by child
+   converters/backends without checking whether the combined allocation
+   size was representable.
+4. Pink Noise stored a double* pointer table immediately before its
+   per-channel double arrays. On a 32-bit target with 4-byte pointers
+   and an odd channel count (for example 3), the array following the
+   pointer table began at an offset not divisible by 8. This can misalign
+   double data on 32-bit ABIs requiring 8-byte double alignment.
+
+Changes in the independent fixed_v3 working copy:
+1. Added checked heap-layout primitives:
+   - ma_heap_layout_add_size_checked()
+   - ma_heap_layout_add_array_checked()
+   - ma_heap_layout_add_array2_checked()
+   - ma_heap_layout_align_64_checked()
+   - ma_heap_layout_add_aligned_array_checked()
+   - ma_heap_layout_add_aligned_size_checked()
+   They reject multiplication/addition/alignment overflow before changing
+   the running size. The "64" in the alignment helper name follows the
+   historical ma_align_64 name; the actual alignment is 8 bytes.
+
+2. Replaced unchecked layout arithmetic in:
+   - ma_slot_allocator_get_heap_layout()
+   - ma_job_queue_get_heap_layout()
+   - ma_biquad_get_heap_layout()
+   - ma_lpf1_get_heap_layout()
+   - ma_lpf_get_heap_layout()
+   - ma_hpf1_get_heap_layout()
+   - ma_hpf_get_heap_layout()
+   - ma_bpf_get_heap_layout()
+   - ma_gainer_get_heap_layout()
+   - ma_spatializer_listener_get_heap_layout()
+   - ma_spatializer_get_heap_layout()
+   - ma_linear_resampler_get_heap_layout()
+   - ma_channel_converter_get_heap_layout()
+   - ma_data_converter_get_heap_layout()
+   - ma_noise_get_heap_layout()
+   Any failed size calculation now returns MA_TOO_BIG rather than
+   publishing a wrapped heap size.
+
+3. Data converter composition:
+   - Child channel-converter and resampler heap sizes are added using
+     checked size_t addition.
+   - A custom backend returning SIZE_MAX is no longer allowed to wrap
+     the aggregate size to zero and make the parent layout report success.
+
+4. Pink Noise:
+   - Added an internal binDataOffset to the private heap-layout structure.
+   - The pointer table size is checked, then the running offset is aligned
+     to 8 bytes before the first channel's double array.
+   - All per-channel double arrays are laid out from this aligned offset.
+   - ma_noise_init_preallocated() now uses binDataOffset when assigning
+     the per-channel bin pointers.
+   - The final heap size is checked and 8-byte aligned.
+   - No public structure, public function signature or public ABI field
+     was changed.
+
+Files:
+- Corrected independent working copy:
+  miniaudio_batch_s1_to_s45_fixed_v3.c
+- SHA-256:
+  1da792d1cfd2f9085be6c5ea152e6a763ba695ef3cf3172bd3a2d88231da4838
+- Incremental diff from fixed_v2 to fixed_v3:
+  miniaudio_batch_s1_to_s45_fixed_v3.diff
+- Incremental diff SHA-256:
+  ec98f2a3b215f365322ea762ee082507e9006c35784df57055645a51796ead35
+- Full diff from the uploaded S1-S45 source to fixed_v3:
+  miniaudio_batch_s1_to_s45_fixed_v3_full.diff
+- Full diff SHA-256:
+  4c8d6c65119ba61a7056456048e5b06fc509e509fd5dae8f2a4c3070b675cb53
+- Main targeted regression test:
+  miniaudio_core_audit_004_heap_layout_test.c
+- Main test SHA-256:
+  55ddeb357cbba843d4faba81d8c41089afb7a860483badcd97b40a6bb8129de1
+- Baseline overflow reproducer against fixed_v2:
+  miniaudio_core_audit_004_baseline_repro.c
+- Baseline reproducer SHA-256:
+  dedde7f7437230c82c72cef916436ca40bb2411f9cd75555a70631c61a734dc5
+- Normal-case baseline layout comparison against fixed_v2:
+  miniaudio_core_audit_004_baseline_normal_test.c
+- Normal-case baseline test SHA-256:
+  0f35f533fc442c5377d83646700363f9658dc2eb750298d3ee19a4b3911bb900
+- i386 freestanding compile/link harness:
+  miniaudio_core_audit_004_i386_compile.c
+- i386 harness SHA-256:
+  a31403695059d8c5f465526767318e100dd63e128baa2deb245f7530aa4d9784
+
+Validation performed:
+1. Baseline vulnerability reproduction:
+   - Built the baseline reproducer against fixed_v2.
+   - A custom resampling backend returned SIZE_MAX from onGetHeapSize.
+   - The prior data-converter layout addition/alignment overflowed and
+     returned:
+       BASELINE_RESULT=0
+       BASELINE_HEAP_SIZE=0
+   - This confirms a real success-with-zero-size result in the previous
+     working copy for the crafted backend size.
+
+2. Normal-size compatibility comparison:
+   - Built and ran a baseline test against fixed_v2 covering normal
+     filter, gainer, spatializer, resampler, channel/data converter,
+     noise, slot allocator and job queue layouts.
+   - Result: BASELINE_HEAP_LAYOUT_NORMAL_CASES=PASS.
+   - The fixed_v3 regression test independently checks the expected
+     normal aligned sizes and succeeds.
+   - This validates the tested ordinary configuration cases; it is not
+     an exhaustive proof of all possible configurations.
+
+3. Targeted C23 runtime regression:
+   - Built and ran the partial source with MINIAUDIO_IMPLEMENTATION,
+     MA_NO_DEVICE_IO, MA_NO_DECODING, MA_NO_RESOURCE_MANAGER and
+     MA_NO_ENGINE.
+   - Exercises checked add/multiply/alignment primitives, representative
+     heap layouts, dynamic DSP channel count 255, pink-noise layout and
+     initialization, and data-converter child-size overflow.
+   - Result: CORE_AUDIT_004_HEAP_LAYOUT_TEST=PASS.
+
+4. Build configuration variants:
+   - C23 standard configuration: PASS.
+   - C23 with MA_NO_STDINT: PASS.
+   - C23 with MA_MAX_CHANNELS=32: PASS.
+   - AddressSanitizer + UndefinedBehaviorSanitizer with leak detection:
+     PASS; no sanitizer diagnostics.
+
+5. 32-bit source compatibility:
+   - Extracted the exact checked layout helpers and Pink Noise heap-layout
+     function into a freestanding i386 harness.
+   - Compiled and linked with GCC -m32, C89, -Wall -Wextra -Wpedantic,
+     -Wconversion, -Wsign-conversion and -Werror.
+   - Result: compile and link passed.
+   - Execution returned Exec format error (exit 126) because the current
+     host cannot run the i386 binary. No 32-bit runtime pass is claimed.
+
+6. Warnings and scope:
+   - The main C23 partial-source test build emitted 50 warnings in
+     pre-existing/unmodified source lines. They include sign conversions,
+     integer/float conversions and existing ring-buffer alignment code.
+   - No warning-free full-source claim is made.
+   - The source fragment was not built as a complete miniaudio library.
+   - No platform SDK build (Windows, Apple or Android) was performed.
+   - No actual device/backend runtime test was performed.
+   - No Audio Engine build or integration/runtime test was performed.
+     Full Audio Engine tests remain deferred until the agreed 1.0v
+     milestone.
+
+Status:
+- CORE-AUDIT-004 is addressed by REPAIR-005 for the heap-layout functions
+  listed above in this partial S1-S45 source.
+- Baseline data-converter size overflow was reproduced; the guarded
+  implementation passes the targeted regression.
+- Normal layout tests, C23 variants and sanitizer checks passed.
+- i386 source compile/link passed; i386 runtime remains unverified.
+- No changes were made to upstream miniaudio or the uploaded input file.
+- The fixed_v3 source remains an independent local working copy.
+- The S1-S45 fragment is still not a complete replacement for upstream
+  miniaudio.h; final assembly and whole-header validation remain future
+  work.
+
+Remaining follow-up:
+- Review heap and offset calculations outside the audited layout functions,
+  including initialization and teardown paths not exercised by this test.
+- Complete native builds of the affected backends on their target SDKs.
+- Continue the remaining DSP numerical, filter-parameter and API validation
+  work under separate audit items.
+- Keep full Audio Engine testing deferred until the agreed 1.0v milestone.
+
+======================================================================
+END OF REPAIR-005
+======================================================================
