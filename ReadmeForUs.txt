@@ -13976,3 +13976,251 @@ Remaining follow-up:
 ======================================================================
 END OF REPAIR-011
 ======================================================================
+
+
+======================================================================
+CORE-AUDIT-011 — DATA CONVERTER / DECODER INPUT CACHE /
+CUSTOM RESAMPLER CONTRACTS
+======================================================================
+
+REPAIR-012 — Validate custom resampler counts and invalidate stale
+              decoder prefetch after successful seek
+------------------------------------------------------------------------
+
+Input and parent:
+- User-provided partial source:
+  miniaudio_batch_s1_to_s45.c
+- Original input SHA-256:
+  64c94b25c676aa3b43ac9b27dbb0435e6a037dd731252e3f89e0f1ba5e6f7fb9
+- Parent working copy:
+  miniaudio_batch_s1_to_s45_fixed_v9.c
+- Parent SHA-256:
+  98a5865024282256da4375a1107f09665fac6cd8c6a05bd8b848d91ef57a31ad
+- Upstream reference:
+  miniaudio v0.11.26
+  commit 877ea4a7c2601c7b0f2a44e83dfac42e6470fea6
+  header blob b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+Confirmed baseline problems reproduced against fixed_v9:
+1. Custom resampler count over-reporting:
+   - ma_resampler_process_pcm_frames() passed caller-provided input and
+     output capacities to a custom onProcess callback, then returned
+     the callback's result without checking the updated counts.
+   - A callback that increased both counts from 2 to 3 returned
+     MA_SUCCESS, allowing impossible counts to propagate into caller-side
+     offsets and cache arithmetic.
+   - Baseline:
+       INIT=0
+       RESULT=0 IN_COUNT=3 OUT_COUNT=3
+2. Decoder cache surviving a successful seek:
+   - When the Decoder used pInputCache, ma_decoder_seek_to_pcm_frame()
+     reset the data converter but did not invalidate inputCacheConsumed
+     and inputCacheRemaining.
+   - After a successful seek, the next read could therefore return
+     samples prefetched from the previous backend position.
+   - Baseline sample sequence returned old cached samples 2.0, 3.0
+     after a successful seek to a new position.
+3. Backend read-ahead confused with the logical Decoder cursor:
+   - The backend cursor may be ahead of the Decoder's output cursor
+     because the Decoder reads input frames into its cache before the
+     caller consumes the corresponding output frames.
+   - The old seek path compared the backend cursor with the requested
+     internal frame. In a 2:1 conversion case the backend had read ahead
+     to internal frame 4 while the Decoder's logical output cursor was
+     only frame 1. A seek to logical output frame 2 was incorrectly
+     skipped because the backend cursor already equalled internal frame
+     4.
+   - Baseline:
+       READ1=0 N=1 OUT=0.0 ... CURSOR=4
+       SEEK=0 SEEK_CALLS=0 CURSOR=4
+       READ2=0 N=2 OUT=1.0,2.0 ...
+4. Decoder cache invariants:
+   - inputCacheConsumed and inputCacheRemaining were used in pointer
+     offset and subtraction operations without an explicit check that
+     each remained within inputCacheCap and that their combined span
+     did not exceed it.
+   - Callback-reported cache fill counts and Data Converter processed
+     counts also needed explicit upper bounds before updating state.
+5. Decoder source-format stability:
+   - The slow Decoder path retrieved the backend format on each read,
+     but the persistent input cache and Data Converter were configured
+     using the format captured at initialization.
+   - If a custom data source changed its format, channel count or sample
+     rate after initialization, later cache offsets and converter
+     assumptions could no longer describe the same data layout.
+6. Required-input-count result:
+   - The Decoder stack-buffer path called
+     ma_data_converter_get_required_input_frame_count() without checking
+     its result before using requiredInputFrameCount.
+   - A failed query could therefore be treated as a valid count.
+7. Stack-path returned counts:
+   - The Decoder stack path needed to verify that the Data Converter did
+     not claim more input frames than had been read into the intermediary
+     buffer, or more output frames than the caller's remaining request.
+
+Changes in the independent fixed_v10 working copy:
+1. Custom resampler callback contract:
+   - ma_resampler_process_pcm_frames() saves the original input and
+     output frame capacities before invoking a custom onProcess callback.
+   - After the callback returns, it rejects any input-consumed or
+     output-produced count larger than the corresponding caller capacity.
+   - An invalid report returns MA_INVALID_DATA and resets both supplied
+     count outputs to zero so impossible values cannot propagate into
+     caller-side cache arithmetic or pointer offsets.
+   - The wrapper cannot undo output writes or internal backend state
+     mutations already performed by a callback which violates its
+     contract. The callback itself must still obey the supplied buffer
+     capacities.
+2. Decoder logical cursor and seek:
+   - The Decoder's readPointerInPCMFrames is now the authority for
+     determining whether a seek is a logical no-op.
+   - If the requested output frame equals the Decoder's logical cursor,
+     the function returns success without seeking or discarding valid
+     prefetched data.
+   - If the requested logical frame differs, the backend seek is issued
+     even when its current cursor happens to equal the target internal
+     frame due to read-ahead.
+   - Only after a successful backend seek does the Decoder update its
+     logical cursor, clear inputCacheConsumed/inputCacheRemaining and
+     reset the Data Converter.
+   - If the backend seek fails, the previous cursor, cache and converter
+     state are preserved.
+3. Decoder cache invariant checks:
+   - Before reading from pInputCache, validate:
+       inputCacheCap != 0
+       inputCacheConsumed <= inputCacheCap
+       inputCacheRemaining <= inputCacheCap - inputCacheConsumed
+   - Validate processed input against the cache's remaining frames and
+     available span before advancing the cache cursor.
+   - Validate produced output against the caller's remaining output
+     request before advancing Decoder totals or output pointers.
+   - Validate backend-reported cache fill count against inputCacheCap.
+4. Source format stability:
+   - Each slow-path Decoder read now compares the backend's format,
+     channel count and sample rate with the Data Converter's captured
+     input configuration.
+   - A changed source format returns MA_INVALID_DATA before reading
+     data into a buffer whose layout was allocated for the old format.
+5. Required input count and stack processing:
+   - The Decoder now checks the result of
+     ma_data_converter_get_required_input_frame_count() before using its
+     output.
+   - It validates actual input consumed against frames read into the
+     stack intermediary buffer and validates actual output produced
+     against the remaining Decoder request.
+6. Related API review:
+   - All six Data Converter execution paths were exercised with ordinary
+     valid data: passthrough, format_only, channels_only, resample_only,
+     resample_first and channels_first.
+   - The common ma_data_converter_process_pcm_frames() entry point
+     already had input/output frame-range checks in fixed_v9. This was
+     verified in the full function body, so no duplicate guard or source
+     change was added for that API.
+   - No public function signature or public structure layout changed.
+
+Files:
+- Corrected independent working copy:
+  miniaudio_batch_s1_to_s45_fixed_v10.c
+- SHA-256:
+  94d0780b5305d5c4e1fec8520285000ad95c740c767234d199c8a50793d03f3a
+- Incremental diff from fixed_v9 to fixed_v10:
+  miniaudio_converter_cache_repair.diff
+- Incremental diff SHA-256:
+  5cbab45511d34004d5c4b49c75aa80d32d82e58af9b846d3f8aa02d03b524f58
+- Full diff from original S1-S45 input to fixed_v10:
+  miniaudio_batch_s1_to_s45_fixed_v10_full.diff
+- Full diff SHA-256:
+  9a10814047ccc7b092344b9604f35fc9a837ec57f5cf7cd699197d712192f348
+- New targeted regression:
+  miniaudio_converter_cache_regression_test.c
+- Test SHA-256:
+  437f57394c524fb424ceb1c34b35d03c34be8a304ddfbab9cde1d7a6266969b9
+- Custom resampler baseline reproducer and output:
+  miniaudio_converter_backend_baseline_v9.c
+  miniaudio_converter_backend_baseline_v9.txt
+- Decoder stale-cache baseline reproducer and output:
+  miniaudio_decoder_cache_seek_baseline_v9.c
+  miniaudio_decoder_cache_seek_baseline_v9.txt
+- Decoder read-ahead/seek-skip baseline reproducer and output:
+  miniaudio_decoder_cache_skip_baseline_v9.c
+  miniaudio_decoder_cache_skip_baseline_v9.txt
+- Normal-data six-path compatibility test:
+  miniaudio_converter_compatibility_test.c
+- Compatibility outputs:
+  miniaudio_converter_compatibility_v9.txt
+  miniaudio_converter_compatibility_v10.txt
+- Validation report:
+  miniaudio_converter_cache_validation.txt
+- Validation report SHA-256:
+  da70292b27227edfafa1a721e9933f8284f516f1d849c199bf39cb434c1cc3c7
+- Artifact checksum manifest:
+  miniaudio_converter_cache_repair.sha256
+
+Validation performed:
+1. New targeted regression:
+   - 26 checks; zero failures.
+   - Result:
+       CONVERTER_CACHE_CHECKS=26
+       CONVERTER_CACHE_FAILURES=0
+       CONVERTER_CACHE_RESULT=PASS
+2. Configuration variants for the new regression:
+   - C23 default: PASS (26 checks).
+   - C23 with MA_NO_STDINT: PASS (26 checks).
+   - C23 with MA_MAX_CHANNELS=32: PASS (26 checks).
+   - C23 with MA_NO_THREADING: PASS (26 checks).
+   - C23 with MA_USE_REFERENCE_CONVERSION_APIS: PASS (26 checks).
+3. Earlier regression suites rebuilt and executed against fixed_v10:
+   - Data Source / Resampler: 2,081 checks, zero failures.
+   - Decoder I/O: 6 checks, zero failures.
+   - PCM pointer / ring buffer: 29 checks, zero failures.
+   - Typed PCM conversion / interleave: 52 checks, zero failures,
+     one known u8->u8 size-overflow case skipped on the 64-bit host.
+   - DSP processing: 62 checks, zero failures.
+4. Sanitizers:
+   - The new test and the five prior regression suites passed under
+     AddressSanitizer, UndefinedBehaviorSanitizer, float-cast-overflow
+     and pointer-overflow with leak detection enabled.
+   - No sanitizer diagnostics were emitted.
+5. Normal-data compatibility:
+   - All six Data Converter execution paths produced the same frame
+     counts and output bytes on fixed_v9 and fixed_v10.
+   - In/out frame counts:
+       passthrough:    128 / 128
+       format_only:   128 / 128
+       channels_only: 128 / 128
+       resample_only: 128 / 118
+       resample_first:128 / 118
+       channels_first:128 / 118
+   - Both builds produced:
+       CONVERTER_COMPAT_HASH=B94F1EAC0B9A121E
+       CONVERTER_COMPAT_RESULT=PASS
+6. Strict diagnostics:
+   - Strict C23 syntax-only compile completed.
+   - 41 conversion/sign-conversion warnings remain in pre-existing
+     portions of the partial source.
+   - No warning was reported in the modified resampler wrapper,
+     Decoder cache, Decoder seek or source-format consistency logic.
+   - This is not a warning-free complete-header build.
+7. Scope:
+   - The S1-S45 source is a partial fragment, not the complete upstream
+     miniaudio.h.
+   - No complete-header build, native platform SDK build, audio-device
+     or backend runtime test, codec integration test, or Audio Engine
+     integration test was performed.
+   - Full Audio Engine testing remains deferred until the agreed 1.0v
+     milestone.
+   - All changes remain in an independent fixed_v10 working copy.
+     Neither the original upload nor upstream miniaudio was modified.
+
+Remaining follow-up:
+- Continue with Data Converter partial-error semantics and device-side
+  input-cache paths, then review all converter/cache guards together.
+- Review all changes after full-header assembly to detect inconsistent
+  count semantics or missed entry points.
+- Run native Windows, Linux, Apple and Android SDK/toolchain builds
+  before declaring those platform paths verified.
+- Keep full Audio Engine testing deferred until the agreed 1.0v milestone.
+
+======================================================================
+END OF REPAIR-012
+======================================================================
