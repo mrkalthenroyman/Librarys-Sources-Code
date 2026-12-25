@@ -12480,3 +12480,254 @@ Remaining follow-up:
 ======================================================================
 END OF REPAIR-005
 ======================================================================
+
+
+
+======================================================================
+CORE-AUDIT-005 — HEAP-BACKED INITIALIZATION / TEARDOWN LIFECYCLE
+======================================================================
+
+REPAIR-006 — Make heap-backed initialization failure-safe and uninit repeat-safe
+-------------------------------------------------------------------------------
+
+Input and parent:
+- User-provided partial source:
+  miniaudio_batch_s1_to_s45.c
+- Original input SHA-256:
+  64c94b25c676aa3b43ac9b27dbb0435e6a037dd731252e3f89e0f1ba5e6f7fb9
+- Parent independent working copy:
+  miniaudio_batch_s1_to_s45_fixed_v3.c
+- Parent SHA-256:
+  1da792d1cfd2f9085be6c5ea152e6a763ba695ef3cf3172bd3a2d88231da4838
+- Pinned upstream remains miniaudio v0.11.26:
+  commit 877ea4a7c2601c7b0f2a44e83dfac42e6470fea6
+  upstream header blob b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+Audit objective:
+For each audited heap-backed component, compare:
+- The layout returned by get_heap_size/get_heap_layout.
+- The offsets consumed by init_preallocated.
+- The ownership state and failure behavior of the allocating wrapper.
+- The resources and pointers retained by uninit.
+
+Confirmed issues:
+1. ma_slot_allocator_uninit() freed an owned heap but retained _pHeap,
+   _ownsHeap, pGroups and pSlots. A repeated uninit could request a
+   second free and leave the object appearing initialized.
+2. ma_job_queue_uninit() could destroy its semaphore and free its owned
+   heap again when called more than once; it did not clear the queue.
+3. ma_job_queue_init_preallocated():
+   - Did not reject a NULL heap for a non-empty layout.
+   - In MA_NO_THREADING builds, discovered a blocking-queue request only
+     after entering the initialization path rather than rejecting it before
+     heap mutation.
+   - Ignored ma_semaphore_init() failure.
+   - Ignored the result of allocating the queue's initial dummy slot.
+4. ma_resampler_uninit() called a custom backend onUninit callback on
+   every invocation because the backend vtable and user data remained set.
+5. Several init_preallocated functions installed heap pointers in the
+   public object, then returned a later error while those pointers remained.
+   The normal allocating wrapper subsequently freed the heap, leaving a
+   caller-visible object with dangling pointers:
+   - Biquad, LPF1, HPF1.
+   - Composite LPF, HPF and BPF.
+   - Spatializer, linear resampler and generic resampler.
+   - Data converter and Noise.
+6. ma_channel_converter_get_heap_layout() could accept custom-weight mode
+   without ppWeights, or with a NULL per-input row. The error was detected
+   late in init after the converter had already been populated; a NULL row
+   could be dereferenced while copying weights.
+7. The failure paths of composite converters were checked against the
+   previously repaired heap layout. The parent object must not retain a
+   pointer into a heap that the allocating wrapper frees.
+
+Changes in the independent fixed_v4 working copy:
+1. Slot allocator teardown:
+   - ma_slot_allocator_uninit() still frees only when _ownsHeap is true.
+   - It now zeroes the entire allocator object after the optional free.
+   - The caller-owned preallocated heap is not freed.
+
+2. Job queue initialization:
+   - ma_job_queue_init_preallocated() rejects a NULL heap when the calculated
+     layout is non-empty.
+   - With MA_NO_THREADING, a blocking queue is rejected with
+     MA_INVALID_OPERATION before the heap is modified.
+   - The return value of ma_semaphore_init() is now checked and propagated.
+   - The initial dummy-slot allocation result is now checked.
+   - If dummy-slot allocation fails after semaphore initialization, the
+     semaphore is uninitialized, the embedded preallocated allocator is
+     invalidated, and the queue object is zeroed.
+   - When semaphore initialization fails, the queue object is zeroed.
+     The embedded slot allocator owns no separate heap in this preallocated
+     arrangement; its references are invalidated with the parent object.
+
+3. Job queue teardown:
+   - A non-NULL pJobs pointer is used as the fully-initialized-state marker
+     before destroying the blocking semaphore.
+   - The embedded allocator is uninitialized.
+   - An owned heap is freed once.
+   - The entire queue object is zeroed, making repeated uninit harmless.
+   - A preallocated heap remains caller-owned.
+
+4. Failed preallocated initialization:
+   - Biquad, LPF1 and HPF1 now clear their objects if reinit fails after
+     heap pointers were installed.
+   - Composite LPF, HPF and BPF clear the parent object if an internal
+     sub-filter initialization/reinitialization fails.
+   - Spatializer clears the parent object if gainer initialization fails.
+   - Linear resampler clears the object if initial rate setup fails.
+   - Generic resampler clears the object when backend vtable lookup,
+     onInit availability or backend onInit fails.
+   - The allocating resampler wrapper also clears the object after freeing
+     its just-allocated heap on failure.
+   - Data converter clears the parent object if its channel converter or
+     resampler child initialization fails. The allocating wrapper clears
+     the object after releasing the failed allocation.
+   - Noise clears the object if data-source initialization fails.
+   - The caller's preallocated memory remains caller-owned and is not freed
+     by these failure paths.
+
+5. Repeat-safe generic resampler teardown:
+   - ma_resampler_uninit() invokes onUninit only while the backend vtable
+     is still present.
+   - It frees an owned heap if required, then zeroes the entire object.
+   - Repeated uninit no longer repeats the custom backend onUninit callback
+     or attempts to free the same owned heap again.
+
+6. Channel converter custom weights:
+   - ma_channel_converter_get_heap_layout() now validates ppWeights before
+     returning a layout for custom-weight conversion.
+   - Every input row pointer is checked before any heap allocation or
+     preallocated initialization.
+   - A missing weight table or row returns MA_INVALID_ARGS during the
+     layout query; the initializer no longer has a late missing-table
+     failure path or dereferences a NULL row.
+   - This does not change the heap structure or public API.
+
+Offset / ownership review:
+- The reviewed layout offsets matched the initialization consumers for
+  the audited components: slot allocator, job queue, Biquad, LPF/HPF/BPF
+  composites, gainer, spatializer, linear resampler, channel converter,
+  data converter, Noise and Pink Noise.
+- Pink Noise uses the binDataOffset added in REPAIR-005 consistently in
+  both layout and pointer assignment.
+- No new offset/layout mismatch was confirmed in this pass.
+- Preallocated APIs do not receive a heap-capacity argument. The caller
+  must still provide a correctly sized and suitably aligned block returned
+  by the matching get_heap_size API. This contract cannot be validated
+  from the pointer alone.
+- No public function signature or public structure layout/ABI field was
+  changed by REPAIR-006.
+
+Files:
+- Input:
+  miniaudio_batch_s1_to_s45.c
+- Parent:
+  miniaudio_batch_s1_to_s45_fixed_v3.c
+- Corrected independent working copy:
+  miniaudio_batch_s1_to_s45_fixed_v4.c
+- SHA-256:
+  e589838e4a45b8c74c02b8190bdd5e23af20e4f9e4e383edf94a6f4ea6b47347
+- Incremental diff from fixed_v3 to fixed_v4:
+  miniaudio_batch_s1_to_s45_fixed_v4.diff
+- Incremental diff SHA-256:
+  5af0c075f2fc2d4d14d7e459d81f2298410ad3bf8d04bd59d28ada48d6bbe227
+- Full diff from the uploaded S1-S45 input to fixed_v4:
+  miniaudio_batch_s1_to_s45_fixed_v4_full.diff
+- Full diff SHA-256:
+  356242a4094ec1f36fe0959596b9329be4b2091004727e9f647c7787d3c10028
+- Targeted lifecycle regression test:
+  miniaudio_core_audit_005_lifecycle_test.c
+- Lifecycle test SHA-256:
+  bd33fd36fdedc2dccc59da85c27ff93b5c6809e1e9e0ce2aa7047def68f032ae
+- Baseline reproducer against fixed_v3:
+  miniaudio_core_audit_005_baseline_repro.c
+- Baseline reproducer SHA-256:
+  8870c6853884c35b257de342e4cc5de8cb98dba6d5692c45ca1e804451166ca1
+
+Validation performed:
+1. Baseline reproduction against fixed_v3:
+   - A custom allocation tracker retained the allocated block so repeat
+     frees could be counted safely without causing an actual double free.
+   - pthread semaphore wrappers tracked repeated condition/mutex destruction.
+   - The test reproduced eight lifecycle findings:
+       repeated slot allocator free / stale ownership state;
+       repeated job queue heap free;
+       repeated semaphore destruction;
+       ignored semaphore condition initialization failure;
+       stale Biquad pointers after an allocating-init failure;
+       late missing custom channel weights failure after heap assignment;
+       repeated custom resampler onUninit callback.
+   - Result:
+       BASELINE_LIFECYCLE_FINDINGS=8
+       BASELINE_RC=0
+   - The reproducer intentionally tests the previous fixed_v3 code and
+     retains memory for safe observation; it is not a test of fixed_v4.
+
+2. Targeted fixed_v4 lifecycle runtime test:
+   - Compiled the partial implementation with C23, MINIAUDIO_IMPLEMENTATION,
+     MA_NO_DEVICE_IO, MA_NO_DECODING, MA_NO_RESOURCE_MANAGER and MA_NO_ENGINE.
+   - Function/data sections plus linker garbage collection were used because
+     the S1-S45 fragment omits Resource Manager job-handler definitions.
+     Test-only stubs satisfy those static references; the stubbed paths are
+     not invoked by these lifecycle tests.
+   - Exercised:
+       slot allocator repeated uninit and owned-heap free count;
+       blocking job queue teardown and repeated uninit;
+       preallocated job queue NULL heap rejection and caller heap ownership;
+       MA_NO_THREADING blocking queue rejection;
+       injected pthread_cond_init failure and queue cleanup;
+       failed Biquad, LPF1, HPF1, composite LPF, HPF, BPF and linear
+       resampler initialization clearing their objects;
+       missing custom-weight table and NULL row rejection;
+       generic custom resampler onUninit idempotence and onInit failure;
+       data-converter child backend init failure and parent cleanup.
+   - Result: CORE_AUDIT_005_LIFECYCLE_TEST=PASS.
+
+3. Configuration variants:
+   - C23 default configuration: PASS.
+   - C23 with MA_NO_STDINT: PASS.
+   - C23 with MA_MAX_CHANNELS=32: PASS.
+   - C23 with MA_NO_THREADING: PASS.
+
+4. AddressSanitizer and UndefinedBehaviorSanitizer:
+   - The lifecycle regression test was rebuilt with
+     -fsanitize=address,undefined and leak detection enabled.
+   - Result: CORE_AUDIT_005_LIFECYCLE_TEST=PASS.
+   - No sanitizer diagnostics were reported.
+
+5. Warnings and limitations:
+   - The C23 test build reported 52 compiler warnings in the partial source
+     (50 for MA_NO_THREADING); they are in pre-existing conversion and
+     unused-function code, not in the changed lifecycle paths.
+   - No warning-free full-source build is claimed.
+   - No 32-bit runtime test was performed for this lifecycle repair.
+   - No complete miniaudio build or platform SDK build was performed.
+   - No native audio device/backend runtime test was performed.
+   - No Audio Engine build or integration test was performed.
+   - Full Audio Engine testing remains deferred until the agreed 1.0v
+     milestone.
+
+Status:
+- CORE-AUDIT-005 is addressed by REPAIR-006 for the lifecycle cases and
+  components listed above in the partial S1-S45 source.
+- Eight baseline lifecycle findings were reproduced against fixed_v3.
+- Targeted fixed_v4 runtime tests passed in four C23 configurations and
+  under AddressSanitizer/UndefinedBehaviorSanitizer.
+- No public ABI or public API signature changes were made.
+- The uploaded input and upstream miniaudio source were not modified.
+- fixed_v4 is an independent working copy, not a complete miniaudio.h.
+
+Remaining follow-up:
+- Review heap-backed object teardown semantics for preallocated objects
+  beyond the idempotence cases covered here; caller-owned backing memory
+  must remain under caller control.
+- Continue the DSP numerical/filter-parameter audit and verify each
+  component against the remaining S46+ source chunks when assembled.
+- Perform platform SDK builds before accepting backend behavior as
+  platform-verified.
+- Keep full Audio Engine testing deferred until the agreed 1.0v milestone.
+
+======================================================================
+END OF REPAIR-006
+======================================================================
