@@ -14224,3 +14224,286 @@ Remaining follow-up:
 ======================================================================
 END OF REPAIR-012
 ======================================================================
+
+
+======================================================================
+CORE-AUDIT-011 — DATA CONVERTER PARTIAL-ERROR SEMANTICS /
+DEVICE PLAYBACK-CAPTURE CACHE PATHS
+======================================================================
+
+REPAIR-013 — Preserve partial frame progress and propagate converter
+              errors through device I/O
+------------------------------------------------------------------------
+
+Input and parent:
+- User-provided partial source:
+  miniaudio_batch_s1_to_s45.c
+- Original input SHA-256:
+  64c94b25c676aa3b43ac9b27dbb0435e6a037dd731252e3f89e0f1ba5e6f7fb9
+- Parent working copy:
+  miniaudio_batch_s1_to_s45_fixed_v10.c
+- Parent SHA-256:
+  94d0780b5305d5c4e1fec8520285000ad95c740c767234d199c8a50793d03f3a
+- Upstream reference:
+  miniaudio v0.11.26
+  commit 877ea4a7c2601c7b0f2a44e83dfac42e6470fea6
+  header blob b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+Confirmed baseline problems reproduced against fixed_v10:
+1. Data Converter partial-progress reporting:
+   - ma_data_converter_process_pcm_frames__resample_with_format_conversion()
+     stopped after a resampler error without consistently accounting for
+     valid input consumed and output produced during the failing call.
+     With a custom backend that first consumed/produced 1 frame
+     successfully, then consumed 3 and produced 2 before returning
+     MA_IO_ERROR, the old wrapper reported only 1/1 instead of 4/3.
+   - ma_data_converter_process_pcm_frames__resample_first() could replace
+     a resampler error with the result of the following channel converter.
+     In the reproduced test, the function then repeated backend calls
+     and returned misleading frame counts.
+   - ma_data_converter_process_pcm_frames__channels_first() did not
+     consistently publish progress already made when a downstream
+     operation returned an error.
+   - The direct resample-only path serves as a control: it passes the
+     resampler's per-call counts through, and it is tested over two
+     successive calls (one valid partial success followed by an error).
+2. Device playback cache:
+   - ma_device__read_frames_from_client() broke immediately when the
+     converter returned an error, before updating inputCacheConsumed,
+     inputCacheRemaining and the amount of output already produced.
+   - The unfilled part of the device output buffer was not guaranteed to
+     be silent after a converter error.
+   - The stack-intermediary path ignored the result of
+     ma_data_converter_get_required_input_frame_count() before using the
+     resulting count.
+   - Cache counters were not explicitly validated against inputCacheCap
+     at the helper boundary.
+3. Device capture:
+   - ma_device__send_frames_to_client() stopped on a converter error
+     before forwarding valid partial output frames to the client callback.
+   - Its return type was void, so the backend caller could not receive a
+     converter error.
+4. Duplex capture:
+   - ma_device__handle_duplex_callback_capture() broke on converter
+     error before committing valid partial output frames to the capture
+     ring buffer.
+   - It then returned MA_SUCCESS even when conversion had failed.
+5. Duplex playback:
+   - ma_device__handle_duplex_callback_playback() ignored the result of
+     ma_data_converter_process_pcm_frames(), then updated cache counters
+     as though the processing had succeeded.
+   - It did not guarantee silence in the unfilled output tail on error.
+   - Ring-buffer acquire failures were treated as if they were ordinary
+     underruns, and a read count could be committed even when no
+     successful acquisition had occurred.
+6. Error propagation at device boundaries:
+   - ma_device_handle_backend_data_callback() ignored the results of
+     the duplex capture/playback helpers and the non-duplex read/send
+     helpers, then returned MA_SUCCESS.
+   - The default worker and platform backend helper call sites also
+     ignored the read/send helper results.
+
+Baseline reproduction against fixed_v10:
+- Data Converter partial-error suite:
+    CONVERTER_PARTIAL_ERROR_CHECKS=21
+    CONVERTER_PARTIAL_ERROR_FAILURES=6
+    CONVERTER_PARTIAL_ERROR_RESULT=FAIL
+- Device cache / partial-error suite (19 focused checks):
+    DEVICE_CACHE_PARTIAL_ERROR_CHECKS=19
+    DEVICE_CACHE_PARTIAL_ERROR_FAILURES=13
+    DEVICE_CACHE_PARTIAL_ERROR_RESULT=FAIL
+
+Changes in the independent fixed_v11 working copy:
+1. Data Converter partial-error semantics:
+   - The resample-with-format-conversion path now converts any valid
+     partial output through the post-format stage, accounts the input
+     consumed/output produced by the failing resampler call, then returns
+     the original error.
+   - resample-first preserves the resampler result across the subsequent
+     channel-converter call. It accounts the resampler's consumed input
+     and produced output before returning an error.
+   - If the channel-converter stage itself fails, the resample-first path
+     reports the input already consumed and only output known to have
+     reached the caller.
+   - channels-first now publishes completed prior-iteration counts when
+     channel conversion fails, and processes valid partial resampler
+     output through post-format conversion before returning a resampler
+     error.
+   - Direct resample-only behavior remains delegated to the resampler;
+     the new test verifies a valid partial-success call followed by a
+     partial-error call with the correct per-call counts.
+2. Device playback helper:
+   - ma_device__read_frames_from_client() now returns ma_result.
+   - It validates the requested output byte range and the playback
+     input-cache invariant before use.
+   - When conversion returns an error after partial progress, it updates
+     cache consumed/remaining counters and the output pointer/count using
+     the returned actual counts, then silences the remaining device
+     output frames and propagates the error.
+   - The stack-intermediary path checks the required-input-count result
+     before using it and validates the counts returned by the converter.
+   - Invalid cache state is rejected, and the requested output is
+     silenced before returning.
+3. Device capture helper:
+   - ma_device__send_frames_to_client() now returns ma_result.
+   - Valid partial converted frames are delivered to the client callback
+     before a converter error is propagated.
+   - Input pointer advancement uses the actual input frames consumed.
+4. Duplex capture:
+   - The helper validates the input frame range and returned per-call
+     counts.
+   - Valid partial output is committed to the PCM ring buffer before a
+     converter error is returned.
+   - Converter, acquire and commit errors are now propagated instead of
+     being replaced with MA_SUCCESS.
+5. Duplex playback:
+   - Cache capacity/consumed/remaining are validated before access.
+   - Actual consumed/produced counts update the cache and output pointer
+     even when the converter returns an error.
+   - The unfilled output tail is silenced on error or underrun.
+   - A successful zero-frame ring-buffer read is treated as the normal
+     no-data case and supplies silent capture input; an actual
+     acquire/commit error is propagated. Only successfully acquired
+     frames are committed as consumed.
+6. Device result propagation:
+   - ma_device_handle_backend_data_callback() now propagates read/send
+     and duplex helper errors. For duplex it runs the available capture
+     and playback halves and gives a capture error precedence over the
+     playback result.
+   - Updated the default worker, DirectSound capture/playback and OpenSL
+     initial-playback call sites to handle the new internal result.
+   - ma_device__read_frames_from_client() and
+     ma_device__send_frames_to_client() are private static helpers; their
+     return type change does not alter the public API.
+   - The public backend callback now reports converter failures instead
+     of unconditionally returning MA_SUCCESS.
+7. No public structure layout or public function signature changed.
+
+Files:
+- Corrected independent working copy:
+  miniaudio_batch_s1_to_s45_fixed_v11.c
+- SHA-256:
+  aea201ae500b11c87c957a3e2dcbc5d87ca6030841394bfa48cb2569d53d2ce2
+- Incremental diff from fixed_v10 to fixed_v11:
+  miniaudio_device_converter_partial_error_repair.diff
+- Incremental diff SHA-256:
+  3372dacd2c0aeb7dde6b149904a1940c0585999835836c37dfb9beef8709d400
+- Full diff from original S1-S45 input to fixed_v11:
+  miniaudio_batch_s1_to_s45_fixed_v11_full.diff
+- Full diff SHA-256:
+  fd23b945b195c8d9cb7fbc1af38a2be0d08d38662723b784b4251841b3c4803b
+- Data Converter partial-error regression:
+  miniaudio_converter_partial_error_test.c
+- Test SHA-256:
+  a209d7f5676adcb82a0eb8c55ab86a88f139c697f74b11a66b8a7b972a0312c6
+- Device Playback/Capture cache regression:
+  miniaudio_device_cache_partial_error_test.c
+- Test SHA-256:
+  79b94bdc02a0b9bb35ca3ab4dbcb392c4e510b1dfbeae5896fa74082f7130c35
+- Data Converter baseline against fixed_v10:
+  miniaudio_converter_partial_error_baseline_fixed_v10.c
+  miniaudio_converter_partial_error_baseline_fixed_v10.txt
+- Device baseline against fixed_v10:
+  miniaudio_device_cache_partial_error_baseline_fixed_v10.c
+  miniaudio_device_cache_partial_error_baseline_fixed_v10.txt
+- Valid-data compatibility outputs:
+  miniaudio_converter_compatibility_fixed_v10.txt
+  miniaudio_converter_compatibility_fixed_v11.txt
+- Focused validation outputs:
+  miniaudio_converter_partial_error_fixed_v11_validation.txt
+  miniaudio_device_cache_partial_error_fixed_v11_validation.txt
+  miniaudio_device_converter_partial_error_validation.txt
+  miniaudio_device_converter_prior_suites_v11_validation.txt
+- Strict diagnostic log:
+  miniaudio_device_converter_strict_warnings.txt
+- Sanitizer outputs:
+  miniaudio_converter_partial_error_sanitizer_validation.txt
+  miniaudio_device_cache_partial_error_sanitizer_validation.txt
+- Artifact SHA-256 manifest:
+  miniaudio_device_converter_partial_error_repair.sha256
+
+Validation performed:
+1. New targeted suites:
+   - Data Converter partial-error semantics:
+       21 checks; zero failures.
+   - Device Playback/Capture cache paths:
+       24 checks; zero failures.
+2. Configuration variants:
+   - Data Converter suite:
+       C23 default: PASS (21).
+       MA_NO_STDINT: PASS (21).
+       MA_MAX_CHANNELS=32: PASS (21).
+       MA_NO_THREADING: PASS (21), with MA_NO_DEVICE_IO defined.
+       MA_USE_REFERENCE_CONVERSION_APIS: PASS (21).
+   - Device suite:
+       C23 default: PASS (24).
+       MA_NO_STDINT: PASS (24).
+       MA_MAX_CHANNELS=32: PASS (24).
+       MA_USE_REFERENCE_CONVERSION_APIS: PASS (24).
+     MA_NO_THREADING is not applicable to the Device I/O suite because
+     miniaudio rejects MA_NO_THREADING when Device I/O is enabled.
+3. Earlier regression suites rebuilt against fixed_v11:
+   - Data Source / Resampler: 2,081 checks, zero failures.
+   - Decoder I/O: 6 checks, zero failures.
+   - PCM pointer / Ring Buffer: 29 checks, zero failures.
+   - Typed PCM conversion / interleave / deinterleave: 52 checks,
+     zero failures, one known u8->u8 size-overflow case skipped on the
+     64-bit host.
+   - DSP processing: 62 checks, zero failures.
+   - Aggregate existing-suite counter: 2,230 checks, zero failures,
+     one documented skipped case.
+   - Including the two new suites, the aggregate test counters total
+     2,275 checks with zero failures and one documented skip.
+4. Sanitizers:
+   - Both new tests and all five earlier regression suites passed under
+     AddressSanitizer, UndefinedBehaviorSanitizer, float-cast-overflow
+     and pointer-overflow, with leak detection enabled.
+   - No sanitizer diagnostics were emitted.
+5. Valid-data compatibility:
+   - All six Data Converter execution paths retained the same counts and
+     output bytes between fixed_v10 and fixed_v11:
+       passthrough:     128 / 128
+       format_only:     128 / 128
+       channels_only:   128 / 128
+       resample_only:   128 / 118
+       resample_first:  128 / 118
+       channels_first:  128 / 118
+   - Both builds produced:
+       CONVERTER_COMPAT_HASH=B94F1EAC0B9A121E
+       CONVERTER_COMPAT_RESULT=PASS
+6. Strict diagnostics:
+   - C23 syntax-only compile with -Wall, -Wextra, -Wpedantic,
+     -Wconversion and -Wsign-conversion succeeded.
+   - 48 warnings remain in pre-existing portions of the partial source
+     and the test translation unit.
+   - No warning was reported in the modified device helper bodies or
+     their changed call sites.
+   - This is not a warning-free full-header build.
+7. Scope and limitations:
+   - The S1-S45 source remains a partial fragment, not the complete
+     upstream miniaudio.h.
+   - Device core tests were compiled with native audio backends disabled.
+     DirectSound, OpenSL, WASAPI, ALSA, CoreAudio, AAudio and other native
+     backend SDK-specific paths were not compiled or run in this host
+     session. Their call sites were updated by source inspection.
+   - No native hardware/device runtime test, full-header build, 32-bit
+     Device I/O build, codec integration test or Audio Engine integration
+     test was performed.
+   - Full Audio Engine testing remains deferred until the agreed 1.0v
+     milestone.
+   - All changes remain in an independent fixed_v11 working copy.
+     Neither the original upload nor upstream miniaudio was modified.
+
+Remaining follow-up:
+- Continue checking device-side fixed-size intermediary-buffer paths and
+  platform-backend callback error handling against their native SDK
+  implementations when those platform environments are available.
+- Review all Data Converter partial-count semantics together after
+  full-header assembly.
+- Run native Windows, Linux, Apple and Android SDK/toolchain builds
+  before declaring those platform paths verified.
+- Keep full Audio Engine testing deferred until the agreed 1.0v milestone.
+
+======================================================================
+END OF REPAIR-013
+======================================================================
