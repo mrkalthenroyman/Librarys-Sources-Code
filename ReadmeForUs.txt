@@ -12731,3 +12731,275 @@ Remaining follow-up:
 ======================================================================
 END OF REPAIR-006
 ======================================================================
+
+ 
+
+======================================================================
+CORE-AUDIT-006 — DSP NUMERICAL CORRECTNESS
+======================================================================
+
+REPAIR-007 — Validate DSP numerical parameters and control inputs
+------------------------------------------------------------------
+
+Input and parent:
+- User-provided partial source:
+  miniaudio_batch_s1_to_s45.c
+- Original input SHA-256:
+  64c94b25c676aa3b43ac9b27dbb0435e6a037dd731252e3f89e0f1ba5e6f7fb9
+- Parent working copy:
+  miniaudio_batch_s1_to_s45_fixed_v4.c
+- Parent SHA-256:
+  e589838e4a45b8c74c02b8190bdd5e23af20e4f9e4e383edf94a6f4ea6b47347
+- Upstream remains miniaudio v0.11.26:
+  commit 877ea4a7c2601c7b0f2a44e83dfac42e6470fea6
+  upstream header blob b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+Audit scope:
+- Biquad coefficient normalization and representation.
+- First- and second-order LPF/HPF/BPF filters.
+- Notch, peaking EQ, low-shelf and high-shelf filters.
+- Delay, Gainer, Panner and Fader numerical control values.
+- Linear and generic resampler ratio-to-integer conversion.
+- No general maximum gain, maximum Q or MA_MAX_CHANNELS restriction
+  was invented for APIs whose documented/input model permits those values.
+
+Confirmed baseline findings in fixed_v4:
+1. LPF2/HPF2 accepted negative or non-finite Q values in configurations
+   that could produce invalid coefficient calculations.
+2. First-order and second-order filter configurations accepted NaN,
+   infinite, negative or above-Nyquist cutoff frequencies in cases where
+   no validation prevented them.
+3. Biquad heap/config validation accepted NaN/infinite coefficients and
+   normalized values that could not be represented in the selected
+   floating-point or fixed-point processing format.
+4. Notch accepted an infinite Q; peaking EQ accepted an infinite gain.
+5. Delay initialization accepted non-finite wet/dry values. The wet/dry
+   setters also accepted and stored non-finite values.
+6. Gainer set_gain, set_gains and set_master_volume accepted non-finite
+   gains. set_gains updated channels as it iterated, so a non-finite value
+   later in the array could leave earlier channels changed.
+7. Fader initialization accepted a zero channel count. Its void fade
+   setter stored non-finite start/end volume values.
+8. Panner initialization and set_mode accepted unknown enum values.
+9. Both resampler ratio setters converted ratio * denominator to
+   ma_uint32 without first ensuring the value was finite and representable.
+   Very large finite values and positive infinity could reach an
+   out-of-range floating-to-integer conversion.
+
+Changes in the independent fixed_v5 working copy:
+1. Shared finite/parameter helpers:
+   - Added ma_double_is_finite().
+   - Added a filter-frequency validator requiring sampleRate > 0 and
+     0 <= frequency <= sampleRate/2 (Nyquist).
+   - Added a Q validator requiring finite Q > 0.
+   - Added a gain validator that checks finite gainDB and verifies the
+     resulting A and reciprocal 1/A are finite and representable.
+   - Added shelf parameter validation for finite frequency/gain/slope,
+     slope > 0, finite reciprocal values and finite square-root radicand.
+   - A finite negative shelf radicand remains accepted because the original
+     shelf equation explicitly clamps it to zero. No arbitrary upper shelf
+     slope or Q limit was introduced.
+
+2. Biquad:
+   - Added shared coefficient validation before heap-size calculation and
+     reinitialization.
+   - Rejects zero a0, non-finite source coefficients and non-finite
+     normalized coefficients.
+   - For f32, normalized coefficients must fit the finite float range.
+   - For s16 fixed-point, normalized coefficients are scaled using the
+     configured MA_BIQUAD_FIXED_POINT_SHIFT and must fit ma_int32 before
+     conversion.
+   - Added a compile-time check that MA_BIQUAD_FIXED_POINT_SHIFT is 0..30,
+     preventing an invalid/undefined signed shift.
+   - No Biquad public structure fields or function signatures changed.
+
+3. Filter families:
+   - LPF1/HPF1 validate supported sample format, nonzero channel count,
+     nonzero sample rate and finite cutoff frequency within Nyquist.
+   - LPF2/HPF2/BPF2 validate cutoff frequency and finite positive Q.
+   - Notch2 validates frequency and finite positive Q.
+   - Peak2 validates frequency, Q and finite/representable gainDB.
+   - LowShelf2/HighShelf2 validate frequency, gainDB and shelf slope
+     before coefficient generation.
+   - The same validation is used by sizing/initialization/reinitialization
+     paths so an invalid configuration is rejected before allocating or
+     mutating filter state.
+   - Valid default filter configurations were compared against fixed_v4;
+     all recorded normal-case coefficients were identical.
+
+4. Delay:
+   - ma_delay_init() rejects non-finite wet and dry values.
+   - ma_delay_set_wet() and ma_delay_set_dry() ignore non-finite updates,
+     preserving the last valid value.
+   - Finite wet/dry values are not artificially clamped; gain above 1
+     remains permitted.
+   - Existing decay clamping behavior is retained.
+
+5. Gainer:
+   - ma_gainer_set_gain() and ma_gainer_set_master_volume() reject
+     non-finite values with MA_INVALID_ARGS.
+   - ma_gainer_set_gains() validates the complete channel array before
+     changing any channel, avoiding partial updates on invalid input.
+   - Finite gain values are not artificially clamped.
+
+6. Panner and Fader:
+   - ma_panner_init() validates nonzero channels, a supported sample format
+     and a recognized pan mode.
+   - ma_panner_set_mode() ignores unknown enum values.
+   - Existing pan behavior is retained: NaN is normalized to center and
+     positive/negative infinity is clamped by the existing [-1,1] logic.
+   - ma_fader_init() now rejects a zero channel count.
+   - ma_fader_set_fade_ex() ignores non-finite endpoints. A negative
+     finite starting volume remains the existing "use current volume"
+     sentinel; finite values are otherwise not clamped.
+
+7. Resampler ratios:
+   - Added ma_rate_ratio_to_uint32(), shared by
+     ma_linear_resampler_set_rate_ratio() and
+     ma_resampler_set_rate_ratio().
+   - Rejects NaN/infinity/non-positive ratios before conversion.
+   - Calculates ratio * denominator in double precision.
+   - Returns MA_OUT_OF_RANGE if the scaled value exceeds UINT32_MAX.
+   - Returns MA_INVALID_ARGS for a positive ratio too small to produce
+     a numerator of at least one.
+   - Performs the ma_uint32 cast only after all bounds checks.
+   - Corrected the internal dummy LPF configuration used by
+     ma_linear_resampler_get_heap_layout(): it now uses sampleRate=2
+     and cutoff=1 (exactly Nyquist), rather than sampleRate=1/cutoff=1.
+     The dummy pair only supplies the child heap layout, but the stricter
+     frequency validator now correctly rejects the old above-Nyquist pair.
+
+Files:
+- Corrected independent working copy:
+  miniaudio_batch_s1_to_s45_fixed_v5.c
+- SHA-256:
+  8147563d9b13032fe3a85a875244a335cf4f1a7fec3b2f21bdb51b0c4c4f9dc7
+- Incremental diff from fixed_v4 to fixed_v5:
+  miniaudio_batch_s1_to_s45_fixed_v5.diff
+- Incremental diff SHA-256:
+  9cadc9aa9cd99df1cc1fc7151045166c413e542930bef852c0419d630a6de377
+- Full diff from the uploaded S1-S45 source to fixed_v5:
+  miniaudio_batch_s1_to_s45_fixed_v5_full.diff
+- Full diff SHA-256:
+  7deb263578b9c65d854582226144d086f016833dae6a28f29a8ba6ea0882fc6f
+- Main DSP numeric regression test:
+  miniaudio_dsp_numeric_regression_test.c
+- Main test SHA-256:
+  b4918150b9cc8accc0ff994d47693f7ba56bdaf45d743984347142af89d0e256
+- Filter baseline reproducer against fixed_v4:
+  miniaudio_dsp_numeric_baseline.c
+- Filter baseline reproducer SHA-256:
+  1504be7dffd776dd5f8ba384490b0eed02b0c2fb2e5510de14920ff4ed886056
+- Gain/control baseline reproducer against fixed_v4:
+  miniaudio_dsp_numeric_effects_baseline.c
+- Gain/control baseline reproducer SHA-256:
+  0dc003353bb7e5f7f9f7c278a62fc9a72f9a351d2efa4053de56fdd7a5a96801
+- 32-bit ratio helper compile harness:
+  miniaudio_dsp_ratio_helper_i386_compile.c
+- Harness SHA-256:
+  deb275b25598a8745a99746130bf5bbf3e4943497cb8d8af6a89d32a61093286
+- Artifact checksum list:
+  miniaudio_dsp_repair_artifacts.sha256
+
+Validation performed:
+1. Baseline filter reproduction against fixed_v4:
+   - LPF2 negative Q returned MA_SUCCESS.
+   - LPF1 NaN cutoff returned MA_SUCCESS.
+   - Biquad NaN coefficient returned MA_SUCCESS.
+   - Notch infinite Q returned MA_SUCCESS.
+   - Peak infinite gain returned MA_SUCCESS.
+   - These baseline values were observed in the test output; zero means
+     MA_SUCCESS.
+
+2. Baseline controls reproduction against fixed_v4:
+   - Delay initialization accepted a NaN wet value.
+   - Gainer single/array gain setters accepted NaN; the array test showed
+     the first channel updated before the later NaN value was encountered.
+   - Gainer accepted an infinite master volume.
+   - Fader accepted zero channels and stored a NaN fade endpoint.
+   - Panner accepted an unknown mode at initialization and stored it through
+     the mode setter.
+   - Baseline results were recorded in
+     miniaudio_dsp_numeric_effects_baseline.c.
+
+3. Targeted C23 runtime regression:
+   - Built the S1-S45 partial implementation with
+     MINIAUDIO_IMPLEMENTATION, MA_NO_DEVICE_IO, MA_NO_DECODING,
+     MA_NO_RESOURCE_MANAGER and MA_NO_ENGINE.
+   - Function/data sections and linker garbage collection were used because
+     the partial source omits Resource Manager job-handler implementations.
+     Test-only stubs satisfy those static references; the stubbed paths are
+     not invoked by these DSP tests.
+   - Covered filter frequency/Q/gain/shelf bounds; Biquad normalization and
+     float/fixed-point coefficient representation; reinitialization
+     transactional behavior; dynamic channel count 255; Delay wet/dry;
+     Gainer single and bulk gains; Fader fade endpoints and channel count;
+     Panner mode/pan; and both linear and generic resampler ratio conversion.
+   - Result:
+       DSP_NUMERIC_CHECKS=88
+       DSP_NUMERIC_FAILURES=0
+       DSP_NUMERIC_RESULT=PASS
+
+4. Build configuration variants:
+   - C23 default: PASS (88 checks).
+   - C23 with MA_NO_STDINT: PASS (88 checks).
+   - C23 with MA_MAX_CHANNELS=32: PASS (88 checks).
+   - C23 with MA_NO_THREADING: PASS (88 checks).
+   - AddressSanitizer + UndefinedBehaviorSanitizer with leak detection:
+     PASS (88 checks); no sanitizer diagnostics.
+
+5. C89 and 32-bit source compatibility:
+   - A C89 build/run probe with MA_NO_STDINT passed.
+   - The exact finite/ratio helper logic was separately compiled for i386
+     using GCC -m32, C89, freestanding mode, -Wall -Wextra -Wpedantic,
+     -Wconversion, -Wsign-conversion and -Werror.
+   - Result: i386 compile passed.
+   - No i386 runtime result is claimed; the host cannot execute the
+     produced 32-bit binary.
+
+6. Compatibility and warnings:
+   - The recorded standard-valid filter coefficients for LPF1, HPF1,
+     LPF2, HPF2, BPF2, Notch2, Peak2, LowShelf2 and HighShelf2 were
+     identical between fixed_v4 and fixed_v5.
+   - The strict C23 partial-source test build emitted 48 compiler warnings
+     in pre-existing/unmodified source lines (mostly conversion warnings
+     in unrelated or untouched processing functions). No warning was
+     emitted in the new shared finite/ratio helper bodies or the modified
+     parameter-validation entry points.
+   - This is not a warning-free full-source build.
+   - No complete miniaudio build, platform SDK build, native audio device
+     test, or Audio Engine integration/runtime test was performed.
+   - Full Audio Engine testing remains deferred until the agreed 1.0v
+     milestone.
+
+Compatibility notes:
+- No public API signatures or public structure layouts were changed.
+- No arbitrary gain ceiling, Q ceiling, shelf-slope ceiling or
+  MA_MAX_CHANNELS restriction was added to dynamic-channel APIs.
+- For void setters, invalid non-finite updates are ignored because the
+  API has no error return.
+- ma_linear_resampler_get_heap_layout() now uses a valid dummy LPF
+  configuration solely for heap-size calculation, avoiding a false
+  Nyquist rejection.
+
+Status:
+- CORE-AUDIT-006 is addressed by REPAIR-007 for the filter and control
+  families listed above in this partial S1-S45 source.
+- Invalid baseline behavior was reproduced against fixed_v4.
+- 88 targeted checks pass across four C23 configurations and ASan/UBSan.
+- Standard valid filter coefficients remained identical in the tested set.
+- C89 and i386 compile-only checks passed.
+- No changes were made to the uploaded input source or upstream miniaudio.
+- fixed_v5 remains an independent working copy, not a complete miniaudio.h.
+
+Remaining follow-up:
+- Continue numerical and range review of other DSP processing APIs and
+  sample-format conversion paths not covered by this repair.
+- Review the filter/parameter validation changes after final assembly
+  with the later source chunks and perform the full-header build matrix.
+- Compile all affected backend/platform targets with their native SDKs.
+- Keep full Audio Engine testing deferred until the agreed 1.0v milestone.
+
+======================================================================
+END OF REPAIR-007
+======================================================================
