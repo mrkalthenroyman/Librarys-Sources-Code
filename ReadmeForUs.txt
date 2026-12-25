@@ -12034,3 +12034,214 @@ Remaining follow-up:
 ======================================================================
 END OF REPAIR-003
 ======================================================================
+
+
+
+======================================================================
+REPAIR LOG — CORE-AUDIT-005: ma_get_bytes_per_frame AND ITS CONSUMERS
+======================================================================
+
+REPAIR-004 — Widen frame-size arithmetic and guard dependent PCM ranges
+----------------------------------------------------------------------
+
+Input snapshot:
+- User-provided partial source:
+  miniaudio_batch_s1_to_s45.c
+- Input SHA-256:
+  64c94b25c676aa3b43ac9b27dbb0435e6a037dd731252e3f89e0f1ba5e6f7fb9
+- Input size: 2,811,263 bytes; 67,156 physical lines.
+- Pinned upstream identity remains miniaudio v0.11.26:
+  commit 877ea4a7c2601c7b0f2a44e83dfac42e6470fea6
+  source header blob b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+Source finding:
+- ma_get_bytes_per_frame(format, channels) originally returned ma_uint32
+  and evaluated ma_get_bytes_per_sample(format) * channels in ma_uint32.
+- The maximum valid product for the current format table is:
+  4 * UINT32_MAX = 17,179,869,180 bytes per frame.
+  This fits ma_uint64 but not ma_uint32.
+- A caller widening the old result after the call could not repair the
+  multiplication that had already wrapped.
+- The same narrow helper expression exists in the pinned upstream
+  revision. This is an inherited upstream arithmetic weakness, not a
+  newly introduced defect in the S1-S45 assembly.
+- The uploaded snapshot contained 119 textual occurrences of the helper
+  (including its definition); therefore changing its result width required
+  review of local result variables, divisors, memory sizes and pointer math.
+
+Changes in the independent fixed_v2 working copy:
+1. Central helper:
+   - ma_get_bytes_per_frame() now returns ma_uint64.
+   - Both factors are widened before multiplication.
+   - Invalid format and zero channels retain the zero sentinel.
+   - No MA_MAX_CHANNELS cap was added. Dynamic-channel APIs remain
+     independent of the fixed channel-map limit.
+   - No public API signature or public structure layout was changed.
+
+2. Checked arithmetic:
+   - Added ma_uint64_mul_checked() for checked 64-bit multiplication.
+   - Added ma_get_pcm_frame_range_size() to check frameCount * bytesPerFrame,
+     reject zero/invalid BPF, detect ma_uint64 overflow, and require the
+     complete byte range to fit MA_SIZE_MAX before pointer arithmetic or
+     memory access.
+   - Updated the relevant local BPF variables to ma_uint64, including
+     ma_pcm_rb_get_bpf().
+
+3. Generic PCM helpers:
+   - ma_copy_pcm_frames() and ma_silence_pcm_frames() now avoid copying or
+     clearing when the entire byte range cannot be represented/addressed.
+   - ma_offset_pcm_frames_ptr() and its const sibling return NULL when the
+     byte offset is invalid or cannot fit the platform's size_t.
+   - The void-returning copy/silence helpers cannot report an error; their
+     safe behavior for an unrepresentable range is therefore to do nothing.
+
+4. PCM ring buffer and delay:
+   - Preserved/re-integrated the safe PCM frame-to-byte conversion helper
+     for acquire_read/acquire_write/commit_read/commit_write/seek_read/
+     seek_write.
+   - ma_pcm_rb_init_ex() validates the widened BPF before narrowing to the
+     generic ring-buffer byte-size fields.
+   - ma_delay_init() validates the full f32 allocation size before
+     converting it to size_t; ma_delay_process_pcm_frames() uses a size_t
+     sample index for cursor * channels.
+   - These changes do not impose MA_MAX_CHANNELS on dynamic channel counts.
+
+5. Public processing entry points and generators:
+   - ma_channel_converter_process_pcm_frames() validates both output and
+     (when present) input frame ranges before internal per-frame offsets.
+   - ma_data_converter_process_pcm_frames() validates caller-provided input
+     and output capacities before the converter's internal pointer offsets.
+   - ma_panner_process_pcm_frames() and ma_fader_process_pcm_frames()
+     validate their input/output range before processing.
+   - Waveform, pulsewave and noise read functions validate the requested
+     output range before entering generator loops.
+   - The four waveform generators and three noise generators now keep their
+     manually calculated bytes-per-frame value in ma_uint64 rather than
+     ma_uint32.
+
+6. Native/backend buffer boundaries reviewed and guarded in source:
+   - WinMM: WAVEHDR DWORD period length and total heap accumulation.
+   - DirectSound: DWORD buffer-byte sizes.
+   - PulseAudio: pa_buffer_attr byte lengths; values exceeding the 32-bit
+     fields use UINT32_MAX as the documented server-default sentinel.
+   - CoreAudio: AudioBufferList allocation arithmetic and UInt32 byte-size
+     fields.
+   - JACK: intermediary buffer-size multiplication and MA_SIZE_MAX bound.
+   - audio(4): signed int period-byte-size bound.
+   - OSS: period-byte-size bound before power-of-two rounding.
+   - OpenSL ES: SLuint32 per-buffer length and size_t aggregate allocation.
+   - Device input/intermediary cache allocations: checked multiplication
+     and MA_SIZE_MAX before allocation.
+   - PulseAudio buffer-attribute reference:
+     https://www.freedesktop.org/software/pulseaudio/doxygen/structpa__buffer__attr.html
+
+7. Portability preprocessor repair retained:
+   - MA_SIZE_MAX_IS_64BIT is used for the two #if tests instead of testing
+     the cast-based MA_SIZE_MAX expression directly. This preserves the
+     previously identified MA_NO_STDINT fallback fix in this assembled
+     S1-S45 source.
+
+Files:
+- Input:
+  miniaudio_batch_s1_to_s45.c
+- Corrected independent working copy:
+  miniaudio_batch_s1_to_s45_fixed_v2.c
+- SHA-256:
+  3baf2b26929d9316489a599407a2cfbed2c7d2cc5c830318eb965c57ddf552b0
+- Unified diff from the exact uploaded input:
+  miniaudio_batch_s1_to_s45_fixed_v2.diff
+- Diff SHA-256:
+  cf91fb463ed60b269a5cd1a97eaf0bd5edaa48f07c92630745a5f58214fa89e8
+- Targeted regression test:
+  miniaudio_bpf_repair_test_v2.c
+- Baseline vulnerable-behavior reproducer:
+  miniaudio_bpf_repair_baseline.c
+- 32-bit freestanding compile-only harness:
+  miniaudio_pcm_rb_32bit_compile.c
+
+Validation performed:
+1. Baseline reproduction:
+   - Built a targeted test against the exact uploaded source.
+   - The f32 stereo request 0x20000008 frames has the mathematical byte
+     size 0x100000040, but the old ma_uint32 expression wrapped to 0x40.
+   - The original PCM ring-buffer commit path accepted the wrapped 64-byte
+     operation.
+   - Result: BASELINE_OVERFLOW_REPRODUCED=PASS.
+
+2. C23 targeted runtime regression:
+   - Compiled the partial S1-S45 source with MINIAUDIO_IMPLEMENTATION,
+     MA_NO_DEVICE_IO, MA_NO_DECODING, MA_NO_RESOURCE_MANAGER and
+     MA_NO_ENGINE; generation was included.
+   - Used function/data sections and linker garbage collection because
+     this assembled fragment omits the Resource Manager job-handler
+     implementations. Test-only stubs satisfy those static references;
+     the stubbed Resource Manager paths are not invoked.
+   - Exercised all supported format BPF results, UINT32_MAX channel
+     arithmetic, invalid format/zero-channel sentinel behavior, PCM ring
+     buffer acquire/commit/seek behavior, delay processing, generic
+     copy/silence/offset helpers, waveform/pulsewave/noise range checks,
+     channel/data converter range checks, and panner/fader range checks.
+   - Result: BPF_REPAIR_TEST=PASS.
+
+3. Configuration variants:
+   - C23 with MA_NO_STDINT: PASS.
+   - C23 with MA_MAX_CHANNELS=32: PASS; dynamic-channel tests still
+     accept 255 channels where the relevant APIs permit them.
+   - AddressSanitizer + UndefinedBehaviorSanitizer with leak detection:
+     PASS; no sanitizer diagnostics.
+
+4. 32-bit source compatibility:
+   - Extracted the exact widened helper and PCM ring-buffer helper/wrapper
+     logic into a freestanding i386 compile harness.
+   - GCC -m32 C23 compilation passed with -Wall -Wextra -Wpedantic,
+     -Wconversion, -Wsign-conversion and -Werror.
+   - This was compile-only. The environment cannot execute the i386
+     binary; no 32-bit runtime result is claimed.
+
+5. Warnings and scope:
+   - The C23 source/test build completed, but reported 70 warnings in
+     pre-existing/unmodified code in this partial source (including
+     sign-conversion, alignment-macro and floating conversion warnings).
+     The warnings were not globally silenced or treated as proof of a
+     warning-free build.
+   - The changed helper, checked range helper and targeted PCM test paths
+     produced no diagnostics in this build.
+   - Backend-specific code was source-reviewed, but was not compiled
+     against Windows, Apple, Android, PulseAudio, JACK, OSS or other
+     target SDKs in this environment.
+   - No complete miniaudio build, no Audio Engine build, no backend device
+     runtime test and no Audio Engine integration test was performed.
+   - Full Audio Engine tests remain deferred until the agreed 1.0v milestone.
+
+Compatibility/performance note:
+- The widened helper is a private static inline implementation helper;
+  public API signatures and public structure layouts were not changed.
+- The helper now uses 64-bit multiplication. The correctness tests do not
+  measure performance on 32-bit CPUs. Benchmark the normal audio callback
+  paths on the project's 32-bit targets before treating performance as
+  verified.
+
+Remaining work:
+- Review every remaining public frame-processing API that performs its
+  own per-frame pointer arithmetic but does not route through the guarded
+  PCM range helpers, especially DSP/filter families and any backend paths
+  not covered by the native-size checks above.
+- Complete the source/SDK build matrix for the guarded native backend
+  changes on their actual target platforms.
+- CORE-AUDIT-004 remains open: checked multiplication/addition/alignment
+  across DSP heap-layout calculations, including noise heap layout.
+- The partial S1-S45 file is still not a complete replacement for the
+  upstream miniaudio.h; final full-header assembly and cross-section
+  validation remain separate milestones.
+
+Status:
+- Implemented in an independent local fixed_v2 working copy.
+- Baseline overflow behavior reproduced on the uploaded source.
+- Targeted x86_64 runtime, configuration variants, sanitizer run and
+  i386 compile-only checks passed.
+- Not merged into miniaudio upstream or the user's source snapshot.
+- README documents the repair and its validation limits.
+
+======================================================================
+END OF REPAIR-004
+======================================================================
