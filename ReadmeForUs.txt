@@ -14995,3 +14995,195 @@ Remaining follow-up:
 ======================================================================
 END OF REPAIR-016
 ======================================================================
+
+======================================================================
+CORE-AUDIT-015 — GENERATION PHASE / FLAC-MP3-VORBIS OPTIONAL DECODER RANGES
+======================================================================
+
+REPAIR-017 — Guard waveform phase math and decoder output/callback budgets
+------------------------------------------------------------------------
+
+Input and parent:
+- User's partial source: miniaudio_batch_s1_to_s45.c
+- Original source SHA-256:
+  64c94b25c676aa3b43ac9b27dbb0435e6a037dd731252e3f89e0f1ba5e6f7fb9
+- Parent working copy: miniaudio_batch_s1_to_s45_fixed_v14.c
+- Parent SHA-256:
+  c6a513bdc5fee48ddcb0570c58430fb924df14731e9a169f4e1f6a796543454b
+- Upstream reference: miniaudio v0.11.26, commit
+  877ea4a7c2601c7b0f2a44e83dfac42e6470fea6
+- Upstream header blob:
+  b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+Confirmed findings in fixed_v14:
+1. ma_waveform__data_source_on_get_cursor() converted a potentially negative
+   or out-of-range double to ma_uint64 without checking representability.
+   A seek beyond INT64_MAX followed by cursor retrieval triggered
+   float-to-unsigned undefined behavior.
+2. Square/triangle/sawtooth waveform phase calculation converted arbitrary
+   double phase values to ma_int64 to obtain a fractional component. Large
+   phase values triggered out-of-range float-to-signed conversion.
+3. Waveform and Pulsewave null-output skip and seek paths narrowed ma_uint64
+   frame counts/indices to ma_int64 before using them in double arithmetic.
+4. Vorbis Pull Mode passed pFramesOut == NULL to
+   stb_vorbis_get_samples_float_interleaved(), even though the STB routine
+   writes decoded samples through that pointer. This did not implement the
+   data-source NULL-output skip contract safely.
+5. Vorbis Push Mode needed stricter validation of callback byte counts and
+   parser-reported consumed bytes, sample counts and packet pointer.
+6. Vorbis no-frame/EOF result handling could overwrite a prior callback or
+   parser error with MA_AT_END.
+7. MP3 NULL-output forwarding and direct FLAC/MP3 output frame-range checks
+   needed independent wrapper-level validation.
+8. Existing adequate bounds on MP3 seek-point allocation and Gainer's
+   >32-channel fallback were confirmed; no duplicate bounds were added.
+
+Changes in the independent fixed_v15 working copy:
+1. Waveform cursor conversion:
+   - Reject negative and NaN cursor values before floating-to-unsigned
+     conversion.
+   - Return MA_TOO_BIG and saturate the output cursor to MA_UINT64_MAX when
+     the double value is >= 2^64.
+2. Waveform phase:
+   - Use time - floor(time) for square, triangle and sawtooth phase.
+   - Remove casts of arbitrary double phase values to ma_int64.
+   - Use double multiplication for waveform/pulsewave frame advancement rather
+     than narrowing ma_uint64 frame counts or indices to ma_int64.
+3. Vorbis Pull Mode:
+   - NULL-output reads decode into a bounded local float scratch buffer.
+   - Chunk size is constrained by the scratch capacity and int API limits.
+   - Reject invalid returned sample counts and checked cursor overflow.
+4. Vorbis Push Mode:
+   - Validate bytesRead <= bytesAvailable before increasing dataSize.
+   - Validate parser consumedDataSize, samplesRead and packet pointer before
+     mutating push-cache state.
+   - Reject dataSize > INT_MAX before passing it to stb_vorbis.
+   - Treat successful zero-byte reads as end-of-stream to prevent zero-progress
+     retry loops.
+   - Preserve callback/parser errors rather than replacing them with MA_AT_END.
+   - Cleanup partially initialized push data and concrete handles on failure;
+     base data-source uninit is called on failure paths.
+5. MP3:
+   - Validate the caller output frame range before direct decode.
+   - NULL-output skip uses bounded f32/s16 scratch buffers in chunks, rather
+     than passing NULL to the dr_mp3 read implementation.
+   - Reject backend frame counts greater than the requested chunk.
+6. FLAC:
+   - Validate the output frame byte range before direct decode when an output
+     buffer is supplied.
+   - Reject backend frame counts greater than the requested count.
+   - Preserve MA_INVALID_DATA instead of replacing it with MA_AT_END.
+7. C89 declaration ordering:
+   - Move declarations to the beginning of blocks in the touched FLAC/MP3 and
+     Waveform paths.
+   - Also clean the previously mixed declarations in interleave/deinterleave,
+     the rectangular channel-weight helper, Vorbis read and Decoder stack
+     paths.
+   - Strict ISO C90 syntax-only validation now passes for this partial source
+     plus the focused test translation unit.
+8. No public function signature or public structure layout changed.
+
+Files and identities:
+- Working copy: miniaudio_batch_s1_to_s45_fixed_v15.c
+- SHA-256:
+  b29af102219df7466ae96b01e6fb9edd8ccf184ac2b45892e6baae861b990a88
+- Incremental diff fixed_v14 -> fixed_v15:
+  miniaudio_generation_codec_repair.diff
+- Incremental diff SHA-256:
+  fa24b6cc83422429377614f5ae276de8f48bffd832e20f8350f7c766d67641eb
+- Full diff original S1-S45 -> fixed_v15:
+  miniaudio_batch_s1_to_s45_fixed_v15_full.diff
+- Full diff SHA-256:
+  679e76511f684795ec992a87cc7748bed00acf59acc885aeb4c19effcd9b01dc
+- New focused regression:
+  miniaudio_generation_codec_regression_test.c
+- Test SHA-256:
+  04268f97ee324ea23e2d4cde6ee57269ca3e0e6b6b8eb3a5ea35458d3640b66a
+- Baseline reproducer against fixed_v14:
+  miniaudio_generation_codec_baseline_v14.c
+- Baseline sanitizer output:
+  miniaudio_generation_codec_baseline_v14.txt
+- Configuration outputs:
+  miniaudio_generation_codec_default.txt
+  miniaudio_generation_codec_no_stdint.txt
+  miniaudio_generation_codec_max_channels_32.txt
+  miniaudio_generation_codec_no_threading.txt
+  miniaudio_generation_codec_reference_conversion.txt
+- Sanitizer output:
+  miniaudio_generation_codec_sanitizer.txt
+- Strict C89 output:
+  miniaudio_generation_codec_c89_final.txt
+- Strict C23 warning logs:
+  miniaudio_generation_codec_strict_v14.txt
+  miniaudio_generation_codec_strict_v15.txt
+- Earlier suites rebuilt against fixed_v15:
+  miniaudio_generation_codec_prior_suites_v15_validation.txt
+- Full validation report:
+  miniaudio_generation_codec_validation.txt
+- SHA-256 manifest:
+  miniaudio_generation_codec_repair.sha256
+
+Validation:
+1. New focused regression:
+   - 41 checks, zero failures.
+2. Configuration matrix:
+   - C23 default: PASS (41).
+   - MA_NO_STDINT: PASS (41).
+   - MA_MAX_CHANNELS=32: PASS (41).
+   - MA_NO_THREADING with MA_NO_DEVICE_IO: PASS (41).
+   - MA_USE_REFERENCE_CONVERSION_APIS: PASS (41).
+3. Sanitizers for the new 41-check suite:
+   - AddressSanitizer, UndefinedBehaviorSanitizer, float-cast-overflow and
+     pointer-overflow pass with leak detection enabled; no diagnostics.
+4. Compiler checks:
+   - Strict ISO C89 syntax-only with -pedantic -Werror: PASS.
+   - Strict C23 syntax-only: PASS.
+   - Strict C23 warning count in the source+test translation unit is 47
+     on fixed_v14 and 41 on fixed_v15. No warning was introduced by the
+     modified processing paths.
+5. Baseline reproduction against fixed_v14:
+   - UBSan reproduces out-of-range floating-to-unsigned conversion in
+     ma_waveform__data_source_on_get_cursor().
+   - UBSan reproduces out-of-range floating-to-signed conversion in
+     ma_waveform_square_f32().
+   - The Vorbis NULL-output Pull Mode test records one NULL output passed to
+     the decoder in the old implementation.
+6. Earlier regression suites rebuilt and executed against fixed_v15:
+   - Data Source / Resampler: 2,081 checks.
+   - Decoder I/O: 6 checks.
+   - PCM Pointer / Ring Buffer: 29 checks.
+   - Typed PCM conversion/interleave/deinterleave: 52 checks, one documented
+     skip.
+   - DSP Processing: 62 checks.
+   - Decoder intermediary: 34 checks.
+   - Data Converter partial-error: 21 checks.
+   - Device Cache partial-error: 24 checks.
+   - Device fixed-size backend guard: 19 checks.
+   - PulseAudio/JACK callback stubs: 23 checks.
+   - DSP/Encoder range: 53 checks.
+   - Previous-suite total: 2,404 checks, zero failures, one documented skip.
+   - Including the new suite: 2,445 check counters, zero failures, one
+     documented skip.
+   - Previous suites were functionally re-run; they were not all re-run under
+     sanitizers during this repair.
+7. Codec validation scope:
+   - FLAC, MP3 and Vorbis wrapper tests use controlled backend/library stubs.
+     They verify wrapper range, skip, count and callback contracts.
+   - No actual FLAC/MP3/Vorbis media-file decode, codec round-trip or full
+     upstream embedded-codec integration test was performed.
+8. Scope:
+   - S1-S45 remains a partial fragment, not the complete miniaudio.h.
+   - No full-header build, native platform SDK build, hardware audio test or
+     Audio Engine integration test was performed.
+   - Original S1-S45 source and upstream miniaudio were not modified.
+   - Full Audio Engine integration tests remain deferred until milestone 1.0v.
+
+Remaining follow-up:
+- After full-header assembly, validate wrappers against the exact embedded
+  dr_mp3, dr_flac and stb_vorbis implementation versions and real media.
+- Continue reviewing optional codec and encoding buffers not present in S1-S45.
+- Preserve the agreed 1.0v deferral for full Audio Engine integration tests.
+
+======================================================================
+END OF REPAIR-017
+======================================================================
