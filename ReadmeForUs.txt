@@ -13236,3 +13236,205 @@ Remaining follow-up:
 ======================================================================
 END OF REPAIR-008
 ======================================================================
+
+
+======================================================================
+CORE-AUDIT-008 — DIRECT TYPED PCM CONVERSION / TYPED
+INTERLEAVE-DEINTERLEAVE RANGE VALIDATION
+======================================================================
+
+REPAIR-009 — Guard direct typed conversion and planar PCM entry points
+------------------------------------------------------------------------
+
+Input and parent:
+- User-provided partial source:
+  miniaudio_batch_s1_to_s45.c
+- Original input SHA-256:
+  64c94b25c676aa3b43ac9b27dbb0435e6a037dd731252e3f89e0f1ba5e6f7fb9
+- Parent working copy:
+  miniaudio_batch_s1_to_s45_fixed_v6.c
+- Parent SHA-256:
+  3291a9d8b0524932ea7aea778adb23ae8027253b8e9c8f727e7b3bb14bfd92c7
+- Upstream reference:
+  miniaudio v0.11.26
+  commit 877ea4a7c2601c7b0f2a44e83dfac42e6470fea6
+  header blob b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+Upstream/source audit:
+- The exact upstream header at the commit above was inspected.
+- All 25 public direct typed ma_pcm_*_to_* conversion functions were
+  present without a source/destination byte-range guard.
+- All 10 typed ma_pcm_interleave_* / ma_pcm_deinterleave_* entry points
+  were present without an aggregate checked sample-count / byte-range
+  guard.
+- The audited public conversion set is:
+  u8, s16, s24, s32 and f32 as source formats crossed with the five
+  destination formats.
+- The planar set is interleave and deinterleave for u8, s16, s24, s32
+  and f32.
+- The direct s24 conversion routines and s24 planar indexing use
+  three-byte sample offsets; count-derived multiplication therefore
+  needs to be validated before dispatch/loop entry.
+- fixed_v6 already contained the aggregate range checks and channel
+  pointer checks added to the raw f32 interleave/deinterleave wrappers
+  in REPAIR-008. The f32 wrappers are included here for a consistent
+  pointer-array-span check and a unified audit of all ten typed planar
+  entry points.
+
+Changes in the independent fixed_v7 working copy:
+1. Direct typed conversion entry points (25/25):
+   - Added ma_pcm_conversion_range_is_valid().
+   - Every public ma_pcm_<source>_to_<destination>() wrapper now checks
+     both sampleCount * sourceBytesPerSample and
+     sampleCount * destinationBytesPerSample before dispatching to its
+     reference, optimized, SSE2 or NEON path.
+   - The checks use ma_get_pcm_sample_range_size(), which rejects both
+     ma_uint64 multiplication overflow and ranges larger than MA_SIZE_MAX.
+   - This also protects copy-style same-format functions whose byte
+     count was previously calculated directly, including u8->u8,
+     s16->s16, s24->s24, s32->s32 and f32->f32.
+   - The conversion arithmetic, sample scaling and dither algorithms
+     were not changed in this repair.
+
+2. Typed interleave/deinterleave entry points (10/10):
+   - Added ma_pcm_channel_pointer_array_is_addressable() to validate
+     channels * sizeof(void*) before indexing the planar pointer array.
+   - All ten wrappers now validate the top-level pointers, non-zero
+     channel count, frame-derived sample count and total byte range
+     before entering the typed implementation.
+   - All channel pointers are checked before the first destination
+     write. A null pointer in a later channel therefore cannot leave
+     earlier channels partially modified.
+   - The checks use each format's actual sample width: 1 byte for u8,
+     sizeof(ma_int16) for s16, 3 bytes for s24, sizeof(ma_int32) for s32,
+     and sizeof(float) for f32.
+   - No arbitrary MA_MAX_CHANNELS limit was introduced.
+   - These are void APIs, so invalid ranges or missing required pointers
+     cause an early no-op; their signatures were not changed.
+
+Files:
+- Corrected independent working copy:
+  miniaudio_batch_s1_to_s45_fixed_v7.c
+- SHA-256:
+  9cf7300f0a2f54c41e97dae1f97f55b9f5b2cb489973e65dea2158a63c61560a
+- Incremental diff from fixed_v6 to fixed_v7:
+  miniaudio_pcm_range_repair.diff
+- Incremental diff SHA-256:
+  6fde18cc6f3c287ddd7ddb3f963192d7cbbd6bf2911a33586e79c36ec885f9c2
+- Full diff from original S1-S45 input to fixed_v7:
+  miniaudio_batch_s1_to_s45_fixed_v7_full.diff
+- Full diff SHA-256:
+  490cc4e93aea486d01cbe157a926d034c14b0b6a4a96eb1dc528c55eb252bfdb
+- Targeted range/entry-point regression:
+  miniaudio_pcm_range_repair_entrypoints_test.c
+- Test SHA-256:
+  3b9fe79a0f01e2ff78ee3fe6980d5ff3b1d2abfe30ea6accefbdfb0faff20822
+- Normal-data compatibility test:
+  miniaudio_pcm_conversion_compatibility_test.c
+- Compatibility test SHA-256:
+  5a8e57be2df4111092c5cc8b8ebcf5bbdd29390e605fd46e716667fa8554b898
+- Inherited DSP regression test rebuilt against fixed_v7:
+  miniaudio_pcm_range_repair_regression_test.c
+- Regression test SHA-256:
+  60693d6bf16d88fe22ef8bb545d06f45147abd14a2e0d39e07cb96900ca5d372
+- C89 / i386 freestanding range-helper compile harness:
+  miniaudio_pcm_range_i386_compile.c
+- i386 harness SHA-256:
+  7eb888196ca0e82f8d976118574e40447b7666fd5307eca6d31c163eb44e2c15
+- Artifact checksums:
+  miniaudio_pcm_range_repair.sha256
+
+Validation performed:
+1. Static coverage:
+   - Confirmed 25/25 direct typed conversion wrappers contain the
+     source-and-destination range guard.
+   - Confirmed 10/10 typed interleave/deinterleave wrappers contain
+     aggregate sample-range and channel-pointer-array checks.
+2. Targeted range tests:
+   - 52 checks passed; zero failures.
+   - Covered all 25 direct converters except one unrepresentable test
+     case described below, both interleave and deinterleave for all five
+     formats, overflowing frameCount * channels, representable sample
+     counts whose aggregate byte range exceeds MA_SIZE_MAX, and
+     null-channel atomicity (no partial output writes).
+   - One test was skipped on the 64-bit host: u8->u8 has a one-byte
+     source and destination range, so no ma_uint64 count can exceed
+     64-bit SIZE_MAX by multiplication. On a 32-bit size_t target the
+     corresponding count-overflow case is representable and is covered
+     by the helper compile harness, but no 32-bit runtime test is claimed.
+   - Result:
+       PCM_RANGE_ENTRYPOINT_CHECKS=52
+       PCM_RANGE_ENTRYPOINT_SKIPS=1
+       PCM_RANGE_ENTRYPOINT_FAILURES=0
+       PCM_RANGE_ENTRYPOINT_RESULT=PASS
+3. Configuration variants:
+   - C23 default: PASS (52 checks).
+   - C23 with MA_NO_STDINT: PASS (52 checks).
+   - C23 with MA_MAX_CHANNELS=32: PASS (52 checks).
+   - C23 with MA_NO_THREADING: PASS (52 checks).
+   - C23 with MA_USE_REFERENCE_CONVERSION_APIS: PASS (52 checks).
+4. Sanitizers:
+   - AddressSanitizer, UndefinedBehaviorSanitizer and
+     float-cast-overflow were enabled together with leak detection.
+   - Result: 52 checks passed; no sanitizer diagnostics.
+5. Existing DSP regression:
+   - The 62-check REPAIR-008 regression suite was rebuilt against
+     fixed_v7.
+   - Result:
+       DSP_PROCESSING_CHECKS=62
+       DSP_PROCESSING_FAILURES=0
+       DSP_PROCESSING_RESULT=PASS
+6. Valid-data compatibility:
+   - All 25 direct typed conversion functions were run on ordinary
+     finite/integer sample vectors with dither disabled.
+   - All five planar formats were interleaved and deinterleaved and
+     checked for byte-exact round-trip.
+   - fixed_v6 and fixed_v7 produced the same compatibility hash:
+       012AA0F4B83E59BD
+   - Thus the tested ordinary conversion and planar PCM output remained
+     byte-identical; only invalid-range/null-channel calls now return
+     before access.
+7. C89 / 32-bit compile compatibility:
+   - A freestanding helper harness compiled and linked under GCC -m32,
+     -std=c89, -Wall, -Wextra, -Wpedantic, -Wconversion,
+     -Wsign-conversion and -Werror (with -Wno-long-long).
+   - The output was confirmed as a statically linked i386 ELF.
+   - The full S1-S45 test translation unit could not be compiled for
+     -m32 because the host lacks the 32-bit libc headers
+     (bits/libc-header-start.h).
+   - No i386 runtime pass is claimed.
+8. Strict warnings and scope:
+   - The strict syntax-only compile reported 46 warnings in other
+     pre-existing portions of the partial source.
+   - No warning was reported in the newly added range helpers or the
+     modified conversion/interleave/deinterleave wrappers.
+   - This is not a warning-free full-header build.
+   - No complete miniaudio build, native platform SDK build, actual
+     audio-device/backend runtime test or Audio Engine integration test
+     was performed.
+
+Compatibility and behavior notes:
+- No public function signature or public structure layout was changed.
+- Valid input behavior was byte-identical in the tested compatibility set.
+- The new early returns affect only inputs whose computed source/output
+  ranges cannot be represented/addressed or whose required channel
+  pointers are null.
+- The S1-S45 source remains a partial working fragment, not a replacement
+  for the complete upstream miniaudio.h.
+- All changes remain in an independent fixed_v7 working copy. Neither
+  the original upload nor upstream miniaudio was modified.
+- Full Audio Engine testing remains deferred until the agreed 1.0v
+  milestone.
+
+Remaining follow-up:
+- Continue auditing the remaining non-conversion PCM processing APIs
+  and any typed variants present in later source chunks.
+- Review all range guards together after full-header assembly to check
+  for inconsistent validation policy or missed wrappers.
+- Run native builds against the appropriate Windows, Apple, Android,
+  Linux and BSD SDKs/toolchains before declaring those paths verified.
+- Keep full Audio Engine testing deferred until the agreed 1.0v milestone.
+
+======================================================================
+END OF REPAIR-009
+======================================================================
