@@ -13003,3 +13003,236 @@ Remaining follow-up:
 ======================================================================
 END OF REPAIR-007
 ======================================================================
+
+
+======================================================================
+CORE-AUDIT-007 — DSP PROCESSING PATHS / PCM CONVERSION / SAMPLE RANGES
+======================================================================
+
+REPAIR-008 — Make PCM sample processing arithmetic defined and bounded
+------------------------------------------------------------------------
+
+Input and parent:
+- User-provided partial source:
+  miniaudio_batch_s1_to_s45.c
+- Original input SHA-256:
+  64c94b25c676aa3b43ac9b27dbb0435e6a037dd731252e3f89e0f1ba5e6f7fb9
+- Parent working copy:
+  miniaudio_batch_s1_to_s45_fixed_v5.c
+- Parent SHA-256:
+  8147563d9b13032fe3a85a875244a335cf4f1a7fec3b2f21bdb51b0c4c4f9dc7
+- Upstream remains miniaudio v0.11.26:
+  commit 877ea4a7c2601c7b0f2a44e83dfac42e6470fea6
+  upstream header blob b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+Confirmed problems reproduced against fixed_v5:
+1. Signed left-shift undefined behavior:
+   - ma_pcm_u8_to_s16__reference() shifted a negative signed value left.
+   - ma_pcm_u8_to_s32__reference() shifted a negative signed value left.
+   - ma_pcm_s16_to_s32__reference() shifted a negative signed value left.
+   These are not defined C integer operations for negative operands.
+2. Floating-point to integer conversion:
+   - f32 NaN/Inf paths reached integer casts in PCM format conversion.
+   - NaN/out-of-range values reached conversion casts in the fixed 8.8
+     volume helper and in ma_copy_and_apply_volume_factor_* functions.
+   - UBSan/float-cast-overflow reported NaN or infinity outside the target
+     integer type's representable range.
+3. Fixed-point volume arithmetic:
+   - ma_apply_volume_unclipped_s16() multiplied a wide signed sample by
+     an 8.8 gain in a 32-bit signed intermediate; large samples overflowed
+     before the later clipping stage.
+   - s24/s32 fixed-volume products also needed a defined wide/saturating
+     multiplication path for their full intermediate range.
+4. Unsigned 8-bit PCM gain semantics:
+   - ma_copy_and_apply_volume_factor_u8() multiplied the raw unsigned
+     byte value. Since u8 PCM silence is 128, a half-gain operation
+     changed silence 128 into 64, introducing a large DC offset.
+   - Baseline example input {0,128,255} at 0.5 gain produced
+     {0,64,127} in the old implementation.
+5. PCM range multiplication:
+   - A number of PCM-frame/sample entry points calculated
+     frameCount * channels or sampleCount * bytesPerSample without
+     first proving that the product and addressable byte range fit.
+   - A crafted huge frame count wrapped to a small sample count, allowing
+     a volume/clip/convert/interleave operation to touch a tiny prefix and
+     return success. ma_mix_pcm_frames_f32() also returned success for
+     a request whose range could not be represented.
+6. 24-bit sign conversion:
+   - Reconstructing a signed s24 sample from an unsigned 32-bit bit pattern
+     could rely on an out-of-range unsigned-to-signed conversion, whose
+     result is implementation-defined.
+
+Changes in the independent fixed_v6 working copy:
+1. Signed PCM expansion:
+   - Replaced negative signed left shifts with multiplication by the exact
+     powers of two in u8->s16, u8->s32 and s16->s32 reference converters.
+   - The resulting values remain exactly the same for valid samples.
+2. Float-to-integer conversion:
+   - Added a PCM-specific f32 normalization helper.
+   - NaN is mapped to the zero-valued normalized sample before integer
+     conversion; positive/negative infinity and values beyond [-1,1] are
+     clipped to the representable normalized endpoints.
+   - Applied the protection to scalar conversion paths and to the s16
+     SSE2/NEON vector paths before their float-to-integer conversion.
+   - General ma_clip_f32() semantics were deliberately not changed: it
+     continues to preserve NaN and clip infinities as before.
+3. Fixed 8.8 gain:
+   - ma_float_to_fixed_16() now maps NaN to zero and saturates infinities
+     and out-of-range finite gains before conversion.
+   - s16 fixed-volume multiplication now uses a ma_int64 intermediate
+     and saturates its result to ma_int32 before the clipping stage.
+   - Added ma_mul_s64_s16_saturate(), implemented with unsigned 32-bit
+     limbs so the s24/s32 fixed-volume multiply does not require a 64-bit
+     division helper on 32-bit targets.
+4. Float volume-factor functions for integer PCM:
+   - Added saturating float-to-s16, float-to-s24-Q8 and float-to-s32
+     conversion helpers. NaN maps to zero; infinities and out-of-range
+     values saturate instead of invoking undefined conversion behavior.
+   - s24 sign extension is now expressed without relying on an
+     out-of-range unsigned-to-signed cast.
+   - s24/s32 unity-gain paths preserve the original bytes exactly.
+   - u8 gain is now applied around the PCM silence midpoint 128:
+       output = 128 + saturate((input - 128) * gain)
+     Unity gain is bit-preserving; half gain preserves silence at 128.
+   - F32-to-f32 volume processing retains its floating-point behavior;
+     NaN propagation in the floating-point domain was not redefined here.
+5. Checked PCM range helpers:
+   - Added helpers to validate sampleCount * bytesPerSample and
+     frameCount * channels * bytesPerSample before memory access.
+   - Guards were added to the audited sample clipping and volume/clip
+     functions, PCM-frame volume-factor wrappers, ma_clip_pcm_frames(),
+     ma_copy_and_apply_volume_and_clip_pcm_frames(),
+     ma_convert_pcm_frames_format(), ma_pcm_convert() and
+     ma_mix_pcm_frames_f32().
+   - A range that cannot be represented/addressed is rejected (or is a
+     no-op for a void API) before the first output write.
+   - Generic interleave/deinterleave and raw f32 interleave/deinterleave
+     now validate aggregate range and required channel pointers before
+     changing output.
+   - Direct typed ma_pcm_*_to_* conversion entry points and typed
+     u8/s16/s24/s32 raw interleave/deinterleave still need a separate
+     range audit; this repair does not claim every low-level conversion
+     entry point in the full library is covered.
+
+Files:
+- Corrected independent working copy:
+  miniaudio_batch_s1_to_s45_fixed_v6.c
+- SHA-256:
+  3291a9d8b0524932ea7aea778adb23ae8027253b8e9c8f727e7b3bb14bfd92c7
+- Incremental diff from fixed_v5 to fixed_v6:
+  miniaudio_dsp_processing_repair.diff
+- Incremental diff SHA-256:
+  519ddbbe04d42a77f18d3590550fd48b164c8a76a17386f6f368bfe82942adfb
+- Full diff from uploaded S1-S45 input to fixed_v6:
+  miniaudio_batch_s1_to_s45_fixed_v6_full.diff
+- Full diff SHA-256:
+  0acff336a1c182b796e4231ccc0b6c73e35f66f40d12c5f9e0b6eee24f915837
+- Targeted regression test:
+  miniaudio_dsp_processing_regression_test.c
+- Test SHA-256:
+  9356c9c7622b06e09847f59149e31be8a5e1b5c20959f826c463504c4f4b7d50
+- Baseline extended reproducer against fixed_v5:
+  miniaudio_dsp_processing_extended_baseline.c
+- Baseline reproducer SHA-256:
+  1f91343ed7ba158dbac2df8b9b6bafb3e28960f0e3cf209d6fe59801498a6429
+- 32-bit freestanding compile/link harness:
+  miniaudio_dsp_processing_i386_compile.c
+- i386 harness SHA-256:
+  3091ac90010c62a550bb2ce400e16813f177945916c506671f2aea9ce98004c6
+- Finite-path compatibility template:
+  miniaudio_dsp_processing_finite_compat_template.c
+- Integer volume-factor compatibility template:
+  miniaudio_dsp_processing_factor_compat_template.c
+- Artifact checksums:
+  miniaudio_dsp_processing_repair.sha256
+
+Validation performed:
+1. Baseline reproduction:
+   - The fixed_v5 baseline executable emitted UBSan diagnostics for
+     negative signed left shifts and NaN/Inf floating-to-integer casts.
+   - Fixed-volume s16 arithmetic emitted signed overflow for large inputs.
+   - The old u8 half-gain result for {0,128,255} was {0,64,127}.
+   - A huge frame-count request wrapped to a two-sample prefix in selected
+     wrappers; the old float mixer returned MA_SUCCESS and modified only
+     the small prefix.
+2. Targeted C23 regression:
+   - Built the S1-S45 partial implementation with MINIAUDIO_IMPLEMENTATION,
+     MA_NO_DEVICE_IO, MA_NO_DECODING, MA_NO_RESOURCE_MANAGER and MA_NO_ENGINE.
+   - Function/data sections and linker garbage collection were used because
+     the fragment omits Resource Manager job-handler implementations.
+     Test-only stubs satisfy those static references; they are not invoked.
+   - Covered signed sample expansion, f32 NaN/Inf conversion to u8/s16/s24/
+     s32, SIMD s16 dither paths, 8.8 fixed volume, fixed gain/clipping,
+     float-factor volume, u8 silence-centered gain, wide s24/s32 saturation,
+     and overflow rejection in the audited PCM-frame/mixer/interleave paths.
+   - Result:
+       DSP_PROCESSING_CHECKS=62
+       DSP_PROCESSING_FAILURES=0
+       DSP_PROCESSING_RESULT=PASS
+3. Sanitizers:
+   - AddressSanitizer, UndefinedBehaviorSanitizer and
+     float-cast-overflow were enabled together with leak detection.
+   - Result: 62 checks passed; no sanitizer diagnostics.
+4. Configuration variants:
+   - C23 default: PASS (62 checks).
+   - C23 with MA_NO_STDINT: PASS (62 checks).
+   - C23 with MA_MAX_CHANNELS=32: PASS (62 checks).
+   - C23 with MA_NO_THREADING: PASS (62 checks).
+   - C23 with MA_USE_REFERENCE_CONVERSION_APIS: PASS (62 checks).
+5. Compatibility comparisons:
+   - The finite conversion/fixed-volume compatibility output remained
+     byte-identical between fixed_v5 and fixed_v6:
+       4d6d441cfaa1c49b8e745c73d781079885d870c180524b4d5afc11e773db5b4d
+   - A separate factor-volume comparison for ordinary s16/s24/s32 data
+     at gain 0.625 also remained byte-identical:
+       4864e5f972ba3b3e70259653680f42517845996a5760142f23603b610be85788
+   - The u8 raw volume-factor result is intentionally different, because
+     it now respects the unsigned PCM silence midpoint at 128 rather than
+     multiplying the unsigned byte value directly.
+6. C89 / 32-bit source compatibility:
+   - The specialized multiplication/conversion helper harness compiled
+     and linked with GCC -m32, C89, freestanding mode, -Wall/-Wextra/
+     -Wpedantic/-Wconversion/-Wsign-conversion and -Werror.
+   - The produced file was confirmed as a statically linked i386 ELF.
+   - Attempted execution returned Exec format error (exit 126) because
+     the host does not execute i386 binaries. No 32-bit runtime pass is
+     claimed.
+7. Strict warnings and scope:
+   - The strict partial-source compile reported 49 warnings in total;
+     3 were in the regression-test source and the remainder were in
+     pre-existing source code, primarily conversion warnings.
+   - No warning was reported in the newly added checked-range and
+     saturating conversion helper bodies.
+   - This is not a warning-free full-header build.
+   - No complete miniaudio build, native platform SDK build, actual
+     audio-device/backend runtime test or Audio Engine integration test
+     was performed.
+   - Full Audio Engine testing remains deferred until the agreed 1.0v
+     milestone.
+
+Compatibility and behavior notes:
+- No public function signature or public structure layout was changed.
+- The u8 gain correction is an intentional behavior fix: PCM silence
+  remains 128 at every finite gain, and unity gain preserves input bytes.
+- Generic ma_clip_f32() keeps its prior NaN behavior; the NaN-to-zero
+  policy applies specifically to float-to-integer PCM conversion.
+- The S1-S45 source is a partial working fragment, not a replacement
+  for the complete upstream miniaudio.h.
+- All changes remain in an independent fixed_v6 working copy. Neither
+  the uploaded input nor upstream miniaudio was modified.
+
+Remaining follow-up:
+- Audit the remaining direct typed ma_pcm_*_to_* conversion entry points
+  and typed raw interleave/deinterleave functions for independent count
+  multiplication and pointer-range validation.
+- Continue checking other processing APIs not included in the S1-S45
+  fragment, then perform the full-header cross-section review after
+  all source chunks have been assembled.
+- Run native platform builds against the appropriate Windows, Apple,
+  Android, Linux and BSD SDKs/toolchains before declaring those paths
+  platform-verified.
+- Keep full Audio Engine testing deferred until the agreed 1.0v milestone.
+
+======================================================================
+END OF REPAIR-008
+======================================================================
