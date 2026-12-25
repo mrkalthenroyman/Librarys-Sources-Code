@@ -13438,3 +13438,260 @@ Remaining follow-up:
 ======================================================================
 END OF REPAIR-009
 ======================================================================
+
+
+======================================================================
+CORE-AUDIT-009 — PCM POINTER OFFSETS / GENERIC AND PCM RING-BUFFER
+SUBBUFFER LAYOUT
+======================================================================
+
+REPAIR-010 — Validate null bases, stored strides and subbuffer spans
+------------------------------------------------------------------------
+
+Input and parent:
+- User-provided partial source:
+  miniaudio_batch_s1_to_s45.c
+- Original input SHA-256:
+  64c94b25c676aa3b43ac9b27dbb0435e6a037dd731252e3f89e0f1ba5e6f7fb9
+- Parent working copy:
+  miniaudio_batch_s1_to_s45_fixed_v7.c
+- Parent SHA-256:
+  9cf7300f0a2f54c41e97dae1f97f55b9f5b2cb489973e65dea2158a63c61560a
+- Upstream reference:
+  miniaudio v0.11.26
+  commit 877ea4a7c2601c7b0f2a44e83dfac42e6470fea6
+  header blob b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+Confirmed baseline problems reproduced against fixed_v7:
+1. PCM frame offset helpers:
+   - ma_offset_pcm_frames_ptr() and
+     ma_offset_pcm_frames_const_ptr() performed pointer arithmetic even
+     when the base pointer was NULL.
+   - A NULL base with a valid non-zero frame offset returned a non-NULL
+     pointer value instead of failing safely.
+   - The original S1-S45 implementation also multiplied
+     offsetInFrames * bytesPerFrame without checked arithmetic. Earlier
+     range work had already added the checked byte calculation; this
+     repair adds the missing base-pointer validation.
+2. Generic ring-buffer preallocated stride narrowing:
+   - ma_rb stores subbufferStrideInBytes as ma_uint32, while
+     ma_rb_init_ex() accepts size_t.
+   - The preallocated-buffer branch narrowed the supplied size_t stride
+     without checking that it fitted ma_uint32.
+   - On a 64-bit host, stride 0x100000000 was accepted and stored as 0.
+     The getter then reported the default subbuffer size, not the
+     requested stride.
+3. Caller-owned subbuffer layout addressability:
+   - The preallocated-buffer branch did not validate the complete span
+     of all subbuffers.
+   - On a 32-bit target, (subbufferCount - 1) * stride + subbufferSize
+     could exceed SIZE_MAX, making valid-index subbuffer offsets
+     unrepresentable.
+4. Ring-buffer subbuffer pointer access:
+   - ma_rb_get_subbuffer_ptr() checked pRB but did not check pBuffer.
+     With a NULL base and non-zero offset it returned a non-NULL pointer
+     obtained from NULL-base pointer arithmetic.
+   - It also did not reject subbufferIndex >= subbufferCount.
+5. Ring-buffer offset multiplication:
+   - ma_rb_get_subbuffer_offset() multiplied subbufferIndex by stride
+     without checking the product or whether the final subbuffer extent
+     remained representable.
+
+These baseline observations were independently reproduced:
+- NULL_PCM_OFFSET=NONNULL
+- NULL_CONST_PCM_OFFSET=NONNULL
+- RB_WIDE_PREALLOC_STRIDE_RESULT=0 (MA_SUCCESS)
+- RB_STORED_STRIDE=0 after truncating the requested 0x100000000
+- RB_NULL_BASE_SUBBUFFER=NONNULL
+
+Upstream/source comparison:
+- The exact upstream definitions at commit
+  877ea4a7c2601c7b0f2a44e83dfac42e6470fea6 were inspected.
+- The upstream offset helpers directly apply ma_offset_ptr() after
+  multiplying frame offset by bytes per frame.
+- The upstream ma_rb_init_ex() preallocated path narrows the stride to
+  ma_uint32 without a representability or aggregate-span check.
+- The upstream ma_rb_get_subbuffer_ptr() checks pRB only, then performs
+  pointer arithmetic on the supplied pBuffer.
+- The upstream ma_rb_get_subbuffer_offset() multiplies index by stride
+  without checked arithmetic.
+
+Changes in the independent fixed_v8 working copy:
+1. PCM frame offset helpers:
+   - Both mutable and const offset helpers now return NULL immediately
+     when the base pointer is NULL.
+   - They retain the checked frame-to-byte range calculation introduced
+     by the earlier range repair.
+2. Preallocated ring-buffer layout:
+   - Added ma_rb_preallocated_span_is_addressable().
+   - It validates:
+       (subbufferCount - 1) * effectiveStride + subbufferSize
+     against the supplied addressable-size limit without overflowing.
+   - A zero stride is interpreted consistently with
+     ma_rb_get_subbuffer_stride(): effective stride equals subbuffer size.
+   - When a caller-owned buffer is supplied, ma_rb_init_ex() now rejects
+     strides that cannot fit the public ma_uint32 storage field.
+   - It validates the complete span against MA_SIZE_MAX before zeroing
+     or otherwise modifying the output ma_rb object.
+   - A too-wide stored stride returns MA_INVALID_ARGS; an aggregate span
+     that cannot be addressed returns MA_TOO_BIG.
+3. 32-bit-compatible arithmetic:
+   - The new preallocated-span helper uses size_t arguments and
+     size_t division, not ma_uint64 division.
+   - An initial 64-bit-division formulation was rejected after the i386
+     link test exposed an unwanted __udivdi3 dependency.
+   - The final helper compiles and links in the C89 freestanding i386
+     harness without undefined helper symbols.
+4. Subbuffer offset and pointer helpers:
+   - ma_rb_get_subbuffer_offset() checks that the index-derived offset
+     and complete subbuffer extent fit in MA_SIZE_MAX before multiplying.
+     It returns 0 when the requested arithmetic is not representable.
+   - ma_rb_get_subbuffer_ptr() now rejects a NULL rb, NULL base pointer,
+     out-of-range subbuffer index, zero stride, or unrepresentable
+     subbuffer span before pointer arithmetic.
+   - ma_pcm_rb_get_subbuffer_ptr() inherits the checked behavior through
+     its generic ring-buffer call.
+5. Related API review:
+   - ma_copy_pcm_frames(), ma_silence_pcm_frames(), sample clipping,
+     sample volume-factor processing, PCM-frame wrappers, clip-and-volume
+     functions and ma_mix_pcm_frames_f32() were reviewed in this pass.
+     Their previously added range checks already cover the corresponding
+     sample and byte calculations; no additional patch was needed here.
+   - ma_copy_and_apply_volume_factor_per_channel_f32() already validates
+     a non-zero frame/channel sample range before indexing the channel
+     gains. Because frameCount must be non-zero before the loop and each
+     gain is one float per channel, the checked frame sample range also
+     bounds the channel-gain array's representable byte count. No
+     redundant guard was added.
+   - No public function signature or public structure layout changed.
+
+Files:
+- Corrected independent working copy:
+  miniaudio_batch_s1_to_s45_fixed_v8.c
+- SHA-256:
+  8b0fedb9fca6a51a0521dfdd081c7cdb8cd43c1321823849718516278f64d610
+- Incremental diff from fixed_v7 to fixed_v8:
+  miniaudio_pcm_processing_range_repair.diff
+- Incremental diff SHA-256:
+  6adaad5bdbef41e140684d30c9c1aa609cc9a0d0df2d9e76f48c43428d38f072
+- Full diff from original S1-S45 input to fixed_v8:
+  miniaudio_batch_s1_to_s45_fixed_v8_full.diff
+- Full diff SHA-256:
+  9efdef017ce5d0185a2c0a691948e9a5016140dc63f1c49abfde2da2a8dabe0a
+- Focused PCM pointer/ring-buffer regression:
+  miniaudio_pcm_processing_range_regression_test.c
+- Test SHA-256:
+  f82faed775bb6e7dd3f00f4b968aa835da27c8d50665cdccdd0c28fa4a8ac4f3
+- Fixed_v8 version of the typed PCM range regression:
+  miniaudio_pcm_range_repair_entrypoints_fixed_v8_test.c
+- Test SHA-256:
+  d36421a91aaacb319a4003bb6f8a8b050fdaa7c9475e958156eeff646884c04c
+- Fixed_v8 version of the DSP regression:
+  miniaudio_pcm_range_repair_regression_fixed_v8_test.c
+- Test SHA-256:
+  0bdcacf3ea1fbf6efedf7913693080696cd5739c2eeb6b04c46ec70292813633
+- C89 / i386 freestanding helper compile harness:
+  miniaudio_pcm_processing_i386_compile.c
+- i386 harness SHA-256:
+  0a40db25534f5b8098d9f4d86861e73e3cc37e7e7e53168cc3030a69f6d493c0
+- fixed_v7 baseline reproducer:
+  miniaudio_pcm_processing_extended_baseline.c
+- Baseline reproducer SHA-256:
+  f6ebec27a42f781ec58d57ad31142e4dbeaa3bac28035ad9b9028a06a59a23ea
+- Captured baseline output:
+  miniaudio_pcm_processing_extended_baseline.txt
+- Validation log:
+  miniaudio_pcm_processing_validation.txt
+- Validation log SHA-256:
+  fcde5060b06ac57bbf36049f6a9bd2e9a7fb60e849e94e69efd35a4e7d571ab9
+- Artifact checksums:
+  miniaudio_pcm_processing_range_repair.sha256
+
+Validation performed:
+1. Focused regression:
+   - 29 checks passed; zero failures.
+   - Covered NULL mutable/const PCM offsets at zero and non-zero frame
+     offsets, valid offsets, invalid formats/channels, oversized
+     preallocated stride rejection without modifying pRB, valid strided
+     preallocated layouts, subbuffer pointer bounds, overflow-safe
+     subbuffer offsets and 32-bit span-limit boundary cases.
+   - Result:
+       PCM_PROCESSING_RANGE_CHECKS=29
+       PCM_PROCESSING_RANGE_FAILURES=0
+       PCM_PROCESSING_RANGE_RESULT=PASS
+2. Configuration variants:
+   - C23 default: PASS (29 checks).
+   - C23 with MA_NO_STDINT: PASS (29 checks).
+   - C23 with MA_MAX_CHANNELS=32: PASS (29 checks).
+   - C23 with MA_NO_THREADING: PASS (29 checks).
+   - C23 with MA_USE_REFERENCE_CONVERSION_APIS: PASS (29 checks).
+3. Previous regression suites rebuilt against fixed_v8:
+   - Typed conversion/interleave range suite:
+       PCM_RANGE_ENTRYPOINT_CHECKS=52
+       PCM_RANGE_ENTRYPOINT_SKIPS=1
+       PCM_RANGE_ENTRYPOINT_FAILURES=0
+       PCM_RANGE_ENTRYPOINT_RESULT=PASS
+     The one skip remains the u8->u8 size-overflow case that cannot
+     exceed 64-bit SIZE_MAX with a ma_uint64 sample count.
+   - DSP processing suite:
+       DSP_PROCESSING_CHECKS=62
+       DSP_PROCESSING_FAILURES=0
+       DSP_PROCESSING_RESULT=PASS
+   - Both suites also pass with MA_USE_REFERENCE_CONVERSION_APIS.
+4. Sanitizers:
+   - AddressSanitizer, UndefinedBehaviorSanitizer, float-cast-overflow
+     and pointer-overflow enabled together.
+   - Leak detection enabled.
+   - Result: 29 checks passed; no sanitizer diagnostics.
+5. Valid-data compatibility:
+   - PCM typed conversion and planar interleave/deinterleave compatibility
+     test passed on fixed_v7 and fixed_v8.
+   - Both outputs were identical:
+       PCM_COMPATIBILITY_HASH=012AA0F4B83E59BD
+6. C89 / 32-bit compile compatibility:
+   - The freestanding helper harness compiled and linked with GCC -m32,
+     -std=c89, -Wall, -Wextra, -Wpedantic, -Wconversion,
+     -Wsign-conversion and -Werror (with -Wno-long-long for test
+     constants).
+   - Output confirmed as a statically linked i386 ELF.
+   - nm -u reported no undefined symbols, including no __udivdi3.
+   - The i386 executable was not run on this host. Compile/link only is
+     claimed, not a 32-bit runtime pass.
+7. Strict warnings and scope:
+   - Strict syntax-only compile of the partial source reported 46
+     warnings in pre-existing source areas.
+   - No warning was emitted on the new span helper, offset null checks,
+     preallocated-layout validation statements or new subbuffer guards.
+   - This is not a warning-free full-header build.
+   - No complete miniaudio build, native platform SDK build, actual
+     audio-device/backend runtime test or Audio Engine integration test
+     was performed.
+
+Compatibility and behavior notes:
+- Valid frame offsets and valid ring-buffer subbuffer access remain
+  unchanged in the tested set.
+- Invalid NULL bases now return NULL instead of producing a non-NULL
+  pointer through null-base arithmetic.
+- Unrepresentable preallocated strides/layouts are rejected before
+  modifying the caller's output ma_rb object.
+- Out-of-range subbuffer pointer requests now return NULL.
+- The S1-S45 source is still a partial working fragment, not a complete
+  replacement for upstream miniaudio.h.
+- All changes remain in an independent fixed_v8 working copy. Neither
+  the original upload nor upstream miniaudio was modified.
+- Full Audio Engine testing remains deferred until the agreed 1.0v
+  milestone.
+
+Remaining follow-up:
+- Continue auditing additional PCM/data-source read/write and resampling
+  paths in the remaining source chunks for count, byte-range and pointer
+  offset calculations.
+- Review all range and pointer guards together after full-header
+  assembly, to identify policy inconsistencies or missed entry points.
+- Run native builds against the appropriate Windows, Apple, Android,
+  Linux and BSD SDKs/toolchains before declaring those paths verified.
+- Keep full Audio Engine testing deferred until the agreed 1.0v milestone.
+
+======================================================================
+END OF REPAIR-010
+======================================================================
