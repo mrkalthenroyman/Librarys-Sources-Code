@@ -13695,3 +13695,284 @@ Remaining follow-up:
 ======================================================================
 END OF REPAIR-010
 ======================================================================
+
+
+======================================================================
+CORE-AUDIT-010 — DATA SOURCE / DECODER / RESAMPLER COUNT AND RANGE
+SAFETY
+======================================================================
+
+REPAIR-011 — Check frame arithmetic, callback counts and relative ranges
+------------------------------------------------------------------------
+
+Input and parent:
+- User-provided partial source:
+  miniaudio_batch_s1_to_s45.c
+- Original input SHA-256:
+  64c94b25c676aa3b43ac9b27dbb0435e6a037dd731252e3f89e0f1ba5e6f7fb9
+- Parent working copy:
+  miniaudio_batch_s1_to_s45_fixed_v8.c
+- Parent SHA-256:
+  8b0fedb9fca6a51a0521dfdd081c7cdb8cd43c1321823849718516278f64d610
+- Upstream reference:
+  miniaudio v0.11.26
+  commit 877ea4a7c2601c7b0f2a44e83dfac42e6470fea6
+  header blob b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+Confirmed baseline problems reproduced against fixed_v8:
+1. Resampler frame-count arithmetic:
+   - ma_linear_resampler_get_required_input_frame_count() multiplied
+     outputFrameCount by the integer/fractional advance terms and added
+     the results without overflow checks.
+   - ma_linear_resampler_get_expected_output_frame_count() multiplied
+     inputFrameCount by the output rate and calculated preliminary input
+     consumption with further unchecked products and additions.
+   - ma_calculate_frame_count_after_resampling() used the same general
+     unchecked multiply/divide and add-one logic.
+   - Initialized resamplers with very large counts produced wrapped
+     results while returning MA_SUCCESS. The regression compares actual
+     initialized configurations, including their gcd-reduced rates,
+     against an independent __uint128_t arithmetic reference.
+2. Resampler processing byte ranges:
+   - The linear and generic resampler process wrappers accepted frame
+     counts without first validating the corresponding format/channel
+     byte ranges when the input/output buffer pointer was non-NULL.
+3. Data Source callback count contracts:
+   - A read callback could report more frames than requested. The
+     caller-side code accumulated the returned count without first
+     rejecting the impossible callback result.
+   - The discard-read callback path likewise needed a bound check.
+4. Data Source range-relative seek:
+   - frameIndex is relative to rangeBegInFrames, but the old seek
+     validation compared frameIndex with the absolute rangeEndInFrames.
+   - With an active range beginning above zero, this could accept a
+     relative seek beyond the range and then calculate an unchecked
+     absolute seek target.
+5. Loop-point range invariant:
+   - Loop points are documented relative to rangeBegInFrames.
+   - The old setter could accept loopBegInFrames beyond the active
+     range length, then clamp a finite loop end to the range length,
+     leaving loopBegInFrames > loopEndInFrames.
+   - Reproduction with range [100,200], loop begin 101 and loop end 150
+     returned success and stored LOOP_BEG=101, LOOP_END=100.
+6. Decoder cursor tracking:
+   - ma_decoder_read_pcm_frames() incremented readPointerInPCMFrames
+     without first proving that the requested frame count could be
+     represented when added to the current cursor.
+   - Decoder output byte ranges also needed checking before conversion
+     or writing when an output buffer was supplied.
+7. Decoder seek with no cursor callback:
+   - ma_decoder_seek_to_pcm_frame() ignored the result of
+     ma_data_source_get_cursor_in_pcm_frames().
+   - When the backend did not implement cursor retrieval, that function
+     set the output cursor to zero and returned MA_NOT_IMPLEMENTED.
+     The old code treated this zero as a confirmed current cursor and
+     could skip a requested seek to frame zero.
+   - Reproduction:
+       BASELINE_NO_CURSOR_SEEK_RESULT=0
+       SEEK_CALLS=0
+       DECODER_CURSOR=500
+8. Seconds-to-frame conversion and frame-to-seconds reporting:
+   - Negative, NaN, infinite or too-large seconds values could reach
+     floating-point to ma_uint64 conversion without a representability
+     check.
+   - Converting a ma_uint64 frame count to ma_int64 before reporting
+     seconds could be implementation-defined for values above INT64_MAX.
+
+Changes in the independent fixed_v9 working copy:
+1. Checked resampler count arithmetic:
+   - Added checked unsigned addition and a quotient/remainder
+     multiply-divide helper for ma_uint64 values multiplied/divided by
+     ma_uint32 rates.
+   - The remainder product is bounded by two 32-bit factors; the main
+     quotient product and all accumulated terms are checked separately.
+   - ma_linear_resampler_get_required_input_frame_count() now checks
+     whole and fractional input advances, fractional carry and final
+     additions.
+   - ma_linear_resampler_get_expected_output_frame_count() now checks
+     preliminary output and input-consumption arithmetic. If a
+     preliminary input count cannot be represented, that count is
+     necessarily greater than any representable available input count,
+     so the optional extra output frame is not added.
+   - Added an internal checked frame-count conversion helper used by
+     decoder seek and length paths.
+   - The legacy ma_calculate_frame_count_after_resampling() signature
+     remains unchanged. Since it has no error return, it preserves the
+     historical zero result for zero/invalid rates or zero input and
+     saturates to UINT64_MAX when checked arithmetic cannot represent
+     the result. Decoder internals use the checked result-returning
+     helper instead.
+2. Resampler process ranges:
+   - The linear resampler validates input and output frame byte ranges
+     before dispatch when the corresponding data pointer is non-NULL.
+   - The generic resampler validates non-NULL input/output ranges and
+     rejects a non-NULL output with no output frame-count pointer.
+3. Data Source reads:
+   - Validate the requested output frame byte range when the source
+     format can be resolved and an output buffer is supplied.
+   - Reject callback-reported frames greater than the requested count
+     with MA_INVALID_DATA before accumulating the invalid count.
+   - Apply equivalent count validation to the discard-read callback.
+   - Check the relative cursor-to-absolute range addition and finite
+     loop-end translation before using the resulting frame positions.
+4. Range-relative seek:
+   - Validate frameIndex against rangeEndInFrames - rangeBegInFrames.
+   - Use checked addition to obtain the absolute backend seek position.
+   - Reject malformed ranges and unrepresentable absolute positions.
+5. Loop-point invariant:
+   - Validate the active range ordering.
+   - Reject loopBegInFrames greater than the range length before changing
+     either stored loop point.
+   - Preserve the existing finite loop-end policy: a finite end beyond
+     the absolute rangeEnd is rejected; an end that passes that check
+     but exceeds the relative range length is clamped to that length.
+   - Preserve the UINT64_MAX sentinel for end-of-range.
+6. Seconds conversions:
+   - Added a finite/non-negative/range-checked seconds-to-frame helper.
+   - Reused it for Data Source seek-seconds and seek-to-second paths.
+   - Frame-to-seconds reporting now converts the unsigned frame count
+     directly to float rather than first narrowing it to ma_int64.
+7. Decoder:
+   - Guard the requested cursor advance against ma_uint64 overflow.
+   - Validate the output byte range before processing when pFramesOut
+     is non-NULL.
+   - Decoder seek skips a backend seek only when cursor retrieval
+     succeeds and confirms the backend is already at the requested
+     internal frame. MA_NOT_IMPLEMENTED is treated as unknown cursor
+     state, not as proof that the cursor is zero.
+   - Decoder seek/length resampling use the checked conversion helper.
+8. No public function signatures or public structure layouts changed.
+
+Files:
+- Corrected independent working copy:
+  miniaudio_batch_s1_to_s45_fixed_v9.c
+- SHA-256:
+  98a5865024282256da4375a1107f09665fac6cd8c6a05bd8b848d91ef57a31ad
+- Incremental diff from fixed_v8 to fixed_v9:
+  miniaudio_io_resampler_repair.diff
+- Incremental diff SHA-256:
+  02a86067fffada6a7c7c2bcc5b62193851f7190aa94bf8874ace076ef979a594
+- Full diff from original S1-S45 input to fixed_v9:
+  miniaudio_batch_s1_to_s45_fixed_v9_full.diff
+- Full diff SHA-256:
+  7fd5f044a6913c0470ab97422c1dc70a12d7a731c60d14a7e038185db01bf582
+- Data Source / Resampler regression:
+  miniaudio_io_resampler_regression_test.c
+- Test SHA-256:
+  3301fcaeb514411dcf0479e32f59b856b820f53c5ef7172c86e8f963965b7fe9
+- Decoder regression (Decoder enabled; external codec integrations disabled):
+  miniaudio_decoder_io_regression_test.c
+- Test SHA-256:
+  ea9485932b3ca01d688863d57555de9b8473acce51dc351cebadadb1a18341b6
+- Updated prior PCM pointer/ring-buffer regression:
+  miniaudio_pcm_processing_range_regression_fixed_v9_test.c
+- Test SHA-256:
+  71de908f10b5cf4ab2b86379c0534ee601fbb3ce36cad9e165c5a9ac12e292d9
+- Updated typed PCM entry-point regression:
+  miniaudio_pcm_range_repair_entrypoints_fixed_v9_test.c
+- Test SHA-256:
+  8c7d5f7c68c9e764d1ee9693ba2d31dfdb29d8ca6adf773fab080e70209b858d
+- Updated DSP regression:
+  miniaudio_pcm_range_repair_regression_fixed_v9_test.c
+- Test SHA-256:
+  695cbe89ff350b8e39f74024fb49c6244361f0c7a899b656c42de1aefa87d626
+- C89 / i386 helper compile source:
+  miniaudio_io_resampler_i386_compile.c
+- Test SHA-256:
+  f95a98385cb96af0973aaa2118877b79f2ca588fe7076422da5f963556ddffc8
+- fixed_v8 loop-point baseline reproducer:
+  miniaudio_io_resampler_loop_baseline_fixed_v8.c
+- SHA-256:
+  1294b35a19add99e70b849cfbe1c9f9eecffa556dc4f40c858186ba9cf0ce25e
+- fixed_v8 Decoder no-cursor baseline reproducer:
+  miniaudio_decoder_seek_baseline_fixed_v8.c
+- SHA-256:
+  44dc4fba4e77ee8d988be499846cb1126e1ef4bccb85751e461b412eab6658a1
+- Baseline observations and fixed_v9 comparison:
+  miniaudio_io_resampler_baseline_and_comparison.txt
+- SHA-256:
+  a434f9f2e07c9a162c79f80865b5ea663eadfc03aa21310037b5f9b2ca9593f7
+- Validation report:
+  miniaudio_io_resampler_validation.txt
+- SHA-256:
+  bb37eff196d189a92d92cb94e3e18cca42a5110043af1e2ade1e3a8af9dd447f
+- Artifact checksums:
+  miniaudio_io_resampler_repair.sha256
+
+Validation performed:
+1. Data Source / Resampler:
+   - 2,081 checks; zero failures.
+   - C23 default, MA_NO_STDINT, MA_MAX_CHANNELS=32,
+     MA_NO_THREADING, MA_USE_REFERENCE_CONVERSION_APIS all PASS.
+   - The rate matrix uses initialized resampler configuration values
+     after gcd reduction and compares wide-count arithmetic against an
+     independent __uint128_t reference.
+2. Decoder I/O:
+   - 6 checks; zero failures.
+   - The Decoder implementation was compiled enabled. Optional WAV,
+     FLAC, MP3 and Vorbis integrations were disabled for this isolated
+     regression; this is not a codec integration test.
+   - The same five C23 configuration variants all PASS.
+3. Earlier regression suites rebuilt against fixed_v9:
+   - PCM pointer/ring-buffer range: 29 checks, zero failures.
+   - Typed PCM conversion/interleave: 52 checks, zero failures,
+     one u8->u8 size-overflow case skipped because it cannot exceed
+     64-bit SIZE_MAX with a ma_uint64 count.
+   - DSP processing: 62 checks, zero failures.
+4. Sanitizers:
+   - AddressSanitizer, UndefinedBehaviorSanitizer,
+     float-cast-overflow and pointer-overflow were enabled with leak
+     detection.
+   - All five test suites above passed with no sanitizer diagnostics.
+5. Valid resampler compatibility:
+   - A separate valid-data resampler processing test produced the same
+     output hash on fixed_v8 and fixed_v9:
+       RESAMPLER_COMPAT_HASH=7347D66A95173824
+6. Strict diagnostics:
+   - Strict syntax-only C23 compile completed successfully.
+   - 41 conversion/sign-conversion warnings remain in pre-existing
+     portions of the partial source.
+   - No warning was reported in the newly modified checked arithmetic,
+     Resampler count, Data Source read/seek/loop, seconds conversion,
+     or Decoder read/seek/length logic.
+   - This is not a warning-free complete-header build.
+7. C89 / 32-bit compile-only:
+   - The helper source compiled successfully to an ELF i386 relocatable
+     object using -std=c89, -Wall, -Wextra, -Wpedantic, -Wconversion,
+     -Wsign-conversion and -Werror.
+   - Linking was not completed because the host lacks a compatible
+     32-bit libgcc archive. nm shows unresolved __udivdi3 and
+     __umoddi3 references in the object.
+   - No i386 link or runtime success is claimed.
+8. Scope:
+   - The S1-S45 input is a partial source fragment, not the complete
+     upstream miniaudio.h.
+   - No complete-header build, native platform SDK build, actual audio
+     backend/device runtime test, or Audio Engine integration test was
+     performed.
+   - Full Audio Engine testing remains deferred until the agreed 1.0v
+     milestone.
+
+Compatibility and behavior notes:
+- Valid resampler output remained byte-identical in the tested case.
+- Corrected overflow cases now return MA_TOO_BIG through checked APIs,
+  rather than returning a wrapped count as MA_SUCCESS.
+- Invalid callback frame counts are rejected with MA_INVALID_DATA.
+- Data Source frame indices remain relative to the active range and are
+  translated to absolute backend positions with checked addition.
+- Decoder cursor retrieval failure no longer suppresses a required seek.
+- The partial S1-S45 source and upstream miniaudio were not modified.
+- All changes remain in the independent fixed_v9 working copy.
+
+Remaining follow-up:
+- Continue with data converter cache and decoder internal buffer paths
+  when the remaining relevant source chunks are available.
+- Review all count and pointer guards together after full-header
+  assembly, to find any remaining gaps or inconsistent policy.
+- Run native Windows, Linux, Apple and Android SDK/toolchain builds
+  before declaring those platform paths verified.
+- Keep full Audio Engine testing deferred until the agreed 1.0v milestone.
+
+======================================================================
+END OF REPAIR-011
+======================================================================
