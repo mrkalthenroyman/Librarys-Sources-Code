@@ -1,4 +1,4 @@
-name: ma-fork Patch 0008 full-header validation
+name: ma-fork patch-stack full-header validation
 
 on:
   push:
@@ -43,12 +43,14 @@ jobs:
           cp src/miniaudio.c build/miniaudio.c
           echo "--- generated helper lines ---"
           nl -ba build/miniaudio.h | sed -n '13475,13520p'
+          echo "--- PCM ring-buffer helper and bounds ---"
+          grep -nE 'ma_pcm_rb_get_size_in_bytes|sizeInBytes > \(size_t\)\(pRB->subbufferSizeInBytes' build/miniaudio.h
           echo "--- size guard matches ---"
           grep -nE '^#if.*MA_SIZE_MAX' build/miniaudio.h || true
           echo "--- patch reject/original files ---"
           find build -maxdepth 1 -type f -name '*.rej' -print
           find build -maxdepth 1 -type f -name '*.orig' -print
-          make size-max CC=gcc
+          make size-max pcm-rb-overflow CC=gcc
           echo "GENERATED_HEADER_SHA256=$(sha256sum build/miniaudio.h | cut -d' ' -f1)"
 
       - name: Upload patch diagnostics
