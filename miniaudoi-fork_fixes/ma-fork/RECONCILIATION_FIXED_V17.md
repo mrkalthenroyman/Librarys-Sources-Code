@@ -31,7 +31,7 @@ The correct comparison target is the generated ma-fork header (upstream + patche
 
 | fixed_v17 repair | ma-fork status | Next action |
 |---|---|---|
-| REPAIR-001 MA_SIZE_MAX portability | No equivalent in patches 0001-0007 identified | Port candidate; retain as a small independent patch. |
+| REPAIR-001 MA_SIZE_MAX portability | Not present in patches 0001-0007; upstream fallback remains 32-bit if SIZE_MAX is unavailable | Ported as patch 0008 on this reconciliation branch. It preserves the 64-bit size_t fallback and makes both preprocessor width tests cast-free. Focused validation passed on x86_64 partial S1-S45; full generated-header build remains pending. |
 | REPAIR-002 PCM ring-buffer frame/byte arithmetic | No equivalent identified | Port candidate; check helper dependencies. |
 | REPAIR-003 BPF width and dynamic channel counts | No equivalent identified | Port candidate; preserve the dynamic-channel contract. |
 | REPAIR-004 widened frame size and PCM range guards | No equivalent identified | Port candidate; inspect backend-specific overlap with 0001/0006. |
@@ -65,4 +65,37 @@ The correct comparison target is the generated ma-fork header (upstream + patche
 ## Immediate next steps
 
 - Finish exact overlap review for REPAIR-006, 008, 011, 012, 014, 015 and 017.
-- Then import the earliest clearly missing repair as patch 0008, verify patch application on the generated full header, and run only the focused tests for that repair before advancing.
+- Patch 0008 (REPAIR-001) is now present on this branch. Next, run the ordered full patch stack (0001-0008) on a complete checkout and execute `make size-max`; then continue exact overlap review for REPAIR-006, 008, 011, 012, 014, 015 and 017 before choosing the next import.
+
+
+## REPAIR-001 import status (patch 0008)
+
+- Patch file: patches/0008-size-max-64-bit-fallback-and-preprocessor-safe-width.patch
+- Patch blob SHA: 7c153bba7ef09a9e0326dd42a0a9bcd100e9477a
+- Test: tests/size_max_fallback.c
+- Test blob SHA: 956c2bc89bd594c7b806f21ce321f8d9fd862f9f
+- Makefile blob SHA: ebd6a8079bb74db6c0fc422436b67c7c6b16d74e
+
+Validation actually performed in this review:
+- 64-bit Linux/GCC, against the fixed_v17 S1-S45 fragment with the later,
+  intentionally omitted Resource Manager job handlers stubbed:
+  default and MA_NO_STDINT both compiled, linked and ran successfully.
+- Both variants passed AddressSanitizer, UndefinedBehaviorSanitizer,
+  float-cast-overflow and leak detection.
+- Both variants passed strict ISO C89 syntax-only compilation with no
+  diagnostics.
+- The patch's three unified-diff hunks applied to a fixture containing the
+  exact upstream 0.11.26 source context; PASS.
+- Baseline policy reproduced: the upstream 32-bit fallback does not equal
+  the 64-bit size_t maximum when SIZE_MAX is absent.
+
+Not yet performed:
+- `tools/apply-patches.sh` over the complete upstream + patches 0001-0008.
+- `make size-max` against generated `build/miniaudio.h`.
+- Full `make check`, 32-bit build/runtime, native Windows/Apple/Android
+  builds, and device/hardware testing.
+
+The local partial-source test used temporary stubs only for declarations
+whose definitions fall outside S1-S45. The committed ma-fork regression
+test intentionally has no such stubs because it is built against the
+complete generated header.
