@@ -79,19 +79,45 @@ int main(void)
     /* Every count-to-byte wrapper must reject the same huge request safely. */
     result = ma_pcm_rb_commit_write(&rb, hugeFrameCount);
     CHECK(result == expectedTooLarge && ma_pcm_rb_pointer_distance(&rb) == 0,
-          10, "oversized commit_write rejected without moving pointer");
+          20, "oversized commit_write rejected without moving pointer");
 
     result = ma_pcm_rb_commit_read(&rb, hugeFrameCount);
     CHECK(result == expectedTooLarge && ma_pcm_rb_pointer_distance(&rb) == 0,
-          11, "oversized commit_read rejected without moving pointer");
+          21, "oversized commit_read rejected without moving pointer");
 
     result = ma_pcm_rb_seek_write(&rb, hugeFrameCount);
     CHECK(result == expectedTooLarge && ma_pcm_rb_pointer_distance(&rb) == 0,
-          12, "oversized seek_write rejected without moving pointer");
+          22, "oversized seek_write rejected without moving pointer");
 
     result = ma_pcm_rb_seek_read(&rb, hugeFrameCount);
     CHECK(result == expectedTooLarge && ma_pcm_rb_pointer_distance(&rb) == 0,
-          13, "oversized seek_read rejected without moving pointer");
+          23, "oversized seek_read rejected without moving pointer");
+
+    /* Oversized acquire requests preserve clamping when size_t can represent them. */
+    frameCount = hugeFrameCount;
+    pFrames = NULL;
+    result = ma_pcm_rb_acquire_write(&rb, &frameCount, &pFrames);
+    if (sizeof(size_t) >= sizeof(ma_uint64)) {
+        CHECK(result == MA_SUCCESS && frameCount == 8 && pFrames != NULL,
+              14, "large acquire_write request is clamped after checked conversion");
+        result = ma_pcm_rb_commit_write(&rb, 8);
+        CHECK(result == MA_SUCCESS, 15, "commit clamped large acquire_write");
+        frameCount = hugeFrameCount;
+        pFrames = NULL;
+        result = ma_pcm_rb_acquire_read(&rb, &frameCount, &pFrames);
+        CHECK(result == MA_SUCCESS && frameCount == 8 && pFrames != NULL,
+              16, "large acquire_read request is clamped after checked conversion");
+        result = ma_pcm_rb_commit_read(&rb, 8);
+        CHECK(result == MA_SUCCESS, 17, "commit clamped large acquire_read");
+    } else {
+        CHECK(result == MA_TOO_BIG && frameCount == hugeFrameCount && pFrames == NULL,
+              18, "unrepresentable acquire_write request is rejected without mutation");
+        frameCount = hugeFrameCount;
+        pFrames = NULL;
+        result = ma_pcm_rb_acquire_read(&rb, &frameCount, &pFrames);
+        CHECK(result == MA_TOO_BIG && frameCount == hugeFrameCount && pFrames == NULL,
+              19, "unrepresentable acquire_read request is rejected without mutation");
+    }
 
     /* On 64-bit, the exact >4 GiB value reaches the generic RB boundary guard. */
     if (sizeof(size_t) >= sizeof(ma_uint64)) {
@@ -107,7 +133,7 @@ int main(void)
     CHECK(result == MA_INVALID_ARGS, 16, "acquire_write validates frame-count pointer");
 
     ma_pcm_rb_uninit(&rb);
-    printf("PCM_RB_OVERFLOW_CHECKS=16\\n");
+    printf("PCM_RB_OVERFLOW_CHECKS=26\\n");
     printf("PCM_RB_OVERFLOW_RESULT=PASS\\n");
     return 0;
 }
