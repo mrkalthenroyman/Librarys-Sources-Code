@@ -1,0 +1,264 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -50580,29 +50580,47 @@
+-MA_API ma_result ma_delay_init(const ma_delay_config* pConfig, const ma_allocation_callbacks* pAllocationCallbacks, ma_delay* pDelay)
+-{
+-    if (pDelay == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    MA_ZERO_OBJECT(pDelay);
+-
+-    if (pConfig == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pConfig->decay < 0 || pConfig->decay > 1) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    pDelay->config             = *pConfig;
+-    pDelay->bufferSizeInFrames = pConfig->delayInFrames;
+-    pDelay->cursor             = 0;
+-
+-    pDelay->pBuffer = (float*)ma_malloc((size_t)(pDelay->bufferSizeInFrames * ma_get_bytes_per_frame(ma_format_f32, pConfig->channels)), pAllocationCallbacks);
+-    if (pDelay->pBuffer == NULL) {
+-        return MA_OUT_OF_MEMORY;
+-    }
+-
+-    ma_silence_pcm_frames(pDelay->pBuffer, pDelay->bufferSizeInFrames, ma_format_f32, pConfig->channels);
+-
+-    return MA_SUCCESS;
+-}
++MA_API ma_result ma_delay_init(const ma_delay_config* pConfig, const ma_allocation_callbacks* pAllocationCallbacks, ma_delay* pDelay)
++{
++    ma_uint64 bufferSizeInBytes;
++    if (pDelay == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    MA_ZERO_OBJECT(pDelay);
++
++    if (pConfig == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pConfig->channels == 0 || pConfig->delayInFrames == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (!(pConfig->decay >= 0 && pConfig->decay <= 1)) {
++        return MA_INVALID_ARGS;
++    }
++
++    {
++        ma_uint64 bytesPerFrame = (ma_uint64)ma_get_bytes_per_sample(ma_format_f32) * (ma_uint64)pConfig->channels;
++
++        if (bytesPerFrame == 0 || (ma_uint64)pConfig->delayInFrames > ((ma_uint64)-1 / bytesPerFrame)) {
++            return MA_OUT_OF_MEMORY;
++        }
++
++        bufferSizeInBytes = (ma_uint64)pConfig->delayInFrames * bytesPerFrame;
++        if (bufferSizeInBytes > MA_SIZE_MAX) {
++            return MA_OUT_OF_MEMORY;
++        }
++    }
++
++    pDelay->config             = *pConfig;
++    pDelay->bufferSizeInFrames = pConfig->delayInFrames;
++    pDelay->cursor             = 0;
++    pDelay->pBuffer = (float*)ma_malloc((size_t)bufferSizeInBytes, pAllocationCallbacks);
++    if (pDelay->pBuffer == NULL) {
++        return MA_OUT_OF_MEMORY;
++    }
++
++    /* The f32 buffer is all-bits-zero; clear the exact size validated above. */
++    ma_zero_memory_64(pDelay->pBuffer, bufferSizeInBytes);
++
++    return MA_SUCCESS;
++}
+@@ -50619,42 +50619,42 @@
+-MA_API ma_result ma_delay_process_pcm_frames(ma_delay* pDelay, void* pFramesOut, const void* pFramesIn, ma_uint32 frameCount)
+-{
+-    ma_uint32 iFrame;
+-    ma_uint32 iChannel;
+-    float* pFramesOutF32 = (float*)pFramesOut;
+-    const float* pFramesInF32 = (const float*)pFramesIn;
+-
+-    if (pDelay == NULL || pFramesOut == NULL || pFramesIn == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
+-        for (iChannel = 0; iChannel < pDelay->config.channels; iChannel += 1) {
+-            ma_uint32 iBuffer = (pDelay->cursor * pDelay->config.channels) + iChannel;
+-
+-            if (pDelay->config.delayStart) {
+-                /* Delayed start. */
+-
+-                /* Read */
+-                pFramesOutF32[iChannel] = pDelay->pBuffer[iBuffer] * pDelay->config.wet;
+-
+-                /* Feedback */
+-                pDelay->pBuffer[iBuffer] = (pDelay->pBuffer[iBuffer] * pDelay->config.decay) + (pFramesInF32[iChannel] * pDelay->config.dry);
+-            } else {
+-                /* Immediate start */
+-
+-                /* Feedback */
+-                pDelay->pBuffer[iBuffer] = (pDelay->pBuffer[iBuffer] * pDelay->config.decay) + (pFramesInF32[iChannel] * pDelay->config.dry);
+-
+-                /* Read */
+-                pFramesOutF32[iChannel] = pDelay->pBuffer[iBuffer] * pDelay->config.wet;
+-            }
+-        }
+-
+-        pDelay->cursor = (pDelay->cursor + 1) % pDelay->bufferSizeInFrames;
+-
+-        pFramesOutF32 += pDelay->config.channels;
+-        pFramesInF32  += pDelay->config.channels;
+-    }
+-
+-    return MA_SUCCESS;
+-}
++MA_API ma_result ma_delay_process_pcm_frames(ma_delay* pDelay, void* pFramesOut, const void* pFramesIn, ma_uint32 frameCount)
++{
++    ma_uint32 iFrame;
++    ma_uint32 iChannel;
++    float* pFramesOutF32 = (float*)pFramesOut;
++    const float* pFramesInF32 = (const float*)pFramesIn;
++
++    if (pDelay == NULL || pFramesOut == NULL || pFramesIn == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
++        for (iChannel = 0; iChannel < pDelay->config.channels; iChannel += 1) {
++            size_t iBuffer = ((size_t)pDelay->cursor * (size_t)pDelay->config.channels) + (size_t)iChannel;
++
++            if (pDelay->config.delayStart) {
++                /* Delayed start. */
++
++                /* Read */
++                pFramesOutF32[iChannel] = pDelay->pBuffer[iBuffer] * pDelay->config.wet;
++
++                /* Feedback */
++                pDelay->pBuffer[iBuffer] = (pDelay->pBuffer[iBuffer] * pDelay->config.decay) + (pFramesInF32[iChannel] * pDelay->config.dry);
++            } else {
++                /* Immediate start */
++
++                /* Feedback */
++                pDelay->pBuffer[iBuffer] = (pDelay->pBuffer[iBuffer] * pDelay->config.decay) + (pFramesInF32[iChannel] * pDelay->config.dry);
++
++                /* Read */
++                pFramesOutF32[iChannel] = pDelay->pBuffer[iBuffer] * pDelay->config.wet;
++            }
++        }
++
++        pDelay->cursor = (pDelay->cursor + 1) % pDelay->bufferSizeInFrames;
++
++        pFramesOutF32 += pDelay->config.channels;
++        pFramesInF32  += pDelay->config.channels;
++    }
++
++    return MA_SUCCESS;
++}
+@@ -58850,39 +58850,60 @@
+-MA_API ma_result ma_pcm_rb_init_ex(ma_format format, ma_uint32 channels, ma_uint32 subbufferSizeInFrames, ma_uint32 subbufferCount, ma_uint32 subbufferStrideInFrames, void* pOptionalPreallocatedBuffer, const ma_allocation_callbacks* pAllocationCallbacks, ma_pcm_rb* pRB)
+-{
+-    ma_uint32 bpf;
+-    ma_result result;
+-
+-    if (pRB == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    MA_ZERO_OBJECT(pRB);
+-
+-    bpf = ma_get_bytes_per_frame(format, channels);
+-    if (bpf == 0) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    result = ma_rb_init_ex(subbufferSizeInFrames*bpf, subbufferCount, subbufferStrideInFrames*bpf, pOptionalPreallocatedBuffer, pAllocationCallbacks, &pRB->rb);
+-    if (result != MA_SUCCESS) {
+-        return result;
+-    }
+-
+-    pRB->format     = format;
+-    pRB->channels   = channels;
+-    pRB->sampleRate = 0;    /* The sample rate is not passed in as a parameter. */
+-
+-    /* The PCM ring buffer is a data source. We need to get that set up as well. */
+-    {
+-        ma_data_source_config dataSourceConfig = ma_data_source_config_init();
+-        dataSourceConfig.vtable = &ma_gRBDataSourceVTable;
+-
+-        result = ma_data_source_init(&dataSourceConfig, &pRB->ds);
+-        if (result != MA_SUCCESS) {
+-            ma_rb_uninit(&pRB->rb);
+-            return result;
+-        }
+-    }
+-
+-    return MA_SUCCESS;
+-}
++MA_API ma_result ma_pcm_rb_init_ex(ma_format format, ma_uint32 channels, ma_uint32 subbufferSizeInFrames, ma_uint32 subbufferCount, ma_uint32 subbufferStrideInFrames, void* pOptionalPreallocatedBuffer, const ma_allocation_callbacks* pAllocationCallbacks, ma_pcm_rb* pRB)
++{
++    ma_uint32 bpf;
++    ma_uint32 bytesPerSample;
++    ma_uint64 bytesPerFrame;
++    ma_result result;
++
++    if (pRB == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    MA_ZERO_OBJECT(pRB);
++
++    if (channels == 0 || (ma_uint32)format >= (ma_uint32)ma_format_count) {
++        return MA_INVALID_ARGS;
++    }
++
++    bytesPerSample = ma_get_bytes_per_sample(format);
++    if (bytesPerSample == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    /* Calculate BPF in ma_uint64 before narrowing to the ma_uint32 representation. */
++    bytesPerFrame = (ma_uint64)bytesPerSample * (ma_uint64)channels;
++    if (bytesPerFrame > (ma_uint64)0xFFFFFFFFU) {
++        return MA_TOO_BIG;
++    }
++    bpf = (ma_uint32)bytesPerFrame;
++
++    /* Validate both frame-to-byte products before converting them to size_t. */
++    if ((ma_uint64)subbufferSizeInFrames > ((ma_uint64)MA_SIZE_MAX / bytesPerFrame) ||
++        (ma_uint64)subbufferStrideInFrames > ((ma_uint64)MA_SIZE_MAX / bytesPerFrame)) {
++        return MA_OUT_OF_MEMORY;
++    }
++
++    result = ma_rb_init_ex((size_t)subbufferSizeInFrames * (size_t)bpf, subbufferCount,
++                           (size_t)subbufferStrideInFrames * (size_t)bpf,
++                           pOptionalPreallocatedBuffer, pAllocationCallbacks, &pRB->rb);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    pRB->format     = format;
++    pRB->channels   = channels;
++    pRB->sampleRate = 0;    /* The sample rate is not passed in as a parameter. */
++
++    /* The PCM ring buffer is a data source. We need to get that set up as well. */
++    {
++        ma_data_source_config dataSourceConfig = ma_data_source_config_init();
++        dataSourceConfig.vtable = &ma_gRBDataSourceVTable;
++
++        result = ma_data_source_init(&dataSourceConfig, &pRB->ds);
++        if (result != MA_SUCCESS) {
++            ma_rb_uninit(&pRB->rb);
++            return result;
++        }
++    }
++
++    return MA_SUCCESS;
++}
