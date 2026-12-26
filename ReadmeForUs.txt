@@ -15555,3 +15555,149 @@ Accepted scope:
 ======================================================================
 END OF MA-FORK-IMPORT-001 — FULL-HEADER VALIDATION UPDATE
 ======================================================================
+
+
+
+======================================================================
+MA-FORK-RECONCILIATION — FIXED_V17 OVERLAP AUDIT (2026-12-26)
+======================================================================
+
+الهدف:
+حسم التداخل بين إصلاحات fixed_v17 التالية وبين patches الموجودة في ma-fork:
+REPAIR-006, 008, 011, 012, 014, 015, 017, 018, 019.
+تمت مراجعة محتوى patches الفعلي وتحديد ما إذا كان التداخل في الدالة/المسار
+نفسه أم مجرد تشابه في الغرض.
+
+مرجع المصدر وحدود المقارنة:
+- upstream miniaudio v0.11.26:
+  commit 877ea4a7c2601c7b0f2a44e83dfac42e6470fea6
+  header blob b8f61372d97c88b54b97227a5d1d60902726b8e4
+- تم استرجاع مصدر S1-S45 الأصلي وإعادة بناء fixed_v12 من المصدر الأصلي
+  والفرق التراكمي المسجل.
+- fixed_v12 SHA-256:
+  77d18b472dd0cf1726afd3231a3bdbff5e8caa2867596e00aa199f7af5032803
+- لم نتمكن في هذه الجلسة من استرجاع ملف fixed_v17 الكامل نفسه من Library.
+  لذلك عند الحديث عن مصدر fixed_v17، نعتمد على fixed_v12 الفعلي وعلى سجل
+  الإصلاحات اللاحقة الذي يبين التغييرات من fixed_v12 إلى fixed_v17.
+  لا نسجل ذلك على أنه مقارنة byte-for-byte للملف النهائي fixed_v17.
+- تمت قراءة محتوى patches 0001 و0004 و0006 و0007 مباشرة من فرع المصالحة.
+
+النتائج والقرارات:
+
+1) REPAIR-006 مقابل patch 0001 — مختلفان ومتكاملان:
+- REPAIR-006 يصلح دورة حياة Slot Allocator وJob Queue، وفشل تهيئة
+  heap-backed objects، وتكرار uninit، وcustom resampler teardown،
+  والتحقق المبكر من custom channel weights.
+- patch 0001 يضيف تنسيقاً لنشر Resource Manager page jobs وترتيب التنفيذ،
+  إلى جانب تغييرات Engine وma_sound.
+- تشابه كلمات job/heap/lifecycle لا يعني أنها تعالج الوظائف نفسها.
+القرار: الاحتفاظ بالإصلاحين وعدم اعتبار Resource Manager patch بديلاً عن
+إصلاح Slot Allocator/Job Queue أو دورة حياة الكائنات الأخرى.
+
+2) REPAIR-008 مقابل patch 0007 — تداخل مباشر في PCM العام وجزء مستقل:
+- REPAIR-008 يوفر الدالة المشتركة:
+  ma_clip_f32_for_pcm_conversion()
+  لتطبيع NaN إلى صفر وقص القيم اللانهائية/الخارجة عن [-1,1] قبل التحويل
+  إلى صيغ PCM الصحيحة.
+- مسارات scalar وSSE2 وNEON في إصلاح REPAIR-008 تتعامل مع NaN والقيم
+  الخارجة عن المجال قبل التحويل الصحيح.
+- لذلك لا نكرر sanitization نفسه في دوال التحويل العامة التي يغطيها
+  patch 0007.
+- لكن REPAIR-008 يتضمن أيضاً إصلاحات مستقلة: signed left-shift UB،
+  fixed-point gain overflow، تصحيح U8 silence midpoint عند 128،
+  S24 sign extension، وفحوص نطاقات الذاكرة.
+- patch 0007 يتضمن تعديلاً خاصاً داخل dr_mp3 لتحويل F32 إلى S16/SIMD،
+  وهذا ليس نفس مسار دوال PCM العامة المشتركة.
+القرار: عند استيراد REPAIR-008 نعتمد sanitizer المشترك كتنفيذ مركزي،
+ونحتفظ بإصلاحاته الأخرى، ولا نحذف تعديل dr_mp3 الخاص من 0007.
+
+3) REPAIR-011 مقابل patch 0001 — مسارات مختلفة:
+- REPAIR-011 يعالج حسابات Resampler، وعدّ الإطارات في callbacks،
+  وrelative range seek/loop في Data Source، ومؤشر Decoder، والتحويل
+  بين seconds وframes.
+- patch 0001 يعيد ضبط processing cache وresampler الخاصين بـma_sound
+  بعد successful sound seek، ويعالج Decoder VFS initialization.
+القرار: الاحتفاظ بالإصلاحين؛ لا يستبدل sound-node seek reset حواجز
+Data Source/Decoder/Resampler في REPAIR-011.
+
+4) REPAIR-012 مقابل patch 0001 — مالكو cache مختلفون:
+- REPAIR-012 يتحقق من أعداد custom resampler callbacks، ويصلح logical
+  Decoder cursor وinput cache بعد seek وread-ahead والسعة.
+- patch 0001 يعيد ضبط cache وresampler في ma_sound engine node.
+القرار: الاحتفاظ بكليهما؛ لا نخلط cache الـDecoder مع cache الـSound node.
+
+5) REPAIR-014 مقابل patch 0006 — كتلة صمت نهائية مكررة، وبقية الإصلاحات إضافية:
+- في مصدر fixed_v12 المتاح، نهاية
+  ma_device__handle_duplex_callback_playback()
+  تحتوي بالفعل على نفس سلوك patch 0006: إذا لم يتم إنتاج كل frameCount،
+  يتم إسكات بقية خرج التشغيل.
+- REPAIR-014 يضيف كذلك حواجز مبكرة لحالات cache/format/range الفاسدة،
+  وفحوص سعات stack buffers وأعداد callback/converter، وتمرير أخطاء backend.
+القرار: لا نضيف كتلة tail-silence نفسها مرتين عند استيراد REPAIR-014.
+نحتفظ ببقية guards وerror propagation في REPAIR-014.
+تبقى تغييرات WASAPI/AAudio في patch 0001 منفصلة.
+ملاحظة الدليل: مصدر المقارنة هو fixed_v12 وسجل الإصلاحات اللاحقة، وليس
+نسخة fixed_v17 النهائية التي لم نستطع استرجاعها في هذه الجلسة.
+
+6) REPAIR-015 مقابل patch 0001 — cleanup أثناء init مقابل progress أثناء القراءة:
+- REPAIR-015 يحفظ progress الصالح عند أخطاء Data Converter/Decoder،
+  ويصرّف buffered resampler output، ويتحقق من cache/stack intermediary
+  counts، ويحمي حساب سعات buffers.
+- patch 0001 يغلق VFS handle عند فشل Decoder initialization الحقيقي.
+القرار: مختلفان؛ نحتفظ بهما ولا نستبدل read-time partial progress
+بـVFS initialization cleanup.
+
+7) REPAIR-017 مقابل patches 0001/0002 — wrapper layer مقابل codec internals:
+- REPAIR-017 يحمي Waveform phase/cursor وواجهات Vorbis/MP3/FLAC العامة
+  من أخطاء skip/count/range/callback.
+- patches 0001/0002 تعدل أجزاء داخلية من dr_wav/dr_flac/dr_mp3،
+  metadata وSIMD وFLAC prediction.
+القرار: الاحتفاظ بحماية wrapper وبالتحسينات الداخلية غير المتعارضة.
+اختبارات REPAIR-017 استخدمت codec stubs مضبوطة؛ لم يتم اختبار فك ملفات
+FLAC/MP3/Vorbis حقيقية أو round-trip كامل.
+
+8) REPAIR-018 مقابل patch 0004 — نفس API لكن helper أفضل:
+- الاثنان يرفعان دقة ma_resampler_set_rate_ratio() من denominator=1000
+  إلى denominator=1,000,000.
+- patch 0004 يضيف local upper-bound check.
+- fixed_v17 يحتوي helper مشتركاً من REPAIR-007:
+  ma_rate_ratio_to_uint32()
+  يفحص NULL output وdenominator وfinite/positive ratio، ثم scaled ratio
+  ونطاق uint32 قبل إجراء cast.
+القرار: عند reconciliation، نستخدم helper المشترك للمسارين linear/generic،
+ونستبدل local guard في patch 0004 بدلاً من بناء مسارين متكررين للتحويل.
+يجب اختبار NaN وInf وzero والقيم الموجبة الصغيرة والحدود العليا ودقة 1.0004.
+
+9) REPAIR-019 مقابل patch 0001 — نفس الإصلاح موجود بالفعل:
+- patch 0001 يحتوي الشروط الثلاثة نفسها في generic Decoder وVFS narrow
+  وVFS wide init: لا يرجع MA_NO_BACKEND ولا يغلق الملف إلا عند
+  result != MA_SUCCESS.
+القرار: REPAIR-019 ممثل بالفعل في patch 0001؛ لا ننشئ إصلاحاً مكرراً.
+
+حالة patches الحالية:
+- لا نحذف patch 0006 أو 0007 الآن؛ كلاهما جزء من baseline ma-fork الحالي.
+- عند استيراد REPAIR-014 لاحقاً، نمنع تكرار كتلة الصمت النهائية من 0006.
+- عند استيراد REPAIR-008 لاحقاً، نمنع تكرار sanitization العام من 0007
+  مع إبقاء dr_mp3-specific hunk.
+- نحتفظ بpatch 0001 بما فيه إصلاح REPAIR-019.
+- يظل تغيير JACK الذي يثبت no-op process-wide error callback غير مقبول
+  تلقائياً لأنه يوقف diagnostics الخاصة بالتطبيق المضيف.
+- لم يتم إنشاء patch 0009 في هذه المراجعة؛ المخرجات هنا قرارات دمج
+  وتوثيق فقط، بلا تغييرات على المصدر أو patch stack.
+- لم يتغير upstream أو main.
+
+الخطوة التالية حسب ترتيب سجل الإصلاحات:
+نعود إلى أقدم إصلاح غير مستورد، وهو REPAIR-002 الخاص بحسابات PCM Ring
+Buffer frame/byte. يجب فحص اعتماده على helpers من REPAIR-001/003/004
+قبل إعداد patch مستقل واختباراته. لا نتجاوز REPAIR-002 لمجرد أن تدقيق
+التداخل لإصلاحات لاحقة قد انتهى.
+
+حدود التحقق:
+- لا اختبارات منصة أصلية جديدة في هذه المراجعة.
+- لا اختبارات جهاز صوت حقيقي أو codec media integration.
+- لا اختبار Engine integration.
+- تظل اختبارات تكامل Audio Engine مؤجلة حتى milestone 1.0v.
+
+======================================================================
+END OF MA-FORK-RECONCILIATION — FIXED_V17 OVERLAP AUDIT
+======================================================================
