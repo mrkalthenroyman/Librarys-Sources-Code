@@ -68,7 +68,7 @@ static int test_oss_pcm_frame_ranges(void)
     ma_result result;
 
     sizeInBytes = 0;
-    result = ma_get_pcm_frame_range_size_with_limits(ma_format_s16, 2, 128, 0, MA_SSIZE_MAX, &sizeInBytes);
+    result = ma_get_pcm_frame_range_size_with_limits(ma_format_s16, 2, 128, 0, ((ma_uint64)MA_SIZE_MAX >> 1), &sizeInBytes);
     if (result != MA_SUCCESS || sizeInBytes != 512) return 13;
 
     frameCount = 0;
