@@ -16094,3 +16094,113 @@ JACK:
 ======================================================================
 END OF MA-FORK-IMPORT-004 — PARTIAL BACKEND PORTS 0011-0013
 ======================================================================
+
+
+======================================================================
+MA-FORK-IMPORT-004A — PATCH 0014 (COREAUDIO + SNDIO)
+التاريخ: 2026-12-26
+======================================================================
+
+الحالة:
+- تم قبول patch 0014 في فرع reconcile/fixed-v17-s1-s45 بعد نجاح
+  GitHub Actions run #36.
+- لم يتغير upstream/miniaudio.h أو main؛ التعديل محفوظ كpatch مرقم
+  ضمن ma-fork.
+
+الملفات:
+- Patch:
+  miniaudoi-fork_fixes/ma-fork/patches/0014-coreaudio-sndio-buffer-size-guards.patch
+- Patch Git blob SHA:
+  2ce932d22e491417d5c721ad1ea37c329d3d5aac
+- Regression:
+  miniaudoi-fork_fixes/ma-fork/tests/backend_layout_size_guards.c
+- Test Git blob SHA:
+  d2c8996688d43ac21851ac1fa4684875c157ecdb
+- Make target:
+  make backend-layout-size-guards
+- Makefile blob SHA at this review:
+  5705f0b377ed932de28533f8678e22c157f902b5
+
+CoreAudio:
+- تمت إضافة ma_get_audio_buffer_list_allocation_info() كحساب مشترك
+  مستقل عن CoreAudio SDK. يحسب header/descriptor array/data offsets
+  وحجم التخصيص باستخدام checked ma_uint64 arithmetic، ثم يفحص قابلية
+  التمثيل في MA_SIZE_MAX.
+- في interleaved layout يوجد descriptor واحد يحمل كل القنوات؛ وفي
+  non-interleaved يوجد descriptor واحد لكل قناة.
+- تتم مراجعة حجم البيانات لكل AudioBuffer منفرداً لأن
+  AudioBuffer.mDataByteSize حقل UInt32؛ نجاح الحجم الإجمالي في size_t
+  لا يكفي وحده لإثبات قابلية تمثيل هذا الحقل.
+- أعيد بناء ma_allocate_AudioBufferList__coreaudio() حول helper كي لا
+  يجري ضرب أو جمع حجم allocation في أنواع ضيقة قبل التحقق.
+- بقي تخطيط البيانات interleaved/planar كما كان، مع استخدام offset
+  محسوب ومتحقق منه.
+
+sndio:
+- sio_read وsio_write يعيدان size_t؛ المتغير الذي يستقبل النتيجة أصبح
+  size_t بدلاً من int لتجنب تضييق قيمة الإرجاع.
+- حجم PCM المطلوب قبل النداء يحسب عبر
+  ma_get_pcm_frame_range_size()، ولا يتم حساب frameCount * BPF
+  داخل نوع ضيق قبل التحقق.
+- لا يدعي هذا التصحيح اختباراً على sndio runtime أو BSD.
+- لم نغير سياسة التعامل مع short I/O: أي نتيجة غير صفرية ما زالت
+  تعامل كما كانت في upstream باعتبارها نجاحاً للطلب؛ يجب مراجعة هذا
+  العقد مستقلاً قبل تغيير دلالات framesRead/framesWritten.
+
+الاختبار:
+- الاختبار يستدعي helper الحقيقي داخل implementation translation unit.
+- لا يعطل الاختبار حساب helper، لكنه يعرّف MA_NO_DEVICE_IO لتجنب
+  اعتماد الاختبار على SDK أصلي أو فتح جهاز.
+- interleaved f32 stereo / 64 frames:
+  dataOffset=96, allocationSize=608, dataSizePerBuffer=512,
+  bufferCount=1.
+- planar f32 stereo / 64 frames:
+  dataOffset=128, allocationSize=640, dataSizePerBuffer=256,
+  bufferCount=2.
+- حالات الرفض تشمل:
+  * تخطي UInt32 في mDataByteSize.
+  * overflow في حساب حجم PCM الكلي.
+  * overflow في descriptor-array allocation.
+  * sizeInFrames=0 وchannels=0 وma_format_unknown.
+- يفحص الاختبار أيضاً أن output parameters تبقى دون تغيير عند الفشل
+  في الحالات التي تتطلب ذلك.
+- النتيجة: BACKEND_LAYOUT_SIZE_GUARD_RESULT=PASS checks=8.
+- نجح الهدف في default وMA_NO_STDINT.
+
+التحقق الكامل — GitHub Actions run #36:
+- الرابط:
+  https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/51974722808
+- التصحيح الذي سبق الاختبار:
+  commit 26f720a7d6e65072e3fd16b75d5d463156dc736e.
+- كان run #35 قد فشل عند تطبيق hunk helper الأول بسبب قلة context
+  المثبتة في unified diff؛ لم يكن الفشل ناتجاً عن فشل اختبار منطقي.
+- أضيفت أسطر context أصلية إضافية فقط، دون تغيير حساب helper أو
+  كود backend أو الاختبار، ثم نجح تطبيق patch في run #36.
+- تحقق immutable upstream snapshot، وطبقت patches 0001-0014 بالترتيب.
+- نجحت warnings (C89/C11/C++17)، smoke، MinGW compile-only،
+  size-max، PCM RB، dynamic channels، BPF range، backend-size-guards،
+  وbackend-layout-size-guards.
+- BACKEND_LAYOUT_SIZE_GUARD_RESULT=PASS checks=8 في default
+  وMA_NO_STDINT.
+- generated header SHA-256:
+  726ca67e6794ceb9034a19737d2045cd1dccfd326e867ba98d7f86a5a1cedd4e
+
+حدود التحقق:
+- المنصة Ubuntu 24.04 x86_64/GCC.
+- MinGW اختبار ترجمة فقط؛ لا يعني تشغيل Windows.
+- لم يتم بناء CoreAudio مع Apple SDK أو تشغيل جهاز CoreAudio فعلي.
+- لم يتم تشغيل sndio أو BSD runtime.
+- لم يتم اختبار 32-bit runtime أو ARM/NEON أو الأجهزة الفعلية.
+- ASAN_OPTIONS=detect_leaks=0؛ لا ندعي LeakSanitizer coverage.
+- Full Audio Engine integration يظل مؤجلاً حتى milestone 1.0v.
+- تحذير C89 -Wlong-long السابق ما زال TODO منفصلاً؛ لم يصلحه patch 0014.
+
+القرار:
+- PATCH 0014 مقبول في ma-fork ضمن حدود CI المذكورة.
+- لا يعني قبول patch 0014 اكتمال REPAIR-004؛ يتبقى audio(4)، OSS،
+  OpenSL ES، ومسارات device cache/intermediary.
+- لم يتم تعديل main أو upstream/miniaudio.h.
+
+======================================================================
+END OF MA-FORK-IMPORT-004A — PATCH 0014
+======================================================================
