@@ -1,0 +1,40 @@
+name: ma-fork Patch 0008 full-header validation
+
+on:
+  push:
+    branches:
+      - reconcile/fixed-v17-s1-s45
+    paths:
+      - ".github/workflows/ma-fork-size-max.yml"
+      - "miniaudoi-fork_fixes/ma-fork/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  size-max-full-header:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out reconciliation branch
+        uses: actions/checkout@v4
+
+      - name: Install Linux audio development headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential patch libasound2-dev libpulse-dev libjack-jackd2-dev
+
+      - name: Verify immutable upstream snapshot
+        working-directory: miniaudoi-fork_fixes/ma-fork
+        run: |
+          sha256sum -c upstream/SHA256SUMS
+          test "$(sha256sum upstream/miniaudio.h | cut -d' ' -f1)" = "6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e"
+
+      - name: Apply patches 0001 through 0008 and run full-header regression
+        working-directory: miniaudoi-fork_fixes/ma-fork
+        run: |
+          make size-max CC=gcc
+          test -s build/miniaudio.h
+          test -s build/miniaudio.c
+          echo "GENERATED_HEADER_SHA256=$(sha256sum build/miniaudio.h | cut -d' ' -f1)"
