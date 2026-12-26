@@ -31,9 +31,25 @@ jobs:
           sha256sum -c upstream/SHA256SUMS
           test "$(sha256sum upstream/miniaudio.h | cut -d' ' -f1)" = "6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e"
 
-      - name: Apply patches 0001 through 0008 and run full-header regression
+      - name: Apply patches, inspect width guards, and run full-header regression
         working-directory: miniaudoi-fork_fixes/ma-fork
         run: |
+          make header CC=gcc
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          lines = Path("build/miniaudio.h").read_text(errors="replace").splitlines()
+          for i, line in enumerate(lines):
+              if ("ma_copy_memory_64" in line or "ma_zero_memory_64" in line or
+                  re.match(r"\\s*#\\s*(?:if|elif).*\\bMA_SIZE_MAX\\b", line)):
+                  print(f"{i+1}: {line}")
+                  if "ma_copy_memory_64" in line or "ma_zero_memory_64" in line:
+                      for j in range(i+1, min(i+5, len(lines))):
+                          print(f"{j+1}: {lines[j]}")
+          print("RAW_MA_SIZE_MAX_PREPROCESSOR_CONDITIONS:",
+                sum(bool(re.match(r"\\s*#\\s*(?:if|elif).*\\bMA_SIZE_MAX\\b", x)) for x in lines))
+          PY
           make size-max CC=gcc
           test -s build/miniaudio.h
           test -s build/miniaudio.c
