@@ -13,7 +13,7 @@ Status: reconciliation in progress. REPAIR-001 is accepted as patch 0008 and REP
 - ma-fork upstream Git blob: b8f61372d97c88b54b97227a5d1d60902726b8e4
 - ma-fork upstream SHA-256 in upstream/SHA256SUMS: 6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e
 
-The correct comparison target is the generated ma-fork header (upstream + patches in order), not the separate top-level miniaudio.h file. The ma-fork build output is generated and is not committed in the repository. The full ordered patch stack (0001-0008) has now been applied in GitHub Actions against the exact immutable upstream SHA, and `make size-max` passed on 64-bit Ubuntu 24.04/GCC in both normal and `MA_NO_STDINT` configurations. This validates REPAIR-001 on that target only; it does not constitute the full `make check` matrix, a 32-bit build, native Windows/macOS/Android backend tests, hardware testing, or Engine integration.
+The correct comparison target is the generated ma-fork header (upstream + patches in order), not the separate top-level miniaudio.h file. The ma-fork build output is generated and is not committed in the repository. The full ordered patch stack (0001-0009) has now been applied in GitHub Actions against the exact immutable upstream SHA. `make size-max` and `make pcm-rb-overflow` passed on Ubuntu 24.04 x86_64/GCC in normal and `MA_NO_STDINT` configurations; the PCM RB suite passed 34 checks per configuration. This validates REPAIR-001 and REPAIR-002 on that target only; it does not constitute the full `make check` matrix, a 32-bit runtime, native Windows/macOS/Android backend tests, hardware testing, or Engine integration.
 
 ## Existing ma-fork patch stack
 
