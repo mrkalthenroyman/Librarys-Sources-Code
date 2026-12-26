@@ -6,12 +6,13 @@ New functionality lives in `ext/` and only uses miniaudio's public API, so it su
 
     make header                    # build/miniaudio.h = upstream + patches
     make check check-tsan          # every gate that runs on a POSIX host (a few minutes with sanitizers)
+    make pcm-rb-overflow          # focused PCM ring-buffer arithmetic regression
     make rt-audit                  # Linux/glibc only
     tools/update-upstream.sh <tag> # per patch: APPLIES / ALREADY UPSTREAM (delete it) / CONFLICT (rebase by hand)
 
 ## Library patches
 
-Patch 0008 adds the focused `make size-max` regression target; it is also part of `make check`. Full-header CI validation passed on 64-bit Ubuntu 24.04/GCC for both the normal and `MA_NO_STDINT` configurations ([run #10](https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/51945044795)).
+Patch 0008 adds the focused `make size-max` regression target; patch 0009 adds `make pcm-rb-overflow`. Both are part of `make check`. Patch 0008 full-header CI passed on 64-bit Ubuntu 24.04/GCC ([run #10](https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/51945044795)); patch 0009 is pending its full-stack CI result.
 | # | What | Evidence | Verified on |
 |---|------|----------|-------------|
 | 0001 | Upstream `dev` fixes not in 0.11.26: WASAPI reroute/leak/NULL-client fixes, AAudio performance profile kept on reroute, resource-manager job-order races, decoder VFS handle leak, engine init leak, seek resampler reset, dr_wav/dr_flac/dr_mp3 hardening, JACK error silencing | read from the upstream diff | Linux build and tests; **compiles for Windows (MinGW, not executed)**. The WASAPI/AAudio/JACK logic itself is untested. |
@@ -22,6 +23,7 @@ Patch 0008 adds the focused `make size-max` regression target; it is also part o
 | 0006 | Duplex playback: whatever could not be produced (device not yet started, capture underrun) is now silence. It used to leave the backend's output buffer untouched, i.e. stale audio or uninitialized memory went to the speakers | deterministic repro: 960 stale samples reached the output before, 0 after | Linux, ASan+UBSan+TSan |
 | 0007 | f32 -> integer conversions: NaN becomes 0 (was UB), and the SSE2 f32->s16 path now clips before scaling. Before, any |x| above about 65536 (and NaN) came out as **-32768**, so a huge positive sample was a full-scale negative click | 1e30 and 3.4e38 gave -32768; 3 UBSan reports -> 0; 1059 converter checks | Linux (SSE2 path). The NEON path was not changed and not run. |
 | 0008 | Preserve the full 64-bit `size_t` fallback when `SIZE_MAX` is unavailable; replace both preprocessor comparisons against typed `MA_SIZE_MAX` with `MA_SIZE_MAX_IS_64BIT` | Full generated-header regression verifies width flag, `MA_SIZE_MAX == (size_t)-1`, `ma_copy_memory_64()` and `ma_zero_memory_64()` | Ubuntu 24.04 x86_64/GCC: complete patch stack 0001-0008 applies; `make size-max` passes in normal and `MA_NO_STDINT` configurations under ASan/UBSan/float-cast-overflow. 32-bit and native platform builds remain pending. |
+| 0009 | Check PCM frame-to-byte conversions for all six `ma_pcm_rb_*` acquire/commit/seek APIs; preserve generic `ma_rb_commit_read/write` overflow guards before narrowing byte offsets | `tests/pcm_rb_size_overflow.c`; `make pcm-rb-overflow` exercises representable >4 GiB requests, capacity clamping, all six wrappers and generic commit bounds | Full-header CI pending on Ubuntu 24.04 x86_64/GCC; default and `MA_NO_STDINT` sanitizer builds are included. 32-bit runtime and native platform builds remain pending. |
 
 ## Extensions (`ext/`, additive)
 | File | Provides | Verified |
