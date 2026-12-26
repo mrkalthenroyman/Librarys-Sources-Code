@@ -26,9 +26,13 @@
 -#if MA_SIZE_MAX > 0xFFFFFFFF
 +#if MA_SIZE_MAX_IS_64BIT
      MA_COPY_MEMORY(dst, src, (size_t)sizeInBytes);
-@@ -13493,3 +13502,3 @@
+@@ -13493,7 +13502,7 @@
  static MA_INLINE void ma_zero_memory_64(void* dst, ma_uint64 sizeInBytes)
  {
 -#if MA_SIZE_MAX > 0xFFFFFFFF
 +#if MA_SIZE_MAX_IS_64BIT
+     MA_ZERO_MEMORY(dst, (size_t)sizeInBytes);
+ #else
+     while (sizeInBytes > 0) {
+         ma_uint64 bytesToZeroNow = sizeInBytes;
      MA_ZERO_MEMORY(dst, (size_t)sizeInBytes);
