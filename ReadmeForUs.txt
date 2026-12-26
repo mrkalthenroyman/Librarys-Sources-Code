@@ -15963,3 +15963,134 @@ MA_MAX_CHANNELS على واجهات PCM Ring Buffer وDelay الديناميكي
 ======================================================================
 END OF MA-FORK-IMPORT-003 — PORT REPAIR-003 AS PATCH 0010
 ======================================================================
+
+
+======================================================================
+MA-FORK-IMPORT-004 — REPAIR-004 PORT STATUS (PATCHES 0011-0013)
+التاريخ: 2026-12-26
+======================================================================
+
+الحالة:
+- تم اعتماد الجزء المنفذ من REPAIR-004 على منصة التحقق:
+  Ubuntu 24.04 x86_64 / GCC.
+- الإصلاح موزع على patches 0011 و0012 و0013 حتى لا تختلط تغييرات
+  public PCM arithmetic مع مسارات الأجهزة المختلفة.
+- لا يعني هذا أن REPAIR-004 انتهى بالكامل؛ ما زالت CoreAudio وsndio
+  وaudio(4) وOSS وOpenSL ومسارات cache/intermediary الأخرى قيد المراجعة.
+- لم ننتقل إلى REPAIR-005.
+
+PATCH 0011 — WIDEN BPF AND GUARD PCM FRAME RANGES
+- Patch blob:
+  129ef238d490740296cfca24e9af0f1167b15ffc
+- Test: tests/pcm_bpf_range.c
+- تم توسيع ma_get_bytes_per_frame() إلى ma_uint64 وإضافة helper
+  للضرب الآمن ma_uint64_mul_checked() وhelper لحساب نطاق PCM:
+  ma_get_pcm_frame_range_size().
+- تم تدقيق نطاقات الإطارات/البايتات في واجهات PCM المشتركة قبل استعمال
+  المؤشرات أو النسخ أو التصفير.
+- CI run #31:
+  https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/51959379259
+- نجح الاختبار في default وMA_NO_STDINT وMA_MAX_CHANNELS=32.
+- generated header SHA-256:
+  de2bb51fc051630950abcf44fa9a858474654e493eab42bdc4af3d85301ba117
+- اختبار هذا الجزء يعطّل Device I/O عمداً، ولا يثبت سلامة أي backend.
+
+PATCH 0012 — DIRECTSOUND AND WINMM BUFFER SIZE GUARDS
+- Patch blob:
+  f079a0c4efd8e22c4f4ce362f118ae579fc85efc
+- DirectSound:
+  * فحص period bytes والحجم الكلي قبل التحويل إلى DWORD.
+  * فحص حجم silent-padding لفترتين، لأنه يستخدم حساباً منفصلاً داخل
+    data loop وقد يلتف حتى لو كان حجم buffer نفسه قابلاً للتمثيل.
+  * توسيع BPF وحسابات الحجم الكلي مع تحويل الطرف الأيسر إلى ma_uint64
+    قبل الضرب لمنع overflow داخل intermediate ma_uint32.
+- WinMM:
+  * جعل ma_get_period_size_in_bytes() ترجع ma_uint64 مع multiplication
+    checked.
+  * فحص capture/playback period size وعدد الفترات ومصفوفات WAVEHDR
+    ومجموع heap layout وإزاحات intermediate buffers.
+  * لا يتم تضييق الحجم إلى DWORD داخل WAVEHDR.dwBufferLength إلا بعد
+    إثبات أنه <= 0xFFFFFFFF.
+  * توسعة BPF في read/write callbacks وفحص frameCount * BPF قبل
+    حساب pointer offsets.
+- CI run #32:
+  https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/51970290864
+- اجتاز تطبيق stack وwarnings (C89/C11/C++17) وsmoke وwin-compile
+  (MinGW) وsize-max واختبارات PCM السابقة.
+- generated header SHA-256:
+  c4eb727437fd341e16cfb5140c86135ac3508ad0a2735d42b9043b7c2e32d301
+- MinGW هنا compile-only؛ لم نشغّل Windows native runtime ولا جهاز
+  DirectSound/WinMM حقيقياً.
+
+PATCH 0013 — PULSEAUDIO AND JACK BUFFER SIZE GUARDS
+- Commit:
+  1602c88fd73ec03e97beb6f9d1ddb066d27f27d6
+- Patch blob:
+  5081bcb4dcb0f9c91eafd026b93959ff984bef17
+- Test: tests/backend_size_guards.c
+- Make target: make backend-size-guards
+
+PulseAudio:
+- pa_buffer_attr يحتوي على حقول uint32_t؛ القيمة UINT32_MAX تعمل كإشارة
+  لترك PulseAudio يختار قيمة افتراضية.
+- يتم الآن حساب period bytes وaggregate maxlength باستخدام checked
+  ma_uint64 arithmetic.
+- عند عدم إمكان تمثيل الحجم أو عند format غير صالح أو periods/frame count
+  صفر، تُستخدم sentinel بدلاً من truncation.
+- تم إلغاء مسار القسمة على periods عندما يكون periods=0.
+- BPF في callbacks الخاصة بالقراءة والكتابة صار ma_uint64 مع zero guard.
+
+JACK:
+- تمت إضافة helper لحساب PCM intermediary buffer bytes باستخدام
+  ma_get_pcm_frame_range_size().
+- تمت إضافة helper لفحص port-array byte size قبل allocation.
+- الفحوصات مستخدمة في initial capture/playback allocations وفي callback
+  الذي يعيد تخصيص intermediate buffers عند تغيّر JACK buffer size.
+- لم نعد نحسب frameCount * BPF أو channels * sampleSize داخل نوع ضيق
+  قبل فحص النتيجة.
+
+اختبار 0013:
+- يختبر دوال الحجم الداخلية الفعلية من داخل نفس implementation TU،
+  وليس نسخة مستقلة مكررة من الخوارزمية.
+- Pulse: حالة طبيعية، حجم أكبر من UINT32، periods=0، وinvalid sample format.
+- JACK: allocation طبيعي، overflow في frameCount * BPF، port-array طبيعي،
+  overflow في portCount * elementSize، وportCount=0.
+- الاختبار لا يفتح أي صوت device ولا يدّعي اختبار عتاد أو تشغيل backend.
+- CI run #33:
+  https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/51972423585
+- جميع خطوات التشغيل نجحت:
+  * apply patches 0001-0013 على upstream immutable.
+  * warnings وsmoke وwin-compile.
+  * size-max وPCM RB وdynamic channels وBPF range.
+  * BACKEND_SIZE_GUARD_RESULT=PASS.
+- generated header SHA-256:
+  c25c4927cb2bfb5f110e8d82075cd901dde7c61fa55681e74cc6b178970ba8c8
+
+حدود التحقق:
+- جميع هذه الاختبارات تمت على Ubuntu 24.04 x86_64/GCC.
+- sanitizer targets تستخدم ASan وUBSan وfloat-cast-overflow مع
+  -fno-sanitize-recover=all.
+- ASAN_OPTIONS=detect_leaks=0؛ لا ندعي LeakSanitizer coverage.
+- لا يوجد 32-bit runtime ولا ARM/NEON test.
+- لا يوجد native macOS/CoreAudio أو iOS أو Android/OpenSL runtime test.
+- لا يوجد BSD audio4/OSS runtime test ولا physical audio device test.
+- لا يوجد Full Audio Engine integration test؛ يظل مؤجلاً حتى milestone 1.0v.
+- سجل CI في run #32 و#33 تحذيراً واحداً غير قاتل من نوع
+  -Wlong-long أثناء C89/pedantic:
+  line 59602 في run #32، وline 59713 في run #33.
+  يظهر التحذير في stack الحالي؛ لم يمنع نجاح CI، لكنه يبقى TODO منفصلاً
+  لتحديد مصدره وإصلاحه دون توسيع نطاق REPAIR-004.
+
+القرار:
+- PATCH 0011 و0012 و0013 مقبولة ضمن منصة Ubuntu 24.04 x86_64/GCC
+  ومصفوفة الاختبارات المنفذة فقط.
+- هذا قبول للجزء المنفذ من REPAIR-004، وليس إعلاناً بانتهاء جميع
+  backends.
+- الخطوة التالية داخل REPAIR-004: CoreAudio، sndio، audio(4)، OSS،
+  OpenSL ES، ثم device input cache/intermediary allocations المتبقية.
+- لا نبدأ REPAIR-005 قبل تدقيق هذه المسارات وتوثيقها.
+- لم يتم تعديل main أو upstream/miniaudio.h.
+
+======================================================================
+END OF MA-FORK-IMPORT-004 — PARTIAL BACKEND PORTS 0011-0013
+======================================================================
