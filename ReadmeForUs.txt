@@ -15352,3 +15352,40 @@ Scope:
 ======================================================================
 END OF REPAIR-019
 ======================================================================
+
+======================================================================
+SUPPLEMENTAL STATIC REVIEW — MA-FORK EXTENSION SAFETY NOTES
+======================================================================
+
+Additional source-level risks identified in ext/ (not yet ported):
+1. ma_ext_nodes.h:
+   - ma_ext__clampf() does not sanitize NaN. NaN passed to runtime setters
+     can defeat the limiter's documented ceiling behavior or poison Reverb
+     state. Validate finite values during init and setters/process reads.
+   - ma_ext_atomic_float uses plain volatile fallback operations on compiler
+     families outside MSVC and GCC/Clang; this is not atomic under the C
+     memory model. Restrict the concurrency promise or add a valid atomic
+     implementation.
+   - The Binaural direction sequence lock assumes a single writer. Multiple
+     concurrent setters can interleave and publish inconsistent updates.
+   - Reverb/Limiter/Binaural allocation size calculations need checked
+     multiplication/addition and representability checks.
+2. ma_ext_resampler.h:
+   - An extreme initial input/output sample-rate ratio can raise maxRatio
+     beyond the nominal cap before Hmax is derived; the double-to-ma_uint32
+     conversion then lacks a range guard.
+   - Hmax, ring sizing, heap-size calculations, and 64-bit required/expected
+     frame-count arithmetic need checked operations.
+3. ma_ext_softdriver.h:
+   - pRecord is allocated with the context allocation callbacks but freed
+     with NULL/default callbacks in ma_ext_softdriver_uninit(). Store and
+     reuse the same allocator for release.
+   - Device-slot lifetime and cross-thread control operations need further
+     review before relying on fault injection in concurrent tests.
+
+These are static-review findings only; no extension code was modified or
+merged, and the extension suites were not independently executed here.
+
+======================================================================
+END OF SUPPLEMENTAL STATIC REVIEW
+======================================================================
