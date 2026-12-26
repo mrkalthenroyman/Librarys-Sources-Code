@@ -15433,7 +15433,7 @@ Ported change:
 Patch:
 - patches/0008-size-max-64-bit-fallback-and-preprocessor-safe-width.patch
 - Git blob SHA:
-  7c153bba7ef09a9e0326dd42a0a9bcd100e9477a
+  7b4388882e282d1885f116169170dbaade2da72c
 
 Regression test and build integration:
 - tests/size_max_fallback.c
@@ -15441,7 +15441,7 @@ Regression test and build integration:
   956c2bc89bd594c7b806f21ce321f8d9fd862f9f
 - Makefile adds target size-max and includes it in make check.
 - Makefile Git blob SHA:
-  ebd6a8079bb74db6c0fc422436b67c7c6b16d74e
+  07c3751f7f81ef8018e1642edee162cd920fe8d7
 
 Validation actually performed:
 1. Baseline behavior:
@@ -15464,12 +15464,10 @@ Validation actually performed:
    - Both configurations passed ISO C89 syntax-only compilation with
      -pedantic -Wno-long-long and empty stderr.
 
-Explicit limitations:
-- The patch has been added to the ordered stack on the reconciliation branch,
-  but tools/apply-patches.sh has not yet been run against a complete local
-  checkout of upstream + patches 0001-0008 in this review.
-- The committed make size-max target has not yet been run against the
-  generated complete build/miniaudio.h.
+Validation scope and remaining limitations:
+- The full generated-header patch stack and committed make size-max target have
+  since been run successfully in GitHub Actions on 64-bit Ubuntu 24.04/GCC.
+  See MA-FORK-IMPORT-001 — FULL-HEADER VALIDATION UPDATE below.
 - Full make check, 32-bit build/runtime and native platform builds remain
   outstanding.
 - This is a portability/range enhancement over upstream's conservative
@@ -15484,4 +15482,76 @@ Decision:
 
 ======================================================================
 END OF MA-FORK-IMPORT-001
+======================================================================
+
+
+======================================================================
+MA-FORK-IMPORT-001 — FULL-HEADER VALIDATION UPDATE (2026-12-26)
+======================================================================
+
+Final patch state:
+- Patch 0008 blob SHA:
+  7b4388882e282d1885f116169170dbaade2da72c
+- Makefile blob SHA:
+  07c3751f7f81ef8018e1642edee162cd920fe8d7
+- Upstream remains unchanged and matches the pinned SHA-256:
+  6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e
+
+Full-header CI:
+- GitHub Actions run:
+  https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/51945044795
+- Runner: Ubuntu 24.04 x86_64, GCC.
+- All patches 0001-0008 applied sequentially.
+- Verbose patch output confirmed all three hunks of patch 0008 succeeded.
+- Generated build/miniaudio.h SHA-256:
+  48c7ec0f9a63453fcc1bf217c8e4b5dbcc89053dde0dfdcf0239df0c4f5a0e72
+
+Committed full-header test results:
+1. Default configuration:
+   PASS: ptr_bytes=8 size_t_bytes=8 MA_SIZE_MAX_IS_64BIT=1 MA_NO_STDINT=0
+2. MA_NO_STDINT configuration:
+   PASS: ptr_bytes=8 size_t_bytes=8 MA_SIZE_MAX_IS_64BIT=1 MA_NO_STDINT=1
+
+Both configurations compiled, linked and ran the complete generated-header
+translation unit. The test checked:
+- MA_SIZE_MAX_IS_64BIT against the actual size_t width.
+- MA_SIZE_MAX against (size_t)-1.
+- ma_copy_memory_64() output.
+- ma_zero_memory_64() output.
+
+Sanitizer/compiler coverage in this run:
+- AddressSanitizer.
+- UndefinedBehaviorSanitizer.
+- float-cast-overflow.
+- -fno-sanitize-recover=all.
+- ASAN_OPTIONS=detect_leaks=0 was used by the Makefile target, so this
+  specific full-header run does not claim leak detection.
+
+Important patch-format diagnosis:
+- The original copy-helper hunk declared 3 old/new lines although its
+  unified-diff body contains 4.
+- GNU patch consequently processed only the first two hunks; the zero-helper
+  width check remained unchanged even though the wrapper script returned
+  success.
+- The hunk count is now 4/4. The subsequent verbose run confirmed:
+  Hunk #1 succeeded at 3851.
+  Hunk #2 succeeded at 13482 with fuzz 1.
+  Hunk #3 succeeded at 13502.
+- Both generated helper conditions now use MA_SIZE_MAX_IS_64BIT.
+
+Build-system adjustment:
+- Makefile's header recipe now executes:
+  sh tools/apply-patches.sh
+  This avoids relying on an executable bit that was not present in Git.
+
+Accepted scope:
+- REPAIR-001 is accepted as patch 0008 on the reconciliation branch for
+  the verified 64-bit Linux/GCC target.
+- main and upstream/miniaudio.h remain untouched.
+- No claim is made for 32-bit, Windows/macOS/iOS/Android, ARM/NEON,
+  native device backends, full make check, hardware audio or Engine
+  integration. These remain separate future validation tasks.
+
+======================================================================
+END OF MA-FORK-IMPORT-001 — FULL-HEADER VALIDATION UPDATE
 ======================================================================
