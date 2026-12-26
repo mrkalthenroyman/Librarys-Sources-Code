@@ -15187,3 +15187,168 @@ Remaining follow-up:
 ======================================================================
 END OF REPAIR-017
 ======================================================================
+
+
+======================================================================
+CORE-AUDIT-016 — INDEPENDENT MINIAUDIO FORK FIXES REVIEW
+======================================================================
+
+Scope:
+- Reviewed repository path:
+  miniaudoi-fork_fixes/
+- Consolidated patch:
+  miniaudio-0.11.26-fixes.patch (94 hunks).
+- Also reviewed the structured ma-fork/ patch stack, upstream snapshot,
+  extension headers, and ma-fork/README.md.
+- The fork's upstream snapshot identifies miniaudio 0.11.26 and the same
+  upstream header Git blob used by this audit:
+  b8f61372d97c88b54b97227a5d1d60902726b8e4
+- upstream/SHA256SUMS reports:
+  6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e
+
+Patch-stack assessment:
+1. 0001 (upstream development fixes):
+   High-value candidates include WASAPI reroute-failure handling, COM format
+   and PROPVARIANT cleanup, WASAPI NULL-client guards, AAudio performance
+   profile preservation, Resource Manager job-order fixes, decoder VFS status
+   handling, Engine partial-init cleanup and seek/resampler reset. The decoder
+   status logic was ported in REPAIR-019. WASAPI/AAudio changes remain
+   candidates pending native platform compilation and validation. Resource
+   Manager, Engine and dr_wav/dr_flac/dr_mp3 hunks are beyond the current
+   S1-S45 fragment and are deferred until the complete header is assembled.
+   The JACK change that installs a no-op process-wide error callback is not
+   accepted by default because it suppresses diagnostics for the host process.
+2. 0002 (dr_flac unsigned prediction arithmetic):
+   Strong malformed-stream hardening candidate; not ported because the code
+   is outside S1-S45. Revisit against complete dr_flac source and fuzz tests.
+   The fork README notes that *_64_s64 predictors remain signed.
+3. 0003 (Linux sem_t overlay):
+   Not ported. Its proposed sem_t-in-pthread-mutex-storage layout needs
+   further review for effective-type/object-lifetime rules, ABI guarantees,
+   32-bit/libc portability and Android/Linux target behavior. Keep opt-in
+   until resolved.
+4. 0004 (resampler ratio precision):
+   Ported as REPAIR-018. The existing shared conversion helper already
+   provides stronger finite/range checks than the fork's local guard.
+5. 0005 (public device-notification posting APIs):
+   Useful for a future custom callback backend, but not added to the core API
+   until that backend is selected and callback/thread semantics are specified.
+6. 0006 (duplex silence for unproduced frames):
+   Already present in the current working source; no duplicate added.
+7. 0007 (NaN/huge f32-to-integer conversion):
+   Already covered by the current source's shared PCM clipping/sanitization
+   path, including the architecture paths it supports; no duplicate added.
+
+Extensions reviewed but not merged:
+- ma_ext_nodes.h: useful separate Reverb, Look-ahead Limiter and parametric
+  Binaural nodes. The Binaural node is not a measured HRTF. Before production
+  use, add checked allocation-size arithmetic and finite-parameter validation;
+  audit the direction sequence lock's multi-writer assumptions; perform
+  listening tests.
+- ma_ext_resampler.h: promising public-backend windowed-sinc implementation
+  with integer/fractional timeline and no process-time allocation. Before
+  adoption, harden extreme rate ratios, Hmax/ring/heap sizing and 64-bit frame
+  count arithmetic, then reproduce quality/CPU measurements on project targets.
+- ma_ext_softdriver.h: useful hardware-independent backend/test harness and
+  callback-backend template. A concrete allocator mismatch needs correction:
+  pRecord is allocated with context allocation callbacks but freed with NULL
+  (default callbacks) in ma_ext_softdriver_uninit(). Also audit device-slot
+  lifetime and concurrent control calls.
+- The extension test totals, sanitizer/TSan results, RT-audit results and
+  performance figures described in the fork README are recorded as upstream
+  project claims; they were not independently run during this review.
+- Platform gaps declared in that README include WASAPI, AAudio, CoreAudio,
+  JACK/ALSA/Pulse hardware, macOS, Android, 32-bit and ARM/NEON.
+
+REPAIR-018 — Improve custom resampler rate-ratio precision
+----------------------------------------------------------
+Parent:
+- miniaudio_batch_s1_to_s45_fixed_v15.c
+- SHA-256:
+  34b6b046508e8f76fb3583276e89e660f3f976f91c6346d60a687f842aa3b212
+
+Finding:
+- ma_resampler_set_rate_ratio() used denominator 1000, quantizing rate ratios
+  at 1e-3 resolution. A ratio such as 1.0004 was rounded to 1.0, unlike the
+  Linear Resampler path which already used 1,000,000.
+
+Change:
+- Changed the denominator to 1,000,000.
+- Reused ma_rate_ratio_to_uint32(), already present in the working source,
+  for finite, positive and uint32-range validation. No duplicate local guard
+  was added.
+- No public API or structure layout change.
+
+Output:
+- miniaudio_batch_s1_to_s45_fixed_v16.c
+- SHA-256:
+  30f497965dd1f1a3e49596e1ae6ee04776b4c38df5a12704a2de92f7c1a43828
+- Incremental diff:
+  miniaudio_fork_ratio_precision_repair.diff
+- Diff SHA-256:
+  19eb64f0e3bcf423466603929197198c78dfb5bd065ef033a27fa3d6ed9039f1
+
+REPAIR-019 — Preserve successful custom decoder initialization
+---------------------------------------------------------------
+Finding:
+- ma_decoder_init__internal() returned MA_NO_BACKEND whenever a specific
+  encodingFormat had been requested, even when the custom backend had just
+  returned MA_SUCCESS.
+- ma_decoder_init_vfs() and ma_decoder_init_vfs_w() had the same logic error.
+  Their premature failure branch also closed the VFS handle after a custom
+  backend had successfully initialized.
+
+Change:
+- All three checks now return MA_NO_BACKEND / close the VFS file only when
+  result != MA_SUCCESS and the requested format is specific.
+- Existing close-on-real-failure cleanup is preserved.
+- No public API or structure layout change.
+
+Focused regression:
+- Test covers generic ma_decoder_init(), narrow ma_decoder_init_vfs(), and
+  wide ma_decoder_init_vfs_w() with a successful custom decoding backend.
+- Baseline against fixed_v16 reproduces all three failures.
+- Updated fixed_v17 result: 52 checks, 0 failures.
+- ASan, UBSan, float-cast-overflow and leak detection enabled; no diagnostics.
+- Strict ISO C89 syntax-only: PASS (-pedantic -Werror; empty stderr).
+- Strict C23 syntax-only: exit 0, 41 existing warnings; warning count matches
+  fixed_v15.
+
+Final working source:
+- miniaudio_batch_s1_to_s45_fixed_v17.c
+- SHA-256:
+  f3608c4702817cd818a2e24757fbf287c9b6f6b9224fef0093b99ec3bed2cd5a
+- Combined incremental diff from fixed_v15:
+  miniaudio_fork_imported_fixes_v17.diff
+- Diff SHA-256:
+  a29f6184529cdd893c34c00519b2570f3157518eb56b09b628fa2fe715ab5f5f
+- Focused regression source:
+  miniaudio_fork_decoder_backend_regression_test.c
+- Test SHA-256:
+  434d348047915c915c2ce55297f602aa1b8c4ec7eb74f568852b76006aa19aa2
+- Test output:
+  miniaudio_fork_decoder_backend_test.txt
+- Test output SHA-256:
+  8d8767b810b828557a86297be0a2eee65537fc8290923781a6d143246a030102
+- Baseline test/output:
+  miniaudio_fork_decoder_backend_baseline_test.c
+  miniaudio_fork_decoder_backend_baseline.txt
+- Strict C89 output:
+  miniaudio_fork_decoder_backend_c89.txt
+- Strict C23 warning log:
+  miniaudio_fork_decoder_backend_c23_warnings.txt
+- Review notes:
+  miniaudio_fork_fixes_review.txt
+- SHA-256 manifest:
+  miniaudio_fork_imported_fixes_v17.sha256
+
+Scope:
+- fixed_v17 remains the user's partial S1-S45 source, not the complete
+  miniaudio.h. No full-header build, native WASAPI/AAudio test, full codec
+  integration/media decode or Audio Engine integration test was performed.
+- Original source and upstream were not modified.
+- Full Audio Engine integration remains deferred until milestone 1.0v.
+
+======================================================================
+END OF REPAIR-019
+======================================================================
