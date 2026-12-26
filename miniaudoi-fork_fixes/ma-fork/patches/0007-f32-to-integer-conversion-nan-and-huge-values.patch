@@ -1,0 +1,121 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -46787,7 +46787,7 @@
+     for (i = 0; i < count; i += 1) {
+         float x = src_f32[i];
+         x = x + ma_dither_f32(ditherMode, ditherMin, ditherMax);
+-        x = ((x < -1) ? -1 : ((x > 1) ? 1 : x));    /* clip */
++        x = ((x < -1) ? -1 : ((x > 1) ? 1 : ((x == x) ? x : 0)));    /* clip */
+         x = x + 1;                                  /* -1..1 to 0..2 */
+         x = x * 127.5f;                             /* 0..2 to 0..255 */
+ 
+@@ -46851,7 +46851,7 @@
+     for (i = 0; i < count; i += 1) {
+         float x = src_f32[i];
+         x = x + ma_dither_f32(ditherMode, ditherMin, ditherMax);
+-        x = ((x < -1) ? -1 : ((x > 1) ? 1 : x));    /* clip */
++        x = ((x < -1) ? -1 : ((x > 1) ? 1 : ((x == x) ? x : 0)));    /* clip */
+ 
+ #if 0
+         /* The accurate way. */
+@@ -46902,10 +46902,10 @@
+         x2 = x2 + d2;
+         x3 = x3 + d3;
+ 
+-        x0 = ((x0 < -1) ? -1 : ((x0 > 1) ? 1 : x0));
+-        x1 = ((x1 < -1) ? -1 : ((x1 > 1) ? 1 : x1));
+-        x2 = ((x2 < -1) ? -1 : ((x2 > 1) ? 1 : x2));
+-        x3 = ((x3 < -1) ? -1 : ((x3 > 1) ? 1 : x3));
++        x0 = ((x0 < -1) ? -1 : ((x0 > 1) ? 1 : ((x0 == x0) ? x0 : 0)));
++        x1 = ((x1 < -1) ? -1 : ((x1 > 1) ? 1 : ((x1 == x1) ? x1 : 0)));
++        x2 = ((x2 < -1) ? -1 : ((x2 > 1) ? 1 : ((x2 == x2) ? x2 : 0)));
++        x3 = ((x3 < -1) ? -1 : ((x3 > 1) ? 1 : ((x3 == x3) ? x3 : 0)));
+ 
+         x0 = x0 * 32767.0f;
+         x1 = x1 * 32767.0f;
+@@ -46924,7 +46924,7 @@
+     for (; i < count; i += 1) {
+         float x = src_f32[i];
+         x = x + ma_dither_f32(ditherMode, ditherMin, ditherMax);
+-        x = ((x < -1) ? -1 : ((x > 1) ? 1 : x));    /* clip */
++        x = ((x < -1) ? -1 : ((x > 1) ? 1 : ((x == x) ? x : 0)));    /* clip */
+         x = x * 32767.0f;                           /* -1..1 to -32767..32767 */
+ 
+         dst_s16[i] = (ma_int16)x;
+@@ -47005,6 +47005,16 @@
+         x0 = _mm_add_ps(x0, d0);
+         x1 = _mm_add_ps(x1, d1);
+ 
++        /*
++        Sanitize and clip before scaling. Without this, any |x| above about 65536 made _mm_cvttps_epi32() return its "integer
++        indefinite" value (0x80000000) for both signs and for NaN, so a huge positive sample came out as full-scale negative.
++        NaN becomes 0 (cmpord is all-ones only for ordered values), then the range is limited to -1..1 like the scalar code.
++        */
++        x0 = _mm_and_ps(x0, _mm_cmpord_ps(x0, x0));
++        x1 = _mm_and_ps(x1, _mm_cmpord_ps(x1, x1));
++        x0 = _mm_max_ps(_mm_min_ps(x0, _mm_set1_ps(1.0f)), _mm_set1_ps(-1.0f));
++        x1 = _mm_max_ps(_mm_min_ps(x1, _mm_set1_ps(1.0f)), _mm_set1_ps(-1.0f));
++
+         x0 = _mm_mul_ps(x0, _mm_set1_ps(32767.0f));
+         x1 = _mm_mul_ps(x1, _mm_set1_ps(32767.0f));
+ 
+@@ -47018,7 +47028,7 @@
+     for (; i < count; i += 1) {
+         float x = src_f32[i];
+         x = x + ma_dither_f32(ditherMode, ditherMin, ditherMax);
+-        x = ((x < -1) ? -1 : ((x > 1) ? 1 : x));    /* clip */
++        x = ((x < -1) ? -1 : ((x > 1) ? 1 : ((x == x) ? x : 0)));    /* clip */
+         x = x * 32767.0f;                           /* -1..1 to -32767..32767 */
+ 
+         dst_s16[i] = (ma_int16)x;
+@@ -47126,7 +47136,7 @@
+     for (; i < count; i += 1) {
+         float x = src_f32[i];
+         x = x + ma_dither_f32(ditherMode, ditherMin, ditherMax);
+-        x = ((x < -1) ? -1 : ((x > 1) ? 1 : x));    /* clip */
++        x = ((x < -1) ? -1 : ((x > 1) ? 1 : ((x == x) ? x : 0)));    /* clip */
+         x = x * 32767.0f;                           /* -1..1 to -32767..32767 */
+ 
+         dst_s16[i] = (ma_int16)x;
+@@ -47165,7 +47175,7 @@
+     for (i = 0; i < count; i += 1) {
+         ma_int32 r;
+         float x = src_f32[i];
+-        x = ((x < -1) ? -1 : ((x > 1) ? 1 : x));    /* clip */
++        x = ((x < -1) ? -1 : ((x > 1) ? 1 : ((x == x) ? x : 0)));    /* clip */
+ 
+ #if 0
+         /* The accurate way. */
+@@ -47233,7 +47243,7 @@
+     ma_uint32 i;
+     for (i = 0; i < count; i += 1) {
+         double x = src_f32[i];
+-        x = ((x < -1) ? -1 : ((x > 1) ? 1 : x));    /* clip */
++        x = ((x < -1) ? -1 : ((x > 1) ? 1 : ((x == x) ? x : 0)));    /* clip */
+ 
+ #if 0
+         /* The accurate way. */
+@@ -96602,10 +96612,10 @@
+         float x1 = src[i+1];
+         float x2 = src[i+2];
+         float x3 = src[i+3];
+-        x0 = ((x0 < -1) ? -1 : ((x0 > 1) ? 1 : x0));
+-        x1 = ((x1 < -1) ? -1 : ((x1 > 1) ? 1 : x1));
+-        x2 = ((x2 < -1) ? -1 : ((x2 > 1) ? 1 : x2));
+-        x3 = ((x3 < -1) ? -1 : ((x3 > 1) ? 1 : x3));
++        x0 = ((x0 < -1) ? -1 : ((x0 > 1) ? 1 : ((x0 == x0) ? x0 : 0)));
++        x1 = ((x1 < -1) ? -1 : ((x1 > 1) ? 1 : ((x1 == x1) ? x1 : 0)));
++        x2 = ((x2 < -1) ? -1 : ((x2 > 1) ? 1 : ((x2 == x2) ? x2 : 0)));
++        x3 = ((x3 < -1) ? -1 : ((x3 > 1) ? 1 : ((x3 == x3) ? x3 : 0)));
+         x0 = x0 * 32767.0f;
+         x1 = x1 * 32767.0f;
+         x2 = x2 * 32767.0f;
+@@ -96618,7 +96628,7 @@
+     }
+     for (; i < sampleCount; i += 1) {
+         float x = src[i];
+-        x = ((x < -1) ? -1 : ((x > 1) ? 1 : x));
++        x = ((x < -1) ? -1 : ((x > 1) ? 1 : ((x == x) ? x : 0)));
+         x = x * 32767.0f;
+         dst[i] = (ma_int16)x;
+     }

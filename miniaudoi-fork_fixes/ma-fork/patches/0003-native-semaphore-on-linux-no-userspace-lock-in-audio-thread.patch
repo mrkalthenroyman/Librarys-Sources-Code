@@ -1,0 +1,94 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -11609,6 +11609,11 @@
+     #if !defined(MA_NO_THREADING)
+         #include <sched.h>
+         #include <pthread.h>     /* For pthreads. */
++        #if defined(MA_LINUX) && !defined(MA_NO_NATIVE_SEMAPHORE)
++            #include <semaphore.h>   /* sem_t. sem_post() is lock-free (futex based), unlike a mutex+condvar semaphore. */
++            #include <errno.h>
++            #define MA_USE_NATIVE_SEMAPHORE
++        #endif
+     #endif
+ 
+     #include <sys/time.h>   /* select() (used for ma_sleep()). */
+@@ -17869,6 +17874,71 @@
+ }
+ 
+ 
++#if defined(MA_USE_NATIVE_SEMAPHORE)
++/*
++Native semaphore (Linux). The sem_t lives in the storage of the `lock` member so the public struct layout does
++not change. This matters for real-time code: ma_semaphore_release() is called from the audio thread (for example
++when a streamed sound posts a "page next chunk" job), and sem_post() never takes a user-space lock, whereas the
++portable mutex+condvar implementation below can block the audio thread behind a lower priority thread.
++Define MA_NO_NATIVE_SEMAPHORE to use the portable implementation instead.
++*/
++typedef char ma_semaphore_native_size_check [(sizeof(sem_t) <= sizeof(ma_pthread_mutex_t)) ? 1 : -1];
++typedef struct { char c; sem_t v; }              ma_semaphore_native_align_a;
++typedef struct { char c; ma_pthread_mutex_t v; } ma_semaphore_native_align_b;
++typedef char ma_semaphore_native_align_check [((offsetof(ma_semaphore_native_align_b, v) % offsetof(ma_semaphore_native_align_a, v)) == 0) ? 1 : -1];
++
++static ma_result ma_semaphore_init__posix(int initialValue, ma_semaphore* pSemaphore)
++{
++    if (pSemaphore == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    pSemaphore->value = initialValue;   /* Unused by the native implementation. */
++
++    if (sem_init((sem_t*)&pSemaphore->lock, 0, (unsigned int)initialValue) != 0) {
++        return ma_result_from_errno(errno);
++    }
++
++    return MA_SUCCESS;
++}
++
++static void ma_semaphore_uninit__posix(ma_semaphore* pSemaphore)
++{
++    if (pSemaphore == NULL) {
++        return;
++    }
++
++    sem_destroy((sem_t*)&pSemaphore->lock);
++}
++
++static ma_result ma_semaphore_wait__posix(ma_semaphore* pSemaphore)
++{
++    if (pSemaphore == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    while (sem_wait((sem_t*)&pSemaphore->lock) != 0) {
++        if (errno != EINTR) {
++            return ma_result_from_errno(errno);
++        }
++    }
++
++    return MA_SUCCESS;
++}
++
++static ma_result ma_semaphore_release__posix(ma_semaphore* pSemaphore)
++{
++    if (pSemaphore == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (sem_post((sem_t*)&pSemaphore->lock) != 0) {
++        return ma_result_from_errno(errno);
++    }
++
++    return MA_SUCCESS;
++}
++#else
+ static ma_result ma_semaphore_init__posix(int initialValue, ma_semaphore* pSemaphore)
+ {
+     int result;
+@@ -17938,6 +18008,7 @@
+ 
+     return MA_SUCCESS;
+ }
++#endif  /* MA_USE_NATIVE_SEMAPHORE */
+ #elif defined(MA_WIN32)
+ static int ma_thread_priority_to_win32(ma_thread_priority priority)
+ {

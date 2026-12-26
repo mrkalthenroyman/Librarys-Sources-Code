@@ -1,0 +1,17 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -20880,6 +20880,14 @@
+         }
+     }
+ 
++    /*
++    Anything we were unable to produce (the device is not started yet, or the capture side underran) must be silence. Leaving it
++    untouched sent whatever the backend's output buffer happened to contain to the speakers: a stale period, or uninitialized memory.
++    */
++    if (totalFramesReadOut < frameCount) {
++        ma_silence_pcm_frames(pFramesInInternalFormat, frameCount - totalFramesReadOut, pDevice->playback.internalFormat, pDevice->playback.internalChannels);
++    }
++
+     return MA_SUCCESS;
+ }
+ 

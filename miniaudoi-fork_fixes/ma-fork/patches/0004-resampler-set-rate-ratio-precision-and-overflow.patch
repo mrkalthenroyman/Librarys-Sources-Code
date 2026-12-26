@@ -1,0 +1,28 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -54053,6 +54053,9 @@
+     }
+ 
+     d = 1000000;
++    if ((double)ratioInOut * (double)d >= 4294967040.0) {
++        return MA_INVALID_ARGS; /* Ratio too large to represent. The float to integer conversion below would be undefined behavior. */
++    }
+     n = (ma_uint32)(ratioInOut * d);
+ 
+     if (n == 0) {
+@@ -54526,7 +54529,14 @@
+         return MA_INVALID_ARGS;
+     }
+ 
+-    d = 1000;
++    /*
++    This used to use a denominator of 1000, which quantized every pitch/doppler ratio to steps of 0.1% (about 1.7
++    cents) and silently turned ratios like 1.0004 into exactly 1.0. It now matches ma_linear_resampler_set_rate_ratio().
++    */
++    d = 1000000;
++    if ((double)ratio * (double)d >= 4294967040.0) {
++        return MA_INVALID_ARGS; /* Ratio too large to represent. The float to integer conversion below would be undefined behavior. */
++    }
+     n = (ma_uint32)(ratio * d);
+ 
+     if (n == 0) {

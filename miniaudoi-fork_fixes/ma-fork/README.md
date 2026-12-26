@@ -1,0 +1,56 @@
+# miniaudio fork (patch stack + extensions)
+
+`upstream/miniaudio.h` is the **unmodified** upstream header (0.11.26, SHA-256 in `upstream/SHA256SUMS`).
+Everything we change in the library is a numbered patch in `patches/`, applied in order by `tools/apply-patches.sh` into `build/miniaudio.h`.
+New functionality lives in `ext/` and only uses miniaudio's public API, so it survives upstream updates unchanged. Never edit `upstream/`.
+
+    make header                    # build/miniaudio.h = upstream + patches
+    make check check-tsan          # every gate that runs on a POSIX host (a few minutes with sanitizers)
+    make rt-audit                  # Linux/glibc only
+    tools/update-upstream.sh <tag> # per patch: APPLIES / ALREADY UPSTREAM (delete it) / CONFLICT (rebase by hand)
+
+## Library patches
+| # | What | Evidence | Verified on |
+|---|------|----------|-------------|
+| 0001 | Upstream `dev` fixes not in 0.11.26: WASAPI reroute/leak/NULL-client fixes, AAudio performance profile kept on reroute, resource-manager job-order races, decoder VFS handle leak, engine init leak, seek resampler reset, dr_wav/dr_flac/dr_mp3 hardening, JACK error silencing | read from the upstream diff | Linux build and tests; **compiles for Windows (MinGW, not executed)**. The WASAPI/AAudio/JACK logic itself is untested. |
+| 0002 | dr_flac: 32-bit LPC prediction in unsigned arithmetic (signed overflow is UB on corrupt streams) | fuzzing: 87-114 failures per 700 mutated FLACs -> 0 of 4200 | Linux ASan+UBSan; valid-file output bit-identical |
+| 0003 | Linux: `ma_semaphore` uses `sem_t` (futex) so the audio thread takes no user-space lock when a streamed sound posts a job | rt-audit: 131 -> 0 mutex locks on the audio thread (streamed), 135 -> 0 (everything) | Linux, TSan stress (600k posts/waits exact), 64 concurrent async loads |
+| 0004 | `ma_resampler_set_rate_ratio` used a denominator of 1000 (pitch/doppler quantized to 0.1%, ratio 1.0004 became exactly 1.0; the linear resampler already used 1,000,000). Also guards a float-to-uint overflow (UB) for huge ratios in both functions | before: 1,000,000 vs ideal 999,600 output frames; UBSan caught `1e+10 outside unsigned int` | Linux, ASan+UBSan+float-cast-overflow |
+| 0005 | Public `ma_device_post_notification_{started,stopped,rerouted,interruption_began,interruption_ended}`. Custom backends had no way to tell the application about a disconnect or driver reset | soft driver test: reroute and disconnect notifications delivered, data stops | Linux |
+| 0006 | Duplex playback: whatever could not be produced (device not yet started, capture underrun) is now silence. It used to leave the backend's output buffer untouched, i.e. stale audio or uninitialized memory went to the speakers | deterministic repro: 960 stale samples reached the output before, 0 after | Linux, ASan+UBSan+TSan |
+| 0007 | f32 -> integer conversions: NaN becomes 0 (was UB), and the SSE2 f32->s16 path now clips before scaling. Before, any |x| above about 65536 (and NaN) came out as **-32768**, so a huge positive sample was a full-scale negative click | 1e30 and 3.4e38 gave -32768; 3 UBSan reports -> 0; 1059 converter checks | Linux (SSE2 path). The NEON path was not changed and not run. |
+
+## Extensions (`ext/`, additive)
+| File | Provides | Verified |
+|------|----------|----------|
+| `ma_ext_nodes.h` | `ma_ext_reverb_node` (Freeverb-style), `ma_ext_limiter_node` (look-ahead, hard ceiling guarantee), `ma_ext_binaural_node` | 59 + 143 checks, ASan/UBSan/TSan, mutation-tested |
+| `ma_ext_resampler.h` | High quality windowed-sinc `ma_resampling_backend` (fast/good/best), exact drift-free timeline, usable by `ma_resampler`, `ma_data_converter`, devices and the engine's pitch/doppler path | 182 checks, ASan/UBSan/TSan, mutation-tested |
+| `ma_ext_softdriver.h` | A callback-driven custom backend that behaves like ASIO/PortAudio/SDL callbacks, with a recorder and fault simulation. Template for wrapping real APIs. | 65 checks incl. engine output bit-identical to direct rendering; ASan/UBSan/TSan |
+
+### Measured behavior (see the tests for the exact numbers)
+* **Reverb / limiter:** decay, room size, damping, bit-exact dry path, bit-identical output for any block size, 60 s stability, NaN/Inf immunity, ceiling held under signals 50x over threshold. Limiter latency = lookahead-1 frames. No listening evaluation was done: judge the reverb's sound yourself.
+* **Binaural:** parametric spherical-head model, **not a measured HRTF**. Interaural time difference matches the Woodworth model to 0.00001 frame (0.656 ms at 90 deg); level difference matches the head-shadow filter theory within 0.01 dB. Elevation and front/back cues are heuristics and weak. Frontal sources are not spectrally flat (about -4 dB at 4 kHz, a property of the model). Latency 1 frame.
+* **Resampler vs the stock linear one (stereo 44.1k -> 48k):** passband flat to 70% (good) / 80% (best) of Nyquist at 97-137 dB signal-to-distortion, versus the stock resampler which is already 0.29 dB down at 20% of Nyquist and -6 dB at 90%. Tones far above Nyquist are rejected by 90-130 dB (stock: ~21 dB). **Limitation:** a tone within ~4% above the output Nyquist is rejected by only ~31 dB (good) / ~49 dB (best), about the same as stock for `good`: this is the transition band of any finite filter. **Cost:** `good` runs ~90x real time per stereo stream (about 1.1% of a core), `best` ~46x, `fast` ~160x, against ~1500x for the stock linear resampler. Use it where quality matters, not on hundreds of simultaneous pitched voices.
+* **Soft driver:** 10.002 ms mean callback interval, 0 late callbacks in 1.2 s, recorded output transparent (residual -156 dB), conversion chain s16/mono/44.1k -> f32/stereo/48k at -92 dB distortion with the extension resampler (-62 dB with the stock one).
+
+### Real-time audit (`make rt-audit`)
+Counts malloc/free/mutex/cond-wait/sleep/file-read on the thread that renders the engine, 3400 blocks per scenario, 12 scenarios: decoded and streamed sounds, spatialization, pitch/resampling, lpf+delay chain, concurrent control-thread changes, reverb+limiter, binaural, the extension resampler for pitch, all combined. **Zero of every kind in every scenario.** The auditor is validated by a positive control (a deliberate malloc/usleep in the window is detected at -O2).
+
+## Findings that are NOT patched (decisions for you)
+* **s16 -> f32 -> s16 is not transparent:** every non-zero sample loses exactly 1 LSB (upstream divides by 32768 on the way in and multiplies by 32767 with truncation on the way out; u8 has the same issue for 47 of 256 values). Making the pair exact changes the output of every user bit for bit, so it should be a deliberate, listened-to decision.
+* **Duplex start-up latency:** miniaudio inserts 3 silent periods (1440 frames at 480) before a duplex echo starts.
+* **dr_flac CPU-capability detection:** 3 data races reported by TSan (global flags written with identical values by concurrent decoder inits). Upstream, harmless in practice, not patched.
+* **dr_flac `*_64_s64` predictors** still use signed arithmetic (need ~2^63 values to overflow; never hit by fuzzing).
+* **WAV and MP3 fuzzing found no crash** in either version (700 mutations each), so the dr_wav/dr_mp3 hardening in 0001 is unproven by us.
+
+## Not done, and why
+* **ASIO / WDM-KS backends.** Not written blind: the ASIO interface comes from Steinberg's SDK, whose licence you must review first, and there is no way to run it here. What is ready: `ma_ext_softdriver.h` (the exact callback-driven shape), patch 0005 (driver reset requests can reach the application), and the notes at the top of that file on how each backend callback maps. WASAPI exclusive mode and IAudioClient3 low-latency are already in miniaudio.
+* **Measured HRTF datasets** (licence decision) and **echo cancellation / noise suppression**.
+* **Platforms not run:** WASAPI, CoreAudio, AAudio, OpenSL, JACK, ALSA/Pulse hardware, macOS, Android, 32-bit, ARM/NEON. Windows is compile-checked only (`make win-compile`).
+
+## Windows / MSYS2
+`warnings`, `sanitize`-style targets should work under MSYS2 (MinGW-w64, winpthreads) but have not been run there. `rt-audit` (ld `--wrap`, glibc `backtrace`) and `fuzz` (`fork`) are Linux-only: use WSL or CI. `ma_ext_softdriver.h` has a Windows thread/timer branch that is compile-checked only.
+
+## Maintenance notes
+* Small atomic helpers are duplicated across the ext headers to keep each header standalone; consolidate if you prefer.
+* Keep a backup before scripted edits: while building this, a bad search pattern once clobbered `ma_ext_nodes.h` (recovered from the last delivered copy).

@@ -1,0 +1,1545 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -8018,6 +8018,7 @@
+             ma_mutex rerouteLock;
+             ma_atomic_bool32 isTearingDown;
+             MA_ATOMIC(4, ma_uint32) pendingReroutes;    /* Reroute jobs posted and not yet finished. Must be used atomically. ma_device_uninit() waits for this to reach zero. */
++            ma_performance_profile performanceProfile;
+             ma_aaudio_usage usage;
+             ma_aaudio_content_type contentType;
+             ma_aaudio_input_preset inputPreset;
+@@ -9600,6 +9601,21 @@
+ */
+ MA_API ma_result ma_device_handle_backend_data_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount);
+ 
++/*
++Custom backends: report a device event to the application's notification callback (`ma_device_config::notificationCallback`).
++
++miniaudio posts `started` and `stopped` itself around ma_device_start() and ma_device_stop(). A backend must post notifications for
++events that happen on their own: the device was unplugged or its driver asked to be reset (post `stopped` or `rerouted`), or the
++system interrupted audio (post `interruption_began` / `interruption_ended`). These functions only invoke the notification callback.
++They do not change the device state, so a backend that loses its device must also stop delivering data. Safe to call from any thread
++except while holding locks the notification callback might need.
++*/
++MA_API void ma_device_post_notification_started(ma_device* pDevice);
++MA_API void ma_device_post_notification_stopped(ma_device* pDevice);
++MA_API void ma_device_post_notification_rerouted(ma_device* pDevice);
++MA_API void ma_device_post_notification_interruption_began(ma_device* pDevice);
++MA_API void ma_device_post_notification_interruption_ended(ma_device* pDevice);
++
+ 
+ /*
+ Calculates an appropriate buffer size from a descriptor, native sample rate and performance profile.
+@@ -11608,6 +11624,11 @@
+     #if !defined(MA_NO_THREADING)
+         #include <sched.h>
+         #include <pthread.h>     /* For pthreads. */
++        #if defined(MA_LINUX) && !defined(MA_NO_NATIVE_SEMAPHORE)
++            #include <semaphore.h>   /* sem_t. sem_post() is lock-free (futex based), unlike a mutex+condvar semaphore. */
++            #include <errno.h>
++            #define MA_USE_NATIVE_SEMAPHORE
++        #endif
+     #endif
+ 
+     #include <sys/time.h>   /* select() (used for ma_sleep()). */
+@@ -17868,6 +17889,71 @@
+ }
+ 
+ 
++#if defined(MA_USE_NATIVE_SEMAPHORE)
++/*
++Native semaphore (Linux). The sem_t lives in the storage of the `lock` member so the public struct layout does
++not change. This matters for real-time code: ma_semaphore_release() is called from the audio thread (for example
++when a streamed sound posts a "page next chunk" job), and sem_post() never takes a user-space lock, whereas the
++portable mutex+condvar implementation below can block the audio thread behind a lower priority thread.
++Define MA_NO_NATIVE_SEMAPHORE to use the portable implementation instead.
++*/
++typedef char ma_semaphore_native_size_check [(sizeof(sem_t) <= sizeof(ma_pthread_mutex_t)) ? 1 : -1];
++typedef struct { char c; sem_t v; }              ma_semaphore_native_align_a;
++typedef struct { char c; ma_pthread_mutex_t v; } ma_semaphore_native_align_b;
++typedef char ma_semaphore_native_align_check [((offsetof(ma_semaphore_native_align_b, v) % offsetof(ma_semaphore_native_align_a, v)) == 0) ? 1 : -1];
++
++static ma_result ma_semaphore_init__posix(int initialValue, ma_semaphore* pSemaphore)
++{
++    if (pSemaphore == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    pSemaphore->value = initialValue;   /* Unused by the native implementation. */
++
++    if (sem_init((sem_t*)&pSemaphore->lock, 0, (unsigned int)initialValue) != 0) {
++        return ma_result_from_errno(errno);
++    }
++
++    return MA_SUCCESS;
++}
++
++static void ma_semaphore_uninit__posix(ma_semaphore* pSemaphore)
++{
++    if (pSemaphore == NULL) {
++        return;
++    }
++
++    sem_destroy((sem_t*)&pSemaphore->lock);
++}
++
++static ma_result ma_semaphore_wait__posix(ma_semaphore* pSemaphore)
++{
++    if (pSemaphore == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    while (sem_wait((sem_t*)&pSemaphore->lock) != 0) {
++        if (errno != EINTR) {
++            return ma_result_from_errno(errno);
++        }
++    }
++
++    return MA_SUCCESS;
++}
++
++static ma_result ma_semaphore_release__posix(ma_semaphore* pSemaphore)
++{
++    if (pSemaphore == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (sem_post((sem_t*)&pSemaphore->lock) != 0) {
++        return ma_result_from_errno(errno);
++    }
++
++    return MA_SUCCESS;
++}
++#else
+ static ma_result ma_semaphore_init__posix(int initialValue, ma_semaphore* pSemaphore)
+ {
+     int result;
+@@ -17937,6 +18023,7 @@
+ 
+     return MA_SUCCESS;
+ }
++#endif  /* MA_USE_NATIVE_SEMAPHORE */
+ #elif defined(MA_WIN32)
+ static int ma_thread_priority_to_win32(ma_thread_priority priority)
+ {
+@@ -20304,6 +20391,37 @@
+ }
+ #endif
+ 
++/* Public notification posting for custom backends. */
++MA_API void ma_device_post_notification_started(ma_device* pDevice)
++{
++    if (pDevice != NULL) { ma_device__on_notification(ma_device_notification_init(pDevice, ma_device_notification_type_started)); }
++}
++
++MA_API void ma_device_post_notification_stopped(ma_device* pDevice)
++{
++    if (pDevice != NULL) { ma_device__on_notification(ma_device_notification_init(pDevice, ma_device_notification_type_stopped)); }
++}
++
++MA_API void ma_device_post_notification_rerouted(ma_device* pDevice)
++{
++    if (pDevice == NULL) { return; }
++#if !defined(MA_EMSCRIPTEN) && !defined(MA_BSD)
++    ma_device__on_notification_rerouted(pDevice);
++#else
++    ma_device__on_notification(ma_device_notification_init(pDevice, ma_device_notification_type_rerouted));
++#endif
++}
++
++MA_API void ma_device_post_notification_interruption_began(ma_device* pDevice)
++{
++    if (pDevice != NULL) { ma_device__on_notification(ma_device_notification_init(pDevice, ma_device_notification_type_interruption_began)); }
++}
++
++MA_API void ma_device_post_notification_interruption_ended(ma_device* pDevice)
++{
++    if (pDevice != NULL) { ma_device__on_notification(ma_device_notification_init(pDevice, ma_device_notification_type_interruption_ended)); }
++}
++
+ #if defined(MA_EMSCRIPTEN)
+ #ifdef __cplusplus
+ extern "C" {
+@@ -20762,6 +20880,14 @@
+         }
+     }
+ 
++    /*
++    Anything we were unable to produce (the device is not started yet, or the capture side underran) must be silence. Leaving it
++    untouched sent whatever the backend's output buffer happened to contain to the speakers: a stale period, or uninitialized memory.
++    */
++    if (totalFramesReadOut < frameCount) {
++        ma_silence_pcm_frames(pFramesInInternalFormat, frameCount - totalFramesReadOut, pDevice->playback.internalFormat, pDevice->playback.internalChannels);
++    }
++
+     return MA_SUCCESS;
+ }
+ 
+@@ -22444,6 +22570,7 @@
+ 
+ static HRESULT STDMETHODCALLTYPE ma_IMMNotificationClient_OnDeviceStateChanged(ma_IMMNotificationClient* pThis, const WCHAR* pDeviceID, DWORD dwNewState)
+ {
++    ma_result result;
+     ma_bool32 isThisDevice = MA_FALSE;
+     ma_bool32 isCapture    = MA_FALSE;
+     ma_bool32 isPlayback   = MA_FALSE;
+@@ -22501,16 +22628,24 @@
+ 
+             if (isPlayback) {
+                 if (pThis->pDevice->wasapi.isDetachedPlayback) {
++                    result = ma_device_reroute__wasapi(pThis->pDevice, ma_device_type_playback);
++                    if (result != MA_SUCCESS) {
++                        return S_OK;
++                    }
++
+                     pThis->pDevice->wasapi.isDetachedPlayback = MA_FALSE;
+-                    ma_device_reroute__wasapi(pThis->pDevice, ma_device_type_playback);
+                     tryRestartingDevice = MA_TRUE;
+                 }
+             }
+ 
+             if (isCapture) {
+                 if (pThis->pDevice->wasapi.isDetachedCapture) {
++                    result = ma_device_reroute__wasapi(pThis->pDevice, (pThis->pDevice->type == ma_device_type_loopback) ? ma_device_type_loopback : ma_device_type_capture);
++                    if (result != MA_SUCCESS) {
++                        return S_OK;
++                    }
++
+                     pThis->pDevice->wasapi.isDetachedCapture = MA_FALSE;
+-                    ma_device_reroute__wasapi(pThis->pDevice, (pThis->pDevice->type == ma_device_type_loopback) ? ma_device_type_loopback : ma_device_type_capture);
+                     tryRestartingDevice = MA_TRUE;
+                 }
+             }
+@@ -22597,6 +22732,7 @@
+     it again if the state before stopping was ma_device_state_started.
+     */
+     {
++        ma_result result;
+         ma_uint32 previousState = ma_device_get_state(pThis->pDevice);
+         ma_bool8 restartDevice = MA_FALSE;
+ 
+@@ -22614,9 +22750,9 @@
+             ma_mutex_lock(&pThis->pDevice->wasapi.rerouteLock);
+             {
+                 if (dataFlow == ma_eRender) {
+-                    ma_device_reroute__wasapi(pThis->pDevice, ma_device_type_playback);
++                    result = ma_device_reroute__wasapi(pThis->pDevice, ma_device_type_playback);
+ 
+-                    if (pThis->pDevice->wasapi.isDetachedPlayback) {
++                    if (result == MA_SUCCESS && pThis->pDevice->wasapi.isDetachedPlayback) {
+                         pThis->pDevice->wasapi.isDetachedPlayback = MA_FALSE;
+ 
+                         if (pThis->pDevice->type == ma_device_type_duplex && pThis->pDevice->wasapi.isDetachedCapture) {
+@@ -22628,9 +22764,9 @@
+                     }
+                 }
+                 else {
+-                    ma_device_reroute__wasapi(pThis->pDevice, (pThis->pDevice->type == ma_device_type_loopback) ? ma_device_type_loopback : ma_device_type_capture);
++                    result = ma_device_reroute__wasapi(pThis->pDevice, (pThis->pDevice->type == ma_device_type_loopback) ? ma_device_type_loopback : ma_device_type_capture);
+ 
+-                    if (pThis->pDevice->wasapi.isDetachedCapture) {
++                    if (result == MA_SUCCESS && pThis->pDevice->wasapi.isDetachedCapture) {
+                         pThis->pDevice->wasapi.isDetachedCapture = MA_FALSE;
+ 
+                         if (pThis->pDevice->type == ma_device_type_duplex && pThis->pDevice->wasapi.isDetachedPlayback) {
+@@ -22644,6 +22780,10 @@
+             }
+             ma_mutex_unlock(&pThis->pDevice->wasapi.rerouteLock);
+ 
++            if (result != MA_SUCCESS) {
++                return S_OK;
++            }
++
+             if (restartDevice) {
+                 ma_device_start(pThis->pDevice);
+             }
+@@ -22909,6 +23049,8 @@
+     hr = ma_IAudioClient_GetMixFormat((ma_IAudioClient*)pAudioClient, (MA_WAVEFORMATEX**)&pWF);
+     if (SUCCEEDED(hr)) {
+         ma_add_native_data_format_to_device_info_from_WAVEFORMATEX(pWF, ma_share_mode_shared, pInfo);
++        ma_CoTaskMemFree(pContext, pWF);
++        pWF = NULL;
+     } else {
+         ma_log_postf(ma_context_get_log(pContext), MA_LOG_LEVEL_ERROR, "[WASAPI] Failed to retrieve mix format for device info retrieval.");
+         return ma_result_from_HRESULT(hr);
+@@ -22999,8 +23141,6 @@
+                         }
+                     }
+ 
+-                    ma_PropVariantClear(pContext, &var);
+-
+                     if (!found) {
+                         ma_log_postf(ma_context_get_log(pContext), MA_LOG_LEVEL_WARNING, "[WASAPI] Failed to find suitable device format for device info retrieval.");
+                     }
+@@ -23009,6 +23149,7 @@
+                 ma_log_postf(ma_context_get_log(pContext), MA_LOG_LEVEL_WARNING, "[WASAPI] Failed to retrieve device format for device info retrieval.");
+             }
+ 
++            ma_PropVariantClear(pContext, &var);
+             ma_IPropertyStore_Release(pProperties);
+         } else {
+             ma_log_postf(ma_context_get_log(pContext), MA_LOG_LEVEL_WARNING, "[WASAPI] Failed to open property store for device info retrieval.");
+@@ -24617,6 +24758,19 @@
+ {
+     HRESULT hr;
+ 
++    /* A failed reroute may have released the clients. Check both sides before starting either one. */
++    if (pDevice->type == ma_device_type_capture || pDevice->type == ma_device_type_duplex || pDevice->type == ma_device_type_loopback) {
++        if (pDevice->wasapi.pAudioClientCapture == NULL || pDevice->wasapi.pCaptureClient == NULL) {
++            return MA_FAILED_TO_START_BACKEND_DEVICE;
++        }
++    }
++
++    if (pDevice->type == ma_device_type_playback || pDevice->type == ma_device_type_duplex) {
++        if (pDevice->wasapi.pAudioClientPlayback == NULL || pDevice->wasapi.pRenderClient == NULL) {
++            return MA_FAILED_TO_START_BACKEND_DEVICE;
++        }
++    }
++
+     if (pDevice->pContext->wasapi.hAvrt) {
+         const char* pTaskName = ma_to_usage_string__wasapi(pDevice->wasapi.usage);
+         if (pTaskName) {
+@@ -24676,7 +24830,7 @@
+         pDevice->wasapi.hAvrtHandle = NULL;
+     }
+ 
+-    if (pDevice->type == ma_device_type_capture || pDevice->type == ma_device_type_duplex || pDevice->type == ma_device_type_loopback) {
++    if ((pDevice->type == ma_device_type_capture || pDevice->type == ma_device_type_duplex || pDevice->type == ma_device_type_loopback) && pDevice->wasapi.pAudioClientCapture != NULL) {
+         /* If we have a mapped buffer we need to release it. */
+         if (pDevice->wasapi.pMappedBufferCapture != NULL) {
+             ma_IAudioCaptureClient_ReleaseBuffer((ma_IAudioCaptureClient*)pDevice->wasapi.pCaptureClient, pDevice->wasapi.mappedBufferCaptureCap);
+@@ -24697,11 +24851,11 @@
+             ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[WASAPI] Failed to reset internal capture device.");
+             return ma_result_from_HRESULT(hr);
+         }
+-
+-        ma_atomic_bool32_set(&pDevice->wasapi.isStartedCapture, MA_FALSE);
+     }
+ 
+-    if (pDevice->type == ma_device_type_playback || pDevice->type == ma_device_type_duplex) {
++    ma_atomic_bool32_set(&pDevice->wasapi.isStartedCapture, MA_FALSE);
++
++    if ((pDevice->type == ma_device_type_playback || pDevice->type == ma_device_type_duplex) && pDevice->wasapi.pAudioClientPlayback != NULL) {
+         if (pDevice->wasapi.pMappedBufferPlayback != NULL) {
+             ma_silence_pcm_frames(
+                 ma_offset_pcm_frames_ptr(pDevice->wasapi.pMappedBufferPlayback, pDevice->wasapi.mappedBufferPlaybackLen, pDevice->playback.internalFormat, pDevice->playback.internalChannels),
+@@ -24772,10 +24926,10 @@
+             ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[WASAPI] Failed to reset internal playback device.");
+             return ma_result_from_HRESULT(hr);
+         }
+-
+-        ma_atomic_bool32_set(&pDevice->wasapi.isStartedPlayback, MA_FALSE);
+     }
+ 
++    ma_atomic_bool32_set(&pDevice->wasapi.isStartedPlayback, MA_FALSE);
++
+     return MA_SUCCESS;
+ }
+ 
+@@ -24805,6 +24959,14 @@
+     ma_result result = MA_SUCCESS;
+     ma_uint32 totalFramesProcessed = 0;
+ 
++    if (pFramesRead != NULL) {
++        *pFramesRead = 0;
++    }
++
++    if (pDevice->wasapi.pCaptureClient == NULL) {
++        return MA_DEVICE_NOT_INITIALIZED;
++    }
++
+     /*
+     When reading, we need to get a buffer and process all of it before releasing it. Because the
+     frame count (frameCount) can be different to the size of the buffer, we'll need to cache the
+@@ -25002,6 +25164,14 @@
+     ma_result result = MA_SUCCESS;
+     ma_uint32 totalFramesProcessed = 0;
+ 
++    if (pFramesWritten != NULL) {
++        *pFramesWritten = 0;
++    }
++
++    if (pDevice->wasapi.pRenderClient == NULL) {
++        return MA_DEVICE_NOT_INITIALIZED;
++    }
++
+     /* Keep writing to the device until it's stopped or we've consumed all of our input. */
+     while (ma_device_get_state(pDevice) == ma_device_state_started && totalFramesProcessed < frameCount) {
+         ma_uint32 framesRemaining = frameCount - totalFramesProcessed;
+@@ -32967,6 +33137,9 @@
+ #define ma_JackPortIsPhysical      4
+ #endif
+ 
++typedef void (* ma_JackErrorCallback)(const char* message);
++
++typedef void              (* ma_jack_set_error_function_proc)      (ma_JackErrorCallback func);
+ typedef ma_jack_client_t* (* ma_jack_client_open_proc)             (const char* client_name, ma_jack_options_t options, ma_jack_status_t* status, ...);
+ typedef int               (* ma_jack_client_close_proc)            (ma_jack_client_t* client);
+ typedef int               (* ma_jack_client_name_size_proc)        (void);
+@@ -33473,6 +33646,12 @@
+     return MA_SUCCESS;
+ }
+ 
++static void ma_silence_error__jack(const char* message)
++{
++    /* Do nothing. */
++    (void)message;
++}
++
+ static ma_result ma_context_init__jack(ma_context* pContext, const ma_context_config* pConfig, ma_backend_callbacks* pCallbacks)
+ {
+ #ifndef MA_NO_RUNTIME_LINKING
+@@ -33555,6 +33734,21 @@
+     pContext->jack.jack_free                     = (ma_proc)_jack_free;
+ #endif
+ 
++    /* Silence JACK's process-wide error output before probing the server. */
++    {
++        ma_jack_set_error_function_proc jackSetErrorFunction;
++
++    #ifndef MA_NO_RUNTIME_LINKING
++        jackSetErrorFunction = (ma_jack_set_error_function_proc)ma_dlsym(ma_context_get_log(pContext), pContext->jack.jackSO, "jack_set_error_function");
++    #else
++        jackSetErrorFunction = jack_set_error_function;
++    #endif
++
++        if (jackSetErrorFunction != NULL) {
++            jackSetErrorFunction(ma_silence_error__jack);
++        }
++    }
++
+     if (pConfig->jack.pClientName != NULL) {
+         pContext->jack.pClientName = ma_copy_string(pConfig->jack.pClientName, &pContext->allocationCallbacks);
+     }
+@@ -39894,6 +40088,7 @@
+         return MA_DEVICE_TYPE_NOT_SUPPORTED;
+     }
+ 
++    pDevice->aaudio.performanceProfile             = pConfig->performanceProfile;
+     pDevice->aaudio.usage                          = pConfig->aaudio.usage;
+     pDevice->aaudio.contentType                    = pConfig->aaudio.contentType;
+     pDevice->aaudio.inputPreset                    = pConfig->aaudio.inputPreset;
+@@ -40103,6 +40298,7 @@
+         deviceConfig.capture.format                 = pDevice->capture.format;
+         deviceConfig.capture.channels               = pDevice->capture.channels;
+         deviceConfig.sampleRate                     = pDevice->sampleRate;
++        deviceConfig.performanceProfile             = pDevice->aaudio.performanceProfile;
+         deviceConfig.aaudio.usage                          = pDevice->aaudio.usage;
+         deviceConfig.aaudio.contentType                    = pDevice->aaudio.contentType;
+         deviceConfig.aaudio.inputPreset                    = pDevice->aaudio.inputPreset;
+@@ -46591,7 +46787,7 @@
+     for (i = 0; i < count; i += 1) {
+         float x = src_f32[i];
+         x = x + ma_dither_f32(ditherMode, ditherMin, ditherMax);
+-        x = ((x < -1) ? -1 : ((x > 1) ? 1 : x));    /* clip */
++        x = ((x < -1) ? -1 : ((x > 1) ? 1 : ((x == x) ? x : 0)));    /* clip */
+         x = x + 1;                                  /* -1..1 to 0..2 */
+         x = x * 127.5f;                             /* 0..2 to 0..255 */
+ 
+@@ -46655,7 +46851,7 @@
+     for (i = 0; i < count; i += 1) {
+         float x = src_f32[i];
+         x = x + ma_dither_f32(ditherMode, ditherMin, ditherMax);
+-        x = ((x < -1) ? -1 : ((x > 1) ? 1 : x));    /* clip */
++        x = ((x < -1) ? -1 : ((x > 1) ? 1 : ((x == x) ? x : 0)));    /* clip */
+ 
+ #if 0
+         /* The accurate way. */
+@@ -46706,10 +46902,10 @@
+         x2 = x2 + d2;
+         x3 = x3 + d3;
+ 
+-        x0 = ((x0 < -1) ? -1 : ((x0 > 1) ? 1 : x0));
+-        x1 = ((x1 < -1) ? -1 : ((x1 > 1) ? 1 : x1));
+-        x2 = ((x2 < -1) ? -1 : ((x2 > 1) ? 1 : x2));
+-        x3 = ((x3 < -1) ? -1 : ((x3 > 1) ? 1 : x3));
++        x0 = ((x0 < -1) ? -1 : ((x0 > 1) ? 1 : ((x0 == x0) ? x0 : 0)));
++        x1 = ((x1 < -1) ? -1 : ((x1 > 1) ? 1 : ((x1 == x1) ? x1 : 0)));
++        x2 = ((x2 < -1) ? -1 : ((x2 > 1) ? 1 : ((x2 == x2) ? x2 : 0)));
++        x3 = ((x3 < -1) ? -1 : ((x3 > 1) ? 1 : ((x3 == x3) ? x3 : 0)));
+ 
+         x0 = x0 * 32767.0f;
+         x1 = x1 * 32767.0f;
+@@ -46728,7 +46924,7 @@
+     for (; i < count; i += 1) {
+         float x = src_f32[i];
+         x = x + ma_dither_f32(ditherMode, ditherMin, ditherMax);
+-        x = ((x < -1) ? -1 : ((x > 1) ? 1 : x));    /* clip */
++        x = ((x < -1) ? -1 : ((x > 1) ? 1 : ((x == x) ? x : 0)));    /* clip */
+         x = x * 32767.0f;                           /* -1..1 to -32767..32767 */
+ 
+         dst_s16[i] = (ma_int16)x;
+@@ -46809,6 +47005,16 @@
+         x0 = _mm_add_ps(x0, d0);
+         x1 = _mm_add_ps(x1, d1);
+ 
++        /*
++        Sanitize and clip before scaling. Without this, any |x| above about 65536 made _mm_cvttps_epi32() return its "integer
++        indefinite" value (0x80000000) for both signs and for NaN, so a huge positive sample came out as full-scale negative.
++        NaN becomes 0 (cmpord is all-ones only for ordered values), then the range is limited to -1..1 like the scalar code.
++        */
++        x0 = _mm_and_ps(x0, _mm_cmpord_ps(x0, x0));
++        x1 = _mm_and_ps(x1, _mm_cmpord_ps(x1, x1));
++        x0 = _mm_max_ps(_mm_min_ps(x0, _mm_set1_ps(1.0f)), _mm_set1_ps(-1.0f));
++        x1 = _mm_max_ps(_mm_min_ps(x1, _mm_set1_ps(1.0f)), _mm_set1_ps(-1.0f));
++
+         x0 = _mm_mul_ps(x0, _mm_set1_ps(32767.0f));
+         x1 = _mm_mul_ps(x1, _mm_set1_ps(32767.0f));
+ 
+@@ -46822,7 +47028,7 @@
+     for (; i < count; i += 1) {
+         float x = src_f32[i];
+         x = x + ma_dither_f32(ditherMode, ditherMin, ditherMax);
+-        x = ((x < -1) ? -1 : ((x > 1) ? 1 : x));    /* clip */
++        x = ((x < -1) ? -1 : ((x > 1) ? 1 : ((x == x) ? x : 0)));    /* clip */
+         x = x * 32767.0f;                           /* -1..1 to -32767..32767 */
+ 
+         dst_s16[i] = (ma_int16)x;
+@@ -46930,7 +47136,7 @@
+     for (; i < count; i += 1) {
+         float x = src_f32[i];
+         x = x + ma_dither_f32(ditherMode, ditherMin, ditherMax);
+-        x = ((x < -1) ? -1 : ((x > 1) ? 1 : x));    /* clip */
++        x = ((x < -1) ? -1 : ((x > 1) ? 1 : ((x == x) ? x : 0)));    /* clip */
+         x = x * 32767.0f;                           /* -1..1 to -32767..32767 */
+ 
+         dst_s16[i] = (ma_int16)x;
+@@ -46969,7 +47175,7 @@
+     for (i = 0; i < count; i += 1) {
+         ma_int32 r;
+         float x = src_f32[i];
+-        x = ((x < -1) ? -1 : ((x > 1) ? 1 : x));    /* clip */
++        x = ((x < -1) ? -1 : ((x > 1) ? 1 : ((x == x) ? x : 0)));    /* clip */
+ 
+ #if 0
+         /* The accurate way. */
+@@ -47037,7 +47243,7 @@
+     ma_uint32 i;
+     for (i = 0; i < count; i += 1) {
+         double x = src_f32[i];
+-        x = ((x < -1) ? -1 : ((x > 1) ? 1 : x));    /* clip */
++        x = ((x < -1) ? -1 : ((x > 1) ? 1 : ((x == x) ? x : 0)));    /* clip */
+ 
+ #if 0
+         /* The accurate way. */
+@@ -53911,6 +54117,9 @@
+     }
+ 
+     d = 1000000;
++    if ((double)ratioInOut * (double)d >= 4294967040.0) {
++        return MA_INVALID_ARGS; /* Ratio too large to represent. The float to integer conversion below would be undefined behavior. */
++    }
+     n = (ma_uint32)(ratioInOut * d);
+ 
+     if (n == 0) {
+@@ -54384,7 +54593,14 @@
+         return MA_INVALID_ARGS;
+     }
+ 
+-    d = 1000;
++    /*
++    This used to use a denominator of 1000, which quantized every pitch/doppler ratio to steps of 0.1% (about 1.7
++    cents) and silently turned ratios like 1.0004 into exactly 1.0. It now matches ma_linear_resampler_set_rate_ratio().
++    */
++    d = 1000000;
++    if ((double)ratio * (double)d >= 4294967040.0) {
++        return MA_INVALID_ARGS; /* Ratio too large to represent. The float to integer conversion below would be undefined behavior. */
++    }
+     n = (ma_uint32)(ratio * d);
+ 
+     if (n == 0) {
+@@ -62143,7 +62359,7 @@
+ #define MA_DR_WAV_XSTRINGIFY(x)     MA_DR_WAV_STRINGIFY(x)
+ #define MA_DR_WAV_VERSION_MAJOR     0
+ #define MA_DR_WAV_VERSION_MINOR     14
+-#define MA_DR_WAV_VERSION_REVISION  6
++#define MA_DR_WAV_VERSION_REVISION  7
+ #define MA_DR_WAV_VERSION_STRING    MA_DR_WAV_XSTRINGIFY(MA_DR_WAV_VERSION_MAJOR) "." MA_DR_WAV_XSTRINGIFY(MA_DR_WAV_VERSION_MINOR) "." MA_DR_WAV_XSTRINGIFY(MA_DR_WAV_VERSION_REVISION)
+ #include <stddef.h>
+ #define MA_DR_WAVE_FORMAT_PCM          0x1
+@@ -62579,7 +62795,7 @@
+ #define MA_DR_FLAC_XSTRINGIFY(x)     MA_DR_FLAC_STRINGIFY(x)
+ #define MA_DR_FLAC_VERSION_MAJOR     0
+ #define MA_DR_FLAC_VERSION_MINOR     13
+-#define MA_DR_FLAC_VERSION_REVISION  4
++#define MA_DR_FLAC_VERSION_REVISION  5
+ #define MA_DR_FLAC_VERSION_STRING    MA_DR_FLAC_XSTRINGIFY(MA_DR_FLAC_VERSION_MAJOR) "." MA_DR_FLAC_XSTRINGIFY(MA_DR_FLAC_VERSION_MINOR) "." MA_DR_FLAC_XSTRINGIFY(MA_DR_FLAC_VERSION_REVISION)
+ #include <stddef.h>
+ #if defined(_MSC_VER) && _MSC_VER >= 1700
+@@ -62886,7 +63102,7 @@
+ #define MA_DR_MP3_XSTRINGIFY(x)     MA_DR_MP3_STRINGIFY(x)
+ #define MA_DR_MP3_VERSION_MAJOR     0
+ #define MA_DR_MP3_VERSION_MINOR     7
+-#define MA_DR_MP3_VERSION_REVISION  4
++#define MA_DR_MP3_VERSION_REVISION  5
+ #define MA_DR_MP3_VERSION_STRING    MA_DR_MP3_XSTRINGIFY(MA_DR_MP3_VERSION_MAJOR) "." MA_DR_MP3_XSTRINGIFY(MA_DR_MP3_VERSION_MINOR) "." MA_DR_MP3_XSTRINGIFY(MA_DR_MP3_VERSION_REVISION)
+ #include <stddef.h>
+ #define MA_DR_MP3_MAX_PCM_FRAMES_PER_MP3_FRAME  1152
+@@ -62954,7 +63170,8 @@
+     MA_DR_MP3_METADATA_TYPE_ID3V2,
+     MA_DR_MP3_METADATA_TYPE_APE,
+     MA_DR_MP3_METADATA_TYPE_XING,
+-    MA_DR_MP3_METADATA_TYPE_VBRI
++    MA_DR_MP3_METADATA_TYPE_VBRI,
++    MA_DR_MP3_METADATA_TYPE_LYRICS3V2
+ } ma_dr_mp3_metadata_type;
+ typedef struct
+ {
+@@ -66533,7 +66750,7 @@
+         If we get to this point and we still haven't found a decoder, and the caller has requested a
+         specific encoding format, there's no hope for it. Abort.
+         */
+-        if (pConfig->encodingFormat != ma_encoding_format_unknown) {
++        if (result != MA_SUCCESS && pConfig->encodingFormat != ma_encoding_format_unknown) {
+             return MA_NO_BACKEND;
+         }
+ 
+@@ -67099,7 +67316,8 @@
+         If we get to this point and we still haven't found a decoder, and the caller has requested a
+         specific encoding format, there's no hope for it. Abort.
+         */
+-        if (config.encodingFormat != ma_encoding_format_unknown) {
++        if (result != MA_SUCCESS && config.encodingFormat != ma_encoding_format_unknown) {
++            ma_vfs_or_default_close(pVFS, pDecoder->data.vfs.file);
+             return MA_NO_BACKEND;
+         }
+ 
+@@ -67230,7 +67448,8 @@
+         If we get to this point and we still haven't found a decoder, and the caller has requested a
+         specific encoding format, there's no hope for it. Abort.
+         */
+-        if (config.encodingFormat != ma_encoding_format_unknown) {
++        if (result != MA_SUCCESS && config.encodingFormat != ma_encoding_format_unknown) {
++            ma_vfs_or_default_close(pVFS, pDecoder->data.vfs.file);
+             return MA_NO_BACKEND;
+         }
+ 
+@@ -70642,6 +70861,31 @@
+     return ma_atomic_fetch_add_32(&pDataBufferNode->executionCounter, 1);
+ }
+ 
++static ma_result ma_resource_manager_data_buffer_node_post_page_job(ma_resource_manager* pResourceManager, ma_resource_manager_data_buffer_node* pDataBufferNode, ma_job* pJob)
++{
++    ma_result result;
++
++    /* This function should be called synchronously, usually between ma_resource_manager_data_buffer_bst_lock() and ma_resource_manager_data_buffer_bst_unlock(). */
++
++    /*
++    A free job may have been posted while the previous page was decoding. In this case the node
++    result will have been set to something other than MA_BUSY.
++    */
++    result = ma_resource_manager_data_buffer_node_result(pDataBufferNode);
++    if (result != MA_BUSY) {
++        return result;
++    }
++
++    pJob->order = ma_resource_manager_data_buffer_node_next_execution_order(pDataBufferNode);
++
++    result = ma_resource_manager_post_job(pResourceManager, pJob);
++    if (result != MA_SUCCESS) {
++        ma_atomic_fetch_sub_32(&pDataBufferNode->executionCounter, 1);
++    }
++
++    return result;
++}
++
+ static ma_result ma_resource_manager_data_buffer_node_init_supply_encoded(ma_resource_manager* pResourceManager, ma_resource_manager_data_buffer_node* pDataBufferNode, const char* pFilePath, const wchar_t* pFilePathW)
+ {
+     ma_result result;
+@@ -70680,7 +70924,7 @@
+ 
+     MA_ASSERT(pResourceManager != NULL);
+     MA_ASSERT(pDataBufferNode  != NULL);
+-    MA_ASSERT(ppDecoder         != NULL);
++    MA_ASSERT(ppDecoder        != NULL);
+     MA_ASSERT(pFilePath != NULL || pFilePathW != NULL);
+ 
+     *ppDecoder = NULL;  /* For safety. */
+@@ -71206,9 +71450,10 @@
+             }
+         }
+     }
++    
++stage2:
+     ma_resource_manager_data_buffer_bst_unlock(pResourceManager);
+ 
+-stage2:
+     if (result != MA_SUCCESS) {
+         return result;
+     }
+@@ -71222,11 +71467,17 @@
+             /* The sound is still loading. We need to delay the freeing of the node to a safe time. */
+             ma_job job;
+ 
+-            /* We need to mark the node as unavailable for the sake of the resource manager worker threads. */
+-            ma_atomic_exchange_i32(&pDataBufferNode->result, MA_UNAVAILABLE);
+-
+             job = ma_job_init(MA_JOB_TYPE_RESOURCE_MANAGER_FREE_DATA_BUFFER_NODE);
+-            job.order = ma_resource_manager_data_buffer_node_next_execution_order(pDataBufferNode);
++
++            /* Prevent a page job from being posted after the free job. */
++            ma_resource_manager_data_buffer_bst_lock(pResourceManager);
++            {
++                /* We need to mark the node as unavailable for the sake of the resource manager worker threads. */
++                ma_atomic_exchange_i32(&pDataBufferNode->result, MA_UNAVAILABLE);
++                job.order = ma_resource_manager_data_buffer_node_next_execution_order(pDataBufferNode);
++            }
++            ma_resource_manager_data_buffer_bst_unlock(pResourceManager);
++
+             job.data.resourceManager.freeDataBufferNode.pResourceManager = pResourceManager;
+             job.data.resourceManager.freeDataBufferNode.pDataBufferNode  = pDataBufferNode;
+ 
+@@ -72131,6 +72382,9 @@
+         MA_ZERO_OBJECT(&notifications);
+     }
+ 
++    /* Streams have no notion of a done stage. Only the init fence is used. */
++    notifications.done.pFence = NULL;
++
+     dataSourceConfig = ma_data_source_config_init();
+     dataSourceConfig.vtable = &g_ma_resource_manager_data_stream_vtable;
+ 
+@@ -73131,15 +73385,23 @@
+         Note that if an error occurred at an earlier point, this section will have been skipped.
+         */
+         pageDataBufferNodeJob = ma_job_init(MA_JOB_TYPE_RESOURCE_MANAGER_PAGE_DATA_BUFFER_NODE);
+-        pageDataBufferNodeJob.order = ma_resource_manager_data_buffer_node_next_execution_order(pDataBufferNode);
+         pageDataBufferNodeJob.data.resourceManager.pageDataBufferNode.pResourceManager  = pResourceManager;
+         pageDataBufferNodeJob.data.resourceManager.pageDataBufferNode.pDataBufferNode   = pDataBufferNode;
+         pageDataBufferNodeJob.data.resourceManager.pageDataBufferNode.pDecoder          = pDecoder;
+         pageDataBufferNodeJob.data.resourceManager.pageDataBufferNode.pDoneNotification = pJob->data.resourceManager.loadDataBufferNode.pDoneNotification;
+         pageDataBufferNodeJob.data.resourceManager.pageDataBufferNode.pDoneFence        = pJob->data.resourceManager.loadDataBufferNode.pDoneFence;
+ 
++        /* WAIT_INIT executes this job inside the data buffer BST lock. */
++        if ((pJob->data.resourceManager.loadDataBufferNode.flags & MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_WAIT_INIT) == 0) {
++            ma_resource_manager_data_buffer_bst_lock(pResourceManager);
++        }
++
+         /* The job has been set up so it can now be posted. */
+-        result = ma_resource_manager_post_job(pResourceManager, &pageDataBufferNodeJob);
++        result = ma_resource_manager_data_buffer_node_post_page_job(pResourceManager, pDataBufferNode, &pageDataBufferNodeJob);
++
++        if ((pJob->data.resourceManager.loadDataBufferNode.flags & MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_WAIT_INIT) == 0) {
++            ma_resource_manager_data_buffer_bst_unlock(pResourceManager);
++        }
+ 
+         /*
+         When we get here, we want to make sure the result code is set to MA_BUSY. The reason for
+@@ -73148,7 +73410,10 @@
+         is set to MA_BUSY.
+         */
+         if (result != MA_SUCCESS) {
+-            ma_log_postf(ma_resource_manager_get_log(pResourceManager), MA_LOG_LEVEL_ERROR, "Failed to post MA_JOB_TYPE_RESOURCE_MANAGER_PAGE_DATA_BUFFER_NODE job. %s\n", ma_result_description(result));
++            if (result != MA_UNAVAILABLE) {
++                ma_log_postf(ma_resource_manager_get_log(pResourceManager), MA_LOG_LEVEL_ERROR, "Failed to post MA_JOB_TYPE_RESOURCE_MANAGER_PAGE_DATA_BUFFER_NODE job. %s\n", ma_result_description(result));
++            }
++
+             ma_decoder_uninit(pDecoder);
+             ma_free(pDecoder, &pResourceManager->config.allocationCallbacks);
+         } else {
+@@ -73270,9 +73535,12 @@
+     if (result == MA_SUCCESS) {
+         ma_job newJob;
+         newJob = *pJob; /* Everything is the same as the input job, except the execution order. */
+-        newJob.order = ma_resource_manager_data_buffer_node_next_execution_order(pDataBufferNode);   /* We need a fresh execution order. */
+ 
+-        result = ma_resource_manager_post_job(pResourceManager, &newJob);
++        ma_resource_manager_data_buffer_bst_lock(pResourceManager);
++        {
++            result = ma_resource_manager_data_buffer_node_post_page_job(pResourceManager, pDataBufferNode, &newJob);
++        }
++        ma_resource_manager_data_buffer_bst_unlock(pResourceManager);
+ 
+         /* Since the sound isn't yet fully decoded we want the status to be set to busy. */
+         if (result == MA_SUCCESS) {
+@@ -77171,10 +77439,15 @@
+     /* If we're seeking, do so now before reading. */
+     seekTarget = ma_atomic_load_64(&pSound->seekTarget);
+     if (seekTarget != MA_SEEK_TARGET_NONE) {
+-        ma_data_source_seek_to_pcm_frame(pSound->pDataSource, seekTarget);
++        result = ma_data_source_seek_to_pcm_frame(pSound->pDataSource, seekTarget);
++        if (result == MA_SUCCESS) {
++            /* Discard input and resampler history from before the seek. */
++            pSound->processingCacheFramesRemaining = 0;
++            ma_resampler_reset(&pSound->engineNode.resampler);
+ 
+-        /* Any time-dependant effects need to have their times updated. */
+-        ma_node_set_time(pSound, seekTarget);
++            /* Any time-dependant effects need to have their times updated. */
++            ma_node_set_time(pSound, seekTarget);
++        }
+ 
+         ma_atomic_exchange_64(&pSound->seekTarget, MA_SEEK_TARGET_NONE);
+     }
+@@ -78012,6 +78285,8 @@
+ 
+             result = ma_resource_manager_init(&resourceManagerConfig, pEngine->pResourceManager);
+             if (result != MA_SUCCESS) {
++                ma_free(pEngine->pResourceManager, &pEngine->allocationCallbacks);
++                pEngine->pResourceManager = NULL;
+                 goto on_error_3;
+             }
+ 
+@@ -78040,6 +78315,13 @@
+ 
+ #if !defined(MA_NO_DEVICE_IO)
+ on_error_4:
++    #if !defined(MA_NO_RESOURCE_MANAGER)
++    {
++        if (pEngine->ownsResourceManager) {
++            ma_resource_manager_uninit(pEngine->pResourceManager);
++        }
++    }
++    #endif
+ #endif
+ #if !defined(MA_NO_RESOURCE_MANAGER)
+ on_error_3:
+@@ -81409,7 +81691,11 @@
+             ma_uint8 subchunkSizeBuffer[4];
+             ma_uint64 subchunkDataSize;
+             ma_uint64 subchunkBytesRead = 0;
+-            ma_uint64 bytesJustRead = ma_dr_wav__metadata_parser_read(pParser, subchunkId, sizeof(subchunkId), &bytesRead);
++            ma_uint64 bytesJustRead;
++            if (pChunkHeader->sizeInBytes - bytesRead < sizeof(subchunkId)) {
++                break;
++            }
++            bytesJustRead = ma_dr_wav__metadata_parser_read(pParser, subchunkId, sizeof(subchunkId), &bytesRead);
+             if (bytesJustRead != sizeof(subchunkId)) {
+                 break;
+             }
+@@ -81420,11 +81706,17 @@
+                 listType = ma_dr_wav_metadata_location_inside_info_list;
+                 continue;
+             }
++            if (pChunkHeader->sizeInBytes - bytesRead < sizeof(subchunkSizeBuffer)) {
++                break;
++            }
+             bytesJustRead = ma_dr_wav__metadata_parser_read(pParser, subchunkSizeBuffer, sizeof(subchunkSizeBuffer), &bytesRead);
+             if (bytesJustRead != sizeof(subchunkSizeBuffer)) {
+                 break;
+             }
+             subchunkDataSize = ma_dr_wav_bytes_to_u32(subchunkSizeBuffer);
++            if (subchunkDataSize + (subchunkDataSize % 2) > pChunkHeader->sizeInBytes - bytesRead) {
++                break;
++            }
+             if (ma_dr_wav__chunk_matches(allowedMetadataTypes, subchunkId, ma_dr_wav_metadata_type_list_label, "labl") || ma_dr_wav__chunk_matches(allowedMetadataTypes, subchunkId, ma_dr_wav_metadata_type_list_note, "note")) {
+                 if (subchunkDataSize >= MA_DR_WAV_LIST_LABEL_OR_NOTE_BYTES) {
+                     if (pParser->stage == ma_dr_wav__metadata_parser_stage_count) {
+@@ -81566,15 +81858,16 @@
+     ma_uint64 aiffFrameCount = 0;
+     ma_int64 fileSize = 0;
+     ma_bool32 hasKnownFileSize = MA_FALSE;
++    ma_bool32 isDataChunkSizeUnknown = MA_FALSE;
+     cursor = 0;
+     sequential = (flags & MA_DR_WAV_SEQUENTIAL) != 0;
+     isProcessingMetadata = !sequential && ((flags & MA_DR_WAV_WITH_METADATA) != 0);
+-    if (isProcessingMetadata && pWav->onTell != NULL && pWav->onSeek != NULL) {
+-        if (pWav->onSeek(pWav->pUserData, 0, MA_DR_WAV_SEEK_END)) {
+-            if (pWav->onTell(pWav->pUserData, &fileSize)) {
+-                hasKnownFileSize = MA_TRUE;
+-            }
+-            pWav->onSeek(pWav->pUserData, 0, MA_DR_WAV_SEEK_SET);
++    if (!sequential && pWav->onTell != NULL) {
++        if (pWav->onSeek(pWav->pUserData, 0, MA_DR_WAV_SEEK_END) && pWav->onTell(pWav->pUserData, &fileSize) && fileSize >= 0) {
++            hasKnownFileSize = MA_TRUE;
++        }
++        if (!pWav->onSeek(pWav->pUserData, 0, MA_DR_WAV_SEEK_SET)) {
++            return MA_FALSE;
+         }
+     }
+     MA_DR_WAV_ZERO_OBJECT(&fmt);
+@@ -81799,7 +82092,8 @@
+             if (pWav->container != ma_dr_wav_container_rf64) {
+                 dataChunkSize = chunkSize;
+             }
+-            if (sequential || !isProcessingMetadata) {
++            isDataChunkSizeUnknown = (pWav->container == ma_dr_wav_container_riff || pWav->container == ma_dr_wav_container_rifx) && dataChunkSize == 0xFFFFFFFF;
++            if (sequential || !isProcessingMetadata || isDataChunkSizeUnknown) {
+                 break;
+             } else {
+                 chunkSize += header.paddingSize;
+@@ -81823,13 +82117,15 @@
+                 chunkSize -= 4;
+                 sampleCountFromFactChunk = ma_dr_wav_bytes_to_u32_ex(sampleCount, pWav->container);
+             } else if (pWav->container == ma_dr_wav_container_w64) {
+-                if (chunkSize < 8) {
++                ma_uint8 sampleCount[8];
++                if (chunkSize < sizeof(sampleCount)) {
+                     return MA_FALSE;
+                 }
+-                if (ma_dr_wav__on_read(pWav->onRead, pWav->pUserData, &sampleCountFromFactChunk, 8, &cursor) != 8) {
++                if (ma_dr_wav__on_read(pWav->onRead, pWav->pUserData, sampleCount, sizeof(sampleCount), &cursor) != sizeof(sampleCount)) {
+                     return MA_FALSE;
+                 }
+-                chunkSize -= 8;
++                chunkSize -= sizeof(sampleCount);
++                sampleCountFromFactChunk = ma_dr_wav_bytes_to_u64(sampleCount);
+             } else if (pWav->container == ma_dr_wav_container_rf64) {
+             }
+             chunkSize += header.paddingSize;
+@@ -81986,16 +82282,32 @@
+     if ((pWav->container == ma_dr_wav_container_riff || pWav->container == ma_dr_wav_container_rifx) && translatedFormatTag != MA_DR_WAVE_FORMAT_ADPCM) {
+         sampleCountFromFactChunk = 0;
+     }
+-    if (!sequential) {
+-        if (!ma_dr_wav__seek_from_start(pWav->onSeek, pWav->dataChunkDataPos, pWav->pUserData)) {
++    if (hasKnownFileSize) {
++        ma_uint64 bytesAvailable;
++        if (pWav->dataChunkDataPos > (ma_uint64)fileSize) {
+             return MA_FALSE;
+         }
+-        cursor = pWav->dataChunkDataPos;
++        bytesAvailable = (ma_uint64)fileSize - pWav->dataChunkDataPos;
++        if (isDataChunkSizeUnknown || dataChunkSize > bytesAvailable) {
++            dataChunkSize = bytesAvailable;
++        }
++    } else if (isDataChunkSizeUnknown && !sequential) {
++        dataChunkSize = 0;
++        for (;;) {
++            ma_uint8 temp[4096];
++            size_t bytesRead;
++            bytesRead = pWav->onRead(pWav->pUserData, temp, sizeof(temp));
++            dataChunkSize += bytesRead;
++            if (bytesRead < sizeof(temp)) {
++                break;
++            }
++        }
+     }
+     if (isProcessingMetadata && metadataParser.metadataCount > 0) {
+         if (ma_dr_wav__seek_from_start(pWav->onSeek, metadataStartPos, pWav->pUserData) == MA_FALSE) {
+             return MA_FALSE;
+         }
++        cursor = metadataStartPos;
+         result = ma_dr_wav__metadata_alloc(&metadataParser, &pWav->allocationCallbacks);
+         if (result != MA_SUCCESS) {
+             return MA_FALSE;
+@@ -82020,29 +82332,7 @@
+         pWav->pMetadata     = metadataParser.pMetadata;
+         pWav->metadataCount = (ma_uint32)metadataParser.metadataCursor;
+     }
+-    if (pWav->onTell != NULL && pWav->onSeek != NULL) {
+-        if (pWav->onSeek(pWav->pUserData, 0, MA_DR_WAV_SEEK_END) == MA_TRUE) {
+-            ma_int64 fileSize;
+-            if (pWav->onTell(pWav->pUserData, &fileSize)) {
+-                if (dataChunkSize + pWav->dataChunkDataPos > (ma_uint64)fileSize) {
+-                    dataChunkSize = (ma_uint64)fileSize - pWav->dataChunkDataPos;
+-                }
+-            }
+-        } else {
+-        }
+-    }
+-    if (dataChunkSize == 0xFFFFFFFF && (pWav->container == ma_dr_wav_container_riff || pWav->container == ma_dr_wav_container_rifx) && pWav->isSequentialWrite == MA_FALSE) {
+-        dataChunkSize = 0;
+-        for (;;) {
+-            ma_uint8 temp[4096];
+-            size_t bytesRead = pWav->onRead(pWav->pUserData, temp, sizeof(temp));
+-            dataChunkSize += bytesRead;
+-            if (bytesRead < sizeof(temp)) {
+-                break;
+-            }
+-        }
+-    }
+-    if (ma_dr_wav__seek_from_start(pWav->onSeek, pWav->dataChunkDataPos, pWav->pUserData) == MA_FALSE) {
++    if (!sequential && !ma_dr_wav__seek_from_start(pWav->onSeek, pWav->dataChunkDataPos, pWav->pUserData)) {
+         ma_dr_wav_free(pWav->pMetadata, &pWav->allocationCallbacks);
+         return MA_FALSE;
+     }
+@@ -82780,6 +83070,9 @@
+ #else
+     result = ftell(pFileStdio);
+ #endif
++    if (result < 0) {
++        return MA_FALSE;
++    }
+     *pCursor = result;
+     return MA_TRUE;
+ }
+@@ -84052,14 +84345,19 @@
+         pOut[i] = (short)r;
+     }
+ }
++static MA_INLINE ma_int32 ma_dr_wav__s24_to_s32(const ma_uint8* pIn)
++{
++    if (ma_dr_wav__is_little_endian()) {
++        return (ma_int32)(((ma_uint32)pIn[0] << 8) | ((ma_uint32)pIn[1] << 16) | ((ma_uint32)pIn[2] << 24));
++    } else {
++        return (ma_int32)(((ma_uint32)pIn[2] << 8) | ((ma_uint32)pIn[1] << 16) | ((ma_uint32)pIn[0] << 24));
++    }
++}
+ MA_API void ma_dr_wav_s24_to_s16(ma_int16* pOut, const ma_uint8* pIn, size_t sampleCount)
+ {
+-    int r;
+     size_t i;
+     for (i = 0; i < sampleCount; ++i) {
+-        int x = ((int)(((unsigned int)(((const ma_uint8*)pIn)[i*3+0]) << 8) | ((unsigned int)(((const ma_uint8*)pIn)[i*3+1]) << 16) | ((unsigned int)(((const ma_uint8*)pIn)[i*3+2])) << 24)) >> 8;
+-        r = x >> 8;
+-        pOut[i] = (short)r;
++        pOut[i] = (ma_int16)(ma_dr_wav__s24_to_s32(pIn + i*3) >> 16);
+     }
+ }
+ MA_API void ma_dr_wav_s32_to_s16(ma_int16* pOut, const ma_int32* pIn, size_t sampleCount)
+@@ -84406,12 +84704,7 @@
+         return;
+     }
+     for (i = 0; i < sampleCount; ++i) {
+-        double x;
+-        ma_uint32 a = ((ma_uint32)(pIn[i*3+0]) <<  8);
+-        ma_uint32 b = ((ma_uint32)(pIn[i*3+1]) << 16);
+-        ma_uint32 c = ((ma_uint32)(pIn[i*3+2]) << 24);
+-        x = (double)((ma_int32)(a | b | c) >> 8);
+-        *pOut++ = (float)(x * 0.00000011920928955078125);
++        *pOut++ = (float)(ma_dr_wav__s24_to_s32(pIn + i*3) / 2147483648.0);
+     }
+ }
+ MA_API void ma_dr_wav_s32_to_f32(float* pOut, const ma_int32* pIn, size_t sampleCount)
+@@ -84740,11 +85033,7 @@
+         return;
+     }
+     for (i = 0; i < sampleCount; ++i) {
+-        unsigned int s0 = pIn[i*3 + 0];
+-        unsigned int s1 = pIn[i*3 + 1];
+-        unsigned int s2 = pIn[i*3 + 2];
+-        ma_int32 sample32 = (ma_int32)((s0 << 8) | (s1 << 16) | (s2 << 24));
+-        *pOut++ = sample32;
++        *pOut++ = ma_dr_wav__s24_to_s32(pIn + i*3);
+     }
+ }
+ MA_API void ma_dr_wav_f32_to_s32(ma_int32* pOut, const float* pIn, size_t sampleCount)
+@@ -85604,8 +85893,12 @@
+ }
+ static MA_INLINE ma_uint32 ma_dr_flac__be2host_32_ptr_unaligned(const void* pData)
+ {
+-    const ma_uint8* pNum = (ma_uint8*)pData;
+-    return *(pNum) << 24 | *(pNum+1) << 16 | *(pNum+2) << 8 | *(pNum+3);
++    const ma_uint8* pData8 = (const ma_uint8*)pData;
++    return
++        (ma_uint32)pData8[0] << 24 |
++        (ma_uint32)pData8[1] << 16 |
++        (ma_uint32)pData8[2] <<  8 |
++        (ma_uint32)pData8[3] <<  0;
+ }
+ static MA_INLINE ma_uint64 ma_dr_flac__be2host_64(ma_uint64 n)
+ {
+@@ -85623,8 +85916,12 @@
+ }
+ static MA_INLINE ma_uint32 ma_dr_flac__le2host_32_ptr_unaligned(const void* pData)
+ {
+-    const ma_uint8* pNum = (ma_uint8*)pData;
+-    return *pNum | *(pNum+1) << 8 |  *(pNum+2) << 16 | *(pNum+3) << 24;
++    const ma_uint8* pData8 = (const ma_uint8*)pData;
++    return
++        (ma_uint32)pData8[0] <<  0 |
++        (ma_uint32)pData8[1] <<  8 |
++        (ma_uint32)pData8[2] << 16 |
++        (ma_uint32)pData8[3] << 24;
+ }
+ static MA_INLINE ma_uint32 ma_dr_flac__unsynchsafe_32(ma_uint32 n)
+ {
+@@ -86504,44 +86801,44 @@
+ #endif
+ static MA_INLINE ma_int32 ma_dr_flac__calculate_prediction_32_s32(ma_uint32 order, ma_int32 shift, const ma_int32* coefficients, ma_int32* pDecodedSamples)
+ {
+-    ma_int32 prediction = 0;
++    ma_uint32 prediction = 0;   /* Unsigned: corrupt streams wrap instead of triggering signed-overflow UB. */
+     MA_DR_FLAC_ASSERT(order <= 32);
+     switch (order)
+     {
+-    case 32: prediction += coefficients[31] * pDecodedSamples[-32];
+-    case 31: prediction += coefficients[30] * pDecodedSamples[-31];
+-    case 30: prediction += coefficients[29] * pDecodedSamples[-30];
+-    case 29: prediction += coefficients[28] * pDecodedSamples[-29];
+-    case 28: prediction += coefficients[27] * pDecodedSamples[-28];
+-    case 27: prediction += coefficients[26] * pDecodedSamples[-27];
+-    case 26: prediction += coefficients[25] * pDecodedSamples[-26];
+-    case 25: prediction += coefficients[24] * pDecodedSamples[-25];
+-    case 24: prediction += coefficients[23] * pDecodedSamples[-24];
+-    case 23: prediction += coefficients[22] * pDecodedSamples[-23];
+-    case 22: prediction += coefficients[21] * pDecodedSamples[-22];
+-    case 21: prediction += coefficients[20] * pDecodedSamples[-21];
+-    case 20: prediction += coefficients[19] * pDecodedSamples[-20];
+-    case 19: prediction += coefficients[18] * pDecodedSamples[-19];
+-    case 18: prediction += coefficients[17] * pDecodedSamples[-18];
+-    case 17: prediction += coefficients[16] * pDecodedSamples[-17];
+-    case 16: prediction += coefficients[15] * pDecodedSamples[-16];
+-    case 15: prediction += coefficients[14] * pDecodedSamples[-15];
+-    case 14: prediction += coefficients[13] * pDecodedSamples[-14];
+-    case 13: prediction += coefficients[12] * pDecodedSamples[-13];
+-    case 12: prediction += coefficients[11] * pDecodedSamples[-12];
+-    case 11: prediction += coefficients[10] * pDecodedSamples[-11];
+-    case 10: prediction += coefficients[ 9] * pDecodedSamples[-10];
+-    case  9: prediction += coefficients[ 8] * pDecodedSamples[- 9];
+-    case  8: prediction += coefficients[ 7] * pDecodedSamples[- 8];
+-    case  7: prediction += coefficients[ 6] * pDecodedSamples[- 7];
+-    case  6: prediction += coefficients[ 5] * pDecodedSamples[- 6];
+-    case  5: prediction += coefficients[ 4] * pDecodedSamples[- 5];
+-    case  4: prediction += coefficients[ 3] * pDecodedSamples[- 4];
+-    case  3: prediction += coefficients[ 2] * pDecodedSamples[- 3];
+-    case  2: prediction += coefficients[ 1] * pDecodedSamples[- 2];
+-    case  1: prediction += coefficients[ 0] * pDecodedSamples[- 1];
++    case 32: prediction += (ma_uint32)coefficients[31] * (ma_uint32)pDecodedSamples[-32];
++    case 31: prediction += (ma_uint32)coefficients[30] * (ma_uint32)pDecodedSamples[-31];
++    case 30: prediction += (ma_uint32)coefficients[29] * (ma_uint32)pDecodedSamples[-30];
++    case 29: prediction += (ma_uint32)coefficients[28] * (ma_uint32)pDecodedSamples[-29];
++    case 28: prediction += (ma_uint32)coefficients[27] * (ma_uint32)pDecodedSamples[-28];
++    case 27: prediction += (ma_uint32)coefficients[26] * (ma_uint32)pDecodedSamples[-27];
++    case 26: prediction += (ma_uint32)coefficients[25] * (ma_uint32)pDecodedSamples[-26];
++    case 25: prediction += (ma_uint32)coefficients[24] * (ma_uint32)pDecodedSamples[-25];
++    case 24: prediction += (ma_uint32)coefficients[23] * (ma_uint32)pDecodedSamples[-24];
++    case 23: prediction += (ma_uint32)coefficients[22] * (ma_uint32)pDecodedSamples[-23];
++    case 22: prediction += (ma_uint32)coefficients[21] * (ma_uint32)pDecodedSamples[-22];
++    case 21: prediction += (ma_uint32)coefficients[20] * (ma_uint32)pDecodedSamples[-21];
++    case 20: prediction += (ma_uint32)coefficients[19] * (ma_uint32)pDecodedSamples[-20];
++    case 19: prediction += (ma_uint32)coefficients[18] * (ma_uint32)pDecodedSamples[-19];
++    case 18: prediction += (ma_uint32)coefficients[17] * (ma_uint32)pDecodedSamples[-18];
++    case 17: prediction += (ma_uint32)coefficients[16] * (ma_uint32)pDecodedSamples[-17];
++    case 16: prediction += (ma_uint32)coefficients[15] * (ma_uint32)pDecodedSamples[-16];
++    case 15: prediction += (ma_uint32)coefficients[14] * (ma_uint32)pDecodedSamples[-15];
++    case 14: prediction += (ma_uint32)coefficients[13] * (ma_uint32)pDecodedSamples[-14];
++    case 13: prediction += (ma_uint32)coefficients[12] * (ma_uint32)pDecodedSamples[-13];
++    case 12: prediction += (ma_uint32)coefficients[11] * (ma_uint32)pDecodedSamples[-12];
++    case 11: prediction += (ma_uint32)coefficients[10] * (ma_uint32)pDecodedSamples[-11];
++    case 10: prediction += (ma_uint32)coefficients[9] * (ma_uint32)pDecodedSamples[-10];
++    case  9: prediction += (ma_uint32)coefficients[8] * (ma_uint32)pDecodedSamples[-9];
++    case  8: prediction += (ma_uint32)coefficients[7] * (ma_uint32)pDecodedSamples[-8];
++    case  7: prediction += (ma_uint32)coefficients[6] * (ma_uint32)pDecodedSamples[-7];
++    case  6: prediction += (ma_uint32)coefficients[5] * (ma_uint32)pDecodedSamples[-6];
++    case  5: prediction += (ma_uint32)coefficients[4] * (ma_uint32)pDecodedSamples[-5];
++    case  4: prediction += (ma_uint32)coefficients[3] * (ma_uint32)pDecodedSamples[-4];
++    case  3: prediction += (ma_uint32)coefficients[2] * (ma_uint32)pDecodedSamples[-3];
++    case  2: prediction += (ma_uint32)coefficients[1] * (ma_uint32)pDecodedSamples[-2];
++    case  1: prediction += (ma_uint32)coefficients[0] * (ma_uint32)pDecodedSamples[-1];
+     }
+-    return (ma_int32)(prediction >> shift);
++    return (ma_int32)((ma_int32)prediction >> shift);
+ }
+ static MA_INLINE ma_int32 ma_dr_flac__calculate_prediction_64_s32(ma_uint32 order, ma_int32 shift, const ma_int32* coefficients, ma_int32* pDecodedSamples)
+ {
+@@ -86745,9 +87042,9 @@
+             decodedRice =  (decodedRice >> 1);
+         }
+         if (ma_dr_flac__use_64_bit_prediction(bitsPerSample, lpcOrder, lpcPrecision)) {
+-            pSamplesOut[i] = decodedRice + ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + i);
++            pSamplesOut[i] = (ma_int32)((ma_uint32)decodedRice + (ma_uint32)ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + i));
+         } else {
+-            pSamplesOut[i] = decodedRice + ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + i);
++            pSamplesOut[i] = (ma_int32)((ma_uint32)decodedRice + (ma_uint32)ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + i));
+         }
+     }
+     return MA_TRUE;
+@@ -87053,10 +87350,10 @@
+             riceParamPart1  = (riceParamPart1 >> 1) ^ t[riceParamPart1 & 0x01];
+             riceParamPart2  = (riceParamPart2 >> 1) ^ t[riceParamPart2 & 0x01];
+             riceParamPart3  = (riceParamPart3 >> 1) ^ t[riceParamPart3 & 0x01];
+-            pSamplesOut[0] = riceParamPart0 + ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0);
+-            pSamplesOut[1] = riceParamPart1 + ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 1);
+-            pSamplesOut[2] = riceParamPart2 + ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 2);
+-            pSamplesOut[3] = riceParamPart3 + ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 3);
++            pSamplesOut[0] = (ma_int32)((ma_uint32)riceParamPart0 + (ma_uint32)ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0));
++            pSamplesOut[1] = (ma_int32)((ma_uint32)riceParamPart1 + (ma_uint32)ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 1));
++            pSamplesOut[2] = (ma_int32)((ma_uint32)riceParamPart2 + (ma_uint32)ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 2));
++            pSamplesOut[3] = (ma_int32)((ma_uint32)riceParamPart3 + (ma_uint32)ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 3));
+             pSamplesOut += 4;
+         }
+     } else {
+@@ -87079,10 +87376,10 @@
+             riceParamPart1  = (riceParamPart1 >> 1) ^ t[riceParamPart1 & 0x01];
+             riceParamPart2  = (riceParamPart2 >> 1) ^ t[riceParamPart2 & 0x01];
+             riceParamPart3  = (riceParamPart3 >> 1) ^ t[riceParamPart3 & 0x01];
+-            pSamplesOut[0] = riceParamPart0 + ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0);
+-            pSamplesOut[1] = riceParamPart1 + ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 1);
+-            pSamplesOut[2] = riceParamPart2 + ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 2);
+-            pSamplesOut[3] = riceParamPart3 + ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 3);
++            pSamplesOut[0] = (ma_int32)((ma_uint32)riceParamPart0 + (ma_uint32)ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0));
++            pSamplesOut[1] = (ma_int32)((ma_uint32)riceParamPart1 + (ma_uint32)ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 1));
++            pSamplesOut[2] = (ma_int32)((ma_uint32)riceParamPart2 + (ma_uint32)ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 2));
++            pSamplesOut[3] = (ma_int32)((ma_uint32)riceParamPart3 + (ma_uint32)ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 3));
+             pSamplesOut += 4;
+         }
+     }
+@@ -87095,9 +87392,9 @@
+         riceParamPart0 |= (zeroCountPart0 << riceParam);
+         riceParamPart0  = (riceParamPart0 >> 1) ^ t[riceParamPart0 & 0x01];
+         if (ma_dr_flac__use_64_bit_prediction(bitsPerSample, lpcOrder, lpcPrecision)) {
+-            pSamplesOut[0] = riceParamPart0 + ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0);
++            pSamplesOut[0] = (ma_int32)((ma_uint32)riceParamPart0 + (ma_uint32)ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0));
+         } else {
+-            pSamplesOut[0] = riceParamPart0 + ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0);
++            pSamplesOut[0] = (ma_int32)((ma_uint32)riceParamPart0 + (ma_uint32)ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0));
+         }
+         i += 1;
+         pSamplesOut += 1;
+@@ -87287,7 +87584,7 @@
+         riceParamParts0 &= riceParamMask;
+         riceParamParts0 |= (zeroCountParts0 << riceParam);
+         riceParamParts0  = (riceParamParts0 >> 1) ^ t[riceParamParts0 & 0x01];
+-        pDecodedSamples[0] = riceParamParts0 + ma_dr_flac__calculate_prediction_32_s32(order, shift, coefficients, pDecodedSamples);
++        pDecodedSamples[0] = (ma_int32)((ma_uint32)riceParamParts0 + (ma_uint32)ma_dr_flac__calculate_prediction_32_s32(order, shift, coefficients, pDecodedSamples));
+         i += 1;
+         pDecodedSamples += 1;
+     }
+@@ -87436,7 +87733,7 @@
+         riceParamParts0 &= riceParamMask;
+         riceParamParts0 |= (zeroCountParts0 << riceParam);
+         riceParamParts0  = (riceParamParts0 >> 1) ^ t[riceParamParts0 & 0x01];
+-        pDecodedSamples[0] = riceParamParts0 + ma_dr_flac__calculate_prediction_64_s32(order, shift, coefficients, pDecodedSamples);
++        pDecodedSamples[0] = (ma_int32)((ma_uint32)riceParamParts0 + (ma_uint32)ma_dr_flac__calculate_prediction_64_s32(order, shift, coefficients, pDecodedSamples));
+         i += 1;
+         pDecodedSamples += 1;
+     }
+@@ -87654,7 +87951,7 @@
+         riceParamParts[0] &= riceParamMask;
+         riceParamParts[0] |= (zeroCountParts[0] << riceParam);
+         riceParamParts[0]  = (riceParamParts[0] >> 1) ^ t[riceParamParts[0] & 0x01];
+-        pDecodedSamples[0] = riceParamParts[0] + ma_dr_flac__calculate_prediction_32_s32(order, shift, coefficients, pDecodedSamples);
++        pDecodedSamples[0] = (ma_int32)((ma_uint32)riceParamParts[0] + (ma_uint32)ma_dr_flac__calculate_prediction_32_s32(order, shift, coefficients, pDecodedSamples));
+         i += 1;
+         pDecodedSamples += 1;
+     }
+@@ -87786,7 +88083,7 @@
+         riceParamParts[0] &= riceParamMask;
+         riceParamParts[0] |= (zeroCountParts[0] << riceParam);
+         riceParamParts[0]  = (riceParamParts[0] >> 1) ^ t[riceParamParts[0] & 0x01];
+-        pDecodedSamples[0] = riceParamParts[0] + ma_dr_flac__calculate_prediction_64_s32(order, shift, coefficients, pDecodedSamples);
++        pDecodedSamples[0] = (ma_int32)((ma_uint32)riceParamParts[0] + (ma_uint32)ma_dr_flac__calculate_prediction_64_s32(order, shift, coefficients, pDecodedSamples));
+         i += 1;
+         pDecodedSamples += 1;
+     }
+@@ -87855,9 +88152,9 @@
+             pSamplesOut[i] = 0;
+         }
+         if (ma_dr_flac__use_64_bit_prediction(bitsPerSample, lpcOrder, lpcPrecision)) {
+-            pSamplesOut[i] += ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + i);
++            pSamplesOut[i] = (ma_int32)((ma_uint32)pSamplesOut[i] + (ma_uint32)ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + i));
+         } else {
+-            pSamplesOut[i] += ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + i);
++            pSamplesOut[i] = (ma_int32)((ma_uint32)pSamplesOut[i] + (ma_uint32)ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + i));
+         }
+     }
+     return MA_TRUE;
+@@ -88947,14 +89244,18 @@
+                             break;
+                         }
+                     } else {
+-                        const double approxCompressionRatio = (ma_int64)(lastSuccessfulSeekOffset - pFlac->firstFLACFramePosInBytes) / ((ma_int64)(pcmRangeLo * pFlac->channels * pFlac->bitsPerSample)/8.0);
+                         byteRangeLo = lastSuccessfulSeekOffset;
+                         if (byteRangeHi < byteRangeLo) {
+                             byteRangeHi = byteRangeLo;
+                         }
+-                        targetByte = lastSuccessfulSeekOffset + (ma_uint64)(((ma_int64)((pcmFrameIndex-pcmRangeLo) * pFlac->channels * pFlac->bitsPerSample)/8.0) * approxCompressionRatio);
+-                        if (targetByte > byteRangeHi) {
+-                            targetByte = byteRangeHi;
++                        if (pcmRangeLo > 0) {
++                            const double approxCompressionRatio = (ma_int64)(lastSuccessfulSeekOffset - pFlac->firstFLACFramePosInBytes) / ((ma_int64)(pcmRangeLo * pFlac->channels * pFlac->bitsPerSample)/8.0);
++                            targetByte = lastSuccessfulSeekOffset + (ma_uint64)(((ma_int64)((pcmFrameIndex-pcmRangeLo) * pFlac->channels * pFlac->bitsPerSample)/8.0) * approxCompressionRatio);
++                            if (targetByte > byteRangeHi) {
++                                targetByte = byteRangeHi;
++                            }
++                        } else {
++                            targetByte = byteRangeLo + ((byteRangeHi - byteRangeLo) / 2);
+                         }
+                         if (closestSeekOffsetBeforeTargetPCMFrame < lastSuccessfulSeekOffset) {
+                             closestSeekOffsetBeforeTargetPCMFrame = lastSuccessfulSeekOffset;
+@@ -93782,7 +94083,7 @@
+ #if !defined(MA_DR_MP3_ONLY_SIMD) && (defined(__ARM_NEON) || defined(__aarch64__) || defined(_M_ARM64) || defined(_M_ARM64EC))
+ #define MA_DR_MP3_ONLY_SIMD
+ #endif
+-#if ((defined(_MSC_VER) && _MSC_VER >= 1400) && defined(_M_X64)) || ((defined(__i386) || defined(_M_IX86) || defined(__i386__) || defined(__x86_64__)) && ((defined(_M_IX86_FP) && _M_IX86_FP == 2) || defined(__SSE2__)))
++#if (((defined(_MSC_VER) && _MSC_VER >= 1400) && defined(_M_X64)) || ((defined(__i386) || defined(_M_IX86) || defined(__i386__) || defined(__x86_64__)) && ((defined(_M_IX86_FP) && _M_IX86_FP == 2) || defined(__SSE2__)))) && !defined(_M_ARM64EC)
+ #if defined(_MSC_VER)
+ #include <intrin.h>
+ #endif
+@@ -93902,6 +94203,9 @@
+ #ifndef MA_DR_MP3_MOVE_MEMORY
+ #define MA_DR_MP3_MOVE_MEMORY(dst, src, sz) memmove((dst), (src), (sz))
+ #endif
++#ifndef MA_DR_MP3_CMP_MEMORY
++#define MA_DR_MP3_CMP_MEMORY(src1, src2, sz) memcmp((src1), (src2), (sz))
++#endif
+ #ifndef MA_DR_MP3_ZERO_MEMORY
+ #define MA_DR_MP3_ZERO_MEMORY(p, sz) memset((p), 0, (sz))
+ #endif
+@@ -94578,14 +94882,15 @@
+ static void ma_dr_mp3_L3_stereo_process(float *left, const ma_uint8 *ist_pos, const ma_uint8 *sfb, const ma_uint8 *hdr, int max_band[3], int mpeg2_sh)
+ {
+     static const float g_pan[7*2] = { 0,1,0.21132487f,0.78867513f,0.36602540f,0.63397460f,0.5f,0.5f,0.63397460f,0.36602540f,0.78867513f,0.21132487f,1,0 };
+-    unsigned i, max_pos = MA_DR_MP3_HDR_TEST_MPEG1(hdr) ? 7 : 64;
++    const ma_uint8 mpeg1 = MA_DR_MP3_HDR_TEST_MPEG1(hdr);
++    unsigned i, max_pos = mpeg1 ? 7 : 64;
+     for (i = 0; sfb[i]; i++)
+     {
+         unsigned ipos = ist_pos[i];
+         if ((int)i > max_band[i % 3] && ipos < max_pos)
+         {
+             float kl, kr, s = MA_DR_MP3_HDR_TEST_MS_STEREO(hdr) ? 1.41421356f : 1;
+-            if (MA_DR_MP3_HDR_TEST_MPEG1(hdr))
++            if (mpeg1)
+             {
+                 kl = g_pan[2*ipos];
+                 kr = g_pan[2*ipos + 1];
+@@ -95239,6 +95544,18 @@
+         MA_DR_MP3_COPY_MEMORY(qmf_state, lins + nbands*64, sizeof(float)*15*64);
+     }
+ }
++static int ma_dr_mp3_hdr_is_null(const ma_uint8 *hdr)
++{
++    return !hdr[0] && !hdr[1] && !hdr[2] && !hdr[3];
++}
++static int ma_dr_mp3_hdr_is_id3v1(const ma_uint8 *hdr, int bytes_left)
++{
++    return 128 == bytes_left && !MA_DR_MP3_CMP_MEMORY(hdr, "TAG", 3);
++}
++static int ma_dr_mp3_hdr_is_null_or_tag(const ma_uint8 *hdr, int bytes_left)
++{
++    return ma_dr_mp3_hdr_is_null(hdr) || ma_dr_mp3_hdr_is_id3v1(hdr, bytes_left);
++}
+ static int ma_dr_mp3d_match_frame(const ma_uint8 *hdr, int mp3_bytes, int frame_bytes)
+ {
+     int i, nmatch;
+@@ -95247,6 +95564,8 @@
+         i += ma_dr_mp3_hdr_frame_bytes(hdr + i, frame_bytes) + ma_dr_mp3_hdr_padding(hdr + i);
+         if (i + MA_DR_MP3_HDR_SIZE > mp3_bytes)
+             return nmatch > 0;
++        if (ma_dr_mp3_hdr_is_null_or_tag(hdr + i, mp3_bytes - i))
++            return nmatch > 0;
+         if (!ma_dr_mp3_hdr_compare(hdr, hdr + i))
+             return 0;
+     }
+@@ -95296,6 +95615,7 @@
+     int i = 0, igr, frame_size = 0, success = 1;
+     const ma_uint8 *hdr;
+     ma_dr_mp3_bs bs_frame[1];
++    MA_DR_MP3_ZERO_MEMORY(dec->scratch.ist_pos, sizeof(dec->scratch.ist_pos));
+     info->layer = 0;
+     if (mp3_bytes > 4 && dec->header[0] == 0xff && ma_dr_mp3_hdr_compare(dec->header, mp3))
+     {
+@@ -95340,7 +95660,7 @@
+         {
+             for (igr = 0; igr < (MA_DR_MP3_HDR_TEST_MPEG1(hdr) ? 2 : 1); igr++, pcm = MA_DR_MP3_OFFSET_PTR(pcm, sizeof(ma_dr_mp3d_sample_t)*576*info->channels))
+             {
+-                MA_DR_MP3_ZERO_MEMORY(dec->scratch.grbuf[0], 576*2*sizeof(float));
++                MA_DR_MP3_ZERO_MEMORY(dec->scratch.grbuf, sizeof(dec->scratch.grbuf));
+                 ma_dr_mp3_L3_decode(dec, &dec->scratch, dec->scratch.gr_info + igr*info->channels, info->channels);
+                 ma_dr_mp3d_synth_granule(dec->qmf_state, dec->scratch.grbuf[0], 18, info->channels, (ma_dr_mp3d_sample_t*)pcm, dec->scratch.syn[0]);
+             }
+@@ -95356,7 +95676,7 @@
+             return ma_dr_mp3_hdr_frame_samples(hdr);
+         }
+         ma_dr_mp3_L12_read_scale_info(hdr, bs_frame, sci);
+-        MA_DR_MP3_ZERO_MEMORY(dec->scratch.grbuf[0], 576*2*sizeof(float));
++        MA_DR_MP3_ZERO_MEMORY(dec->scratch.grbuf, sizeof(dec->scratch.grbuf));
+         for (i = 0, igr = 0; igr < 3; igr++)
+         {
+             if (12 == (i += ma_dr_mp3_L12_dequantize_granule(dec->scratch.grbuf[0] + i, bs_frame, sci, info->layer | 1)))
+@@ -95364,7 +95684,7 @@
+                 i = 0;
+                 ma_dr_mp3_L12_apply_scf_384(sci, sci->scf + igr, dec->scratch.grbuf[0]);
+                 ma_dr_mp3d_synth_granule(dec->qmf_state, dec->scratch.grbuf[0], 12, info->channels, (ma_dr_mp3d_sample_t*)pcm, dec->scratch.syn[0]);
+-                MA_DR_MP3_ZERO_MEMORY(dec->scratch.grbuf[0], 576*2*sizeof(float));
++                MA_DR_MP3_ZERO_MEMORY(dec->scratch.grbuf, sizeof(dec->scratch.grbuf));
+                 pcm = MA_DR_MP3_OFFSET_PTR(pcm, sizeof(ma_dr_mp3d_sample_t)*384*info->channels);
+             }
+             if (bs_frame->pos > bs_frame->limit)
+@@ -95392,14 +95712,7 @@
+         ma_dr_mp3_f4 s16min = MA_DR_MP3_VSET(-32768.0f);
+         __m128i pcm8 = _mm_packs_epi32(_mm_cvtps_epi32(_mm_max_ps(_mm_min_ps(a, s16max), s16min)),
+                                         _mm_cvtps_epi32(_mm_max_ps(_mm_min_ps(b, s16max), s16min)));
+-        out[i  ] = (ma_int16)_mm_extract_epi16(pcm8, 0);
+-        out[i+1] = (ma_int16)_mm_extract_epi16(pcm8, 1);
+-        out[i+2] = (ma_int16)_mm_extract_epi16(pcm8, 2);
+-        out[i+3] = (ma_int16)_mm_extract_epi16(pcm8, 3);
+-        out[i+4] = (ma_int16)_mm_extract_epi16(pcm8, 4);
+-        out[i+5] = (ma_int16)_mm_extract_epi16(pcm8, 5);
+-        out[i+6] = (ma_int16)_mm_extract_epi16(pcm8, 6);
+-        out[i+7] = (ma_int16)_mm_extract_epi16(pcm8, 7);
++        _mm_storeu_si128( (__m128i *)(&out[i]), pcm8 );
+ #else
+         int16x4_t pcma, pcmb;
+         a = MA_DR_MP3_VADD(a, MA_DR_MP3_VSET(0.5f));
+@@ -95801,54 +96114,113 @@
+             ma_int64 streamLen;
+             int streamEndOffset = 0;
+             if (onTell(pUserData, &streamLen)) {
+-                if (streamLen > 128) {
+-                    char id3[3];
+-                    if (onSeek(pUserData, streamEndOffset - 128, MA_DR_MP3_SEEK_END)) {
+-                        if (onRead(pUserData, id3, 3) == 3 && id3[0] == 'T' && id3[1] == 'A' && id3[2] == 'G') {
+-                            streamEndOffset -= 128;
+-                            streamLen       -= 128;
+-                            if (onMeta != NULL) {
+-                                ma_uint8 tag[128];
+-                                tag[0] = 'T'; tag[1] = 'A'; tag[2] = 'G';
+-                                if (onRead(pUserData, tag + 3, 125) == 125) {
+-                                    ma_dr_mp3__on_meta(pMP3, MA_DR_MP3_METADATA_TYPE_ID3V1, tag, 128);
++                for (;;) {
++                    ma_int64 streamLenBeforeTags = streamLen;
++                    if (streamLen > 128 && streamEndOffset >= INT_MIN + 128) {
++                        char id3[3];
++                        if (onSeek(pUserData, streamEndOffset - 128, MA_DR_MP3_SEEK_END)) {
++                            if (onRead(pUserData, id3, 3) == 3 && id3[0] == 'T' && id3[1] == 'A' && id3[2] == 'G') {
++                                streamEndOffset -= 128;
++                                streamLen       -= 128;
++                                if (onMeta != NULL) {
++                                    ma_uint8 tag[128];
++                                    tag[0] = 'T'; tag[1] = 'A'; tag[2] = 'G';
++                                    if (onRead(pUserData, tag + 3, 125) == 125) {
++                                        ma_dr_mp3__on_meta(pMP3, MA_DR_MP3_METADATA_TYPE_ID3V1, tag, 128);
++                                    }
+                                 }
++                            } else {
+                             }
+                         } else {
+                         }
+                     } else {
+                     }
+-                } else {
+-                }
+-                if (streamLen > 32) {
+-                    char ape[32];
+-                    if (onSeek(pUserData, streamEndOffset - 32, MA_DR_MP3_SEEK_END)) {
+-                        if (onRead(pUserData, ape, 32) == 32 && ape[0] == 'A' && ape[1] == 'P' && ape[2] == 'E' && ape[3] == 'T' && ape[4] == 'A' && ape[5] == 'G' && ape[6] == 'E' && ape[7] == 'X') {
+-                            ma_uint32 tagSize =
+-                                ((ma_uint32)ape[24] << 0)  |
+-                                ((ma_uint32)ape[25] << 8)  |
+-                                ((ma_uint32)ape[26] << 16) |
+-                                ((ma_uint32)ape[27] << 24);
+-                            if (32 + tagSize < streamLen) {
+-                                streamEndOffset -= 32 + tagSize;
+-                                streamLen       -= 32 + tagSize;
+-                                if (onMeta != NULL) {
+-                                    if (onSeek(pUserData, streamEndOffset, MA_DR_MP3_SEEK_END)) {
+-                                        size_t apeTagSize = (size_t)tagSize + 32;
+-                                        ma_uint8* pTagData = (ma_uint8*)ma_dr_mp3_malloc(apeTagSize, pAllocationCallbacks);
+-                                        if (pTagData != NULL) {
+-                                            if (onRead(pUserData, pTagData, apeTagSize) == apeTagSize) {
+-                                                ma_dr_mp3__on_meta(pMP3, MA_DR_MP3_METADATA_TYPE_APE, pTagData, apeTagSize);
++                    if (streamLen > 32 && streamEndOffset >= INT_MIN + 32) {
++                        ma_uint8 ape[32];
++                        if (onSeek(pUserData, streamEndOffset - 32, MA_DR_MP3_SEEK_END)) {
++                            if (onRead(pUserData, ape, 32) == 32 && ape[0] == 'A' && ape[1] == 'P' && ape[2] == 'E' && ape[3] == 'T' && ape[4] == 'A' && ape[5] == 'G' && ape[6] == 'E' && ape[7] == 'X') {
++                                ma_uint32 apeVersion;
++                                ma_uint32 tagSize;
++                                ma_int64 totalTagSize;
++                                apeVersion =
++                                    ((ma_uint32)ape[8]  << 0)  |
++                                    ((ma_uint32)ape[9]  << 8)  |
++                                    ((ma_uint32)ape[10] << 16) |
++                                    ((ma_uint32)ape[11] << 24);
++                                tagSize =
++                                    ((ma_uint32)ape[12] << 0)  |
++                                    ((ma_uint32)ape[13] << 8)  |
++                                    ((ma_uint32)ape[14] << 16) |
++                                    ((ma_uint32)ape[15] << 24);
++                                totalTagSize = tagSize;
++                                if (apeVersion >= 2000 && (ape[23] & 0x80) != 0) {
++                                    totalTagSize += 32;
++                                }
++                                if (tagSize >= 32 && totalTagSize < streamLen && totalTagSize <= (ma_int64)streamEndOffset - INT_MIN) {
++                                    streamEndOffset = (int)(streamEndOffset - totalTagSize);
++                                    streamLen -= totalTagSize;
++                                    if (onMeta != NULL) {
++                                        if (onSeek(pUserData, streamEndOffset, MA_DR_MP3_SEEK_END)) {
++                                            size_t apeTagSize = (size_t)totalTagSize;
++                                            ma_uint8* pTagData;
++                                            pTagData = (ma_uint8*)ma_dr_mp3_malloc(apeTagSize, pAllocationCallbacks);
++                                            if (pTagData != NULL) {
++                                                if (onRead(pUserData, pTagData, apeTagSize) == apeTagSize) {
++                                                    ma_dr_mp3__on_meta(pMP3, MA_DR_MP3_METADATA_TYPE_APE, pTagData, apeTagSize);
++                                                }
++                                                ma_dr_mp3_free(pTagData, pAllocationCallbacks);
+                                             }
+-                                            ma_dr_mp3_free(pTagData, pAllocationCallbacks);
+                                         }
+                                     }
++                                } else {
+                                 }
+-                            } else {
+                             }
+                         }
++                    } else {
++                    }
++                    if (streamLen > 15 && streamEndOffset >= INT_MIN + 15) {
++                        ma_uint8 footer[15];
++                        if (onSeek(pUserData, streamEndOffset - (int)sizeof(footer), MA_DR_MP3_SEEK_END)) {
++                            if (onRead(pUserData, footer, sizeof(footer)) == sizeof(footer) && MA_DR_MP3_CMP_MEMORY(footer + 6, "LYRICS200", 9) == 0) {
++                                ma_uint32 tagSize = 0;
++                                ma_uint32 totalTagSize;
++                                int i;
++                                for (i = 0; i < 6; i += 1) {
++                                    if (footer[i] < '0' || footer[i] > '9') {
++                                        break;
++                                    }
++                                    tagSize = tagSize * 10 + (footer[i] - '0');
++                                }
++                                totalTagSize = tagSize + sizeof(footer);
++                                if (i == 6 && tagSize >= 11 && totalTagSize < streamLen && totalTagSize <= (ma_int64)streamEndOffset - INT_MIN) {
++                                    ma_uint8 header[11];
++                                    int tagOffset;
++                                    tagOffset = streamEndOffset - (int)totalTagSize;
++                                    if (onSeek(pUserData, tagOffset, MA_DR_MP3_SEEK_END)) {
++                                        if (onRead(pUserData, header, sizeof(header)) == sizeof(header) && MA_DR_MP3_CMP_MEMORY(header, "LYRICSBEGIN", sizeof(header)) == 0) {
++                                            streamEndOffset = tagOffset;
++                                            streamLen -= totalTagSize;
++                                            if (onMeta != NULL) {
++                                                ma_uint8* pTagData;
++                                                pTagData = (ma_uint8*)ma_dr_mp3_malloc(totalTagSize, pAllocationCallbacks);
++                                                if (pTagData != NULL) {
++                                                    MA_DR_MP3_COPY_MEMORY(pTagData, header, sizeof(header));
++                                                    if (onRead(pUserData, pTagData + sizeof(header), totalTagSize - sizeof(header)) == totalTagSize - sizeof(header)) {
++                                                        ma_dr_mp3__on_meta(pMP3, MA_DR_MP3_METADATA_TYPE_LYRICS3V2, pTagData, totalTagSize);
++                                                    }
++                                                    ma_dr_mp3_free(pTagData, pAllocationCallbacks);
++                                                }
++                                            }
++                                        }
++                                    }
++                                }
++                            }
++                        }
++                    } else {
++                    }
++                    if (streamLen == streamLenBeforeTags) {
++                        break;
+                     }
+-                } else {
+                 }
+                 if (!onSeek(pUserData, 0, MA_DR_MP3_SEEK_SET)) {
+                     return MA_FALSE;
+@@ -96021,12 +96393,12 @@
+                     if (onMeta != NULL) {
+                         ma_dr_mp3_metadata_type metadataType = isXing ? MA_DR_MP3_METADATA_TYPE_XING : MA_DR_MP3_METADATA_TYPE_VBRI;
+                         size_t tagDataSize;
+-                        tagDataSize  = (size_t)firstFrameInfo.frame_bytes;
++                        tagDataSize  = frameBytes;
+                         tagDataSize -= (size_t)(pTagDataBeg - pFirstFrameData);
+                         ma_dr_mp3__on_meta(pMP3, metadataType, pTagDataBeg, tagDataSize);
+                     }
+                     pMP3->pcmFramesRemainingInMP3Frame = 0;
+-                    pMP3->streamStartOffset += (ma_uint32)(firstFrameInfo.frame_bytes);
++                    pMP3->streamStartOffset = pMP3->streamCursor - pMP3->dataSize;
+                     ma_dr_mp3dec_init(&pMP3->decoder);
+                 }
+                 done_xing_info:;
+@@ -96240,10 +96612,10 @@
+         float x1 = src[i+1];
+         float x2 = src[i+2];
+         float x3 = src[i+3];
+-        x0 = ((x0 < -1) ? -1 : ((x0 > 1) ? 1 : x0));
+-        x1 = ((x1 < -1) ? -1 : ((x1 > 1) ? 1 : x1));
+-        x2 = ((x2 < -1) ? -1 : ((x2 > 1) ? 1 : x2));
+-        x3 = ((x3 < -1) ? -1 : ((x3 > 1) ? 1 : x3));
++        x0 = ((x0 < -1) ? -1 : ((x0 > 1) ? 1 : ((x0 == x0) ? x0 : 0)));
++        x1 = ((x1 < -1) ? -1 : ((x1 > 1) ? 1 : ((x1 == x1) ? x1 : 0)));
++        x2 = ((x2 < -1) ? -1 : ((x2 > 1) ? 1 : ((x2 == x2) ? x2 : 0)));
++        x3 = ((x3 < -1) ? -1 : ((x3 > 1) ? 1 : ((x3 == x3) ? x3 : 0)));
+         x0 = x0 * 32767.0f;
+         x1 = x1 * 32767.0f;
+         x2 = x2 * 32767.0f;
+@@ -96256,7 +96628,7 @@
+     }
+     for (; i < sampleCount; i += 1) {
+         float x = src[i];
+-        x = ((x < -1) ? -1 : ((x > 1) ? 1 : x));
++        x = ((x < -1) ? -1 : ((x > 1) ? 1 : ((x == x) ? x : 0)));
+         x = x * 32767.0f;
+         dst[i] = (ma_int16)x;
+     }
