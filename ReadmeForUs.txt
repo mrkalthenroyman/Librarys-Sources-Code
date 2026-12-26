@@ -15758,19 +15758,24 @@ MA-FORK-IMPORT-002 — PORT REPAIR-002 AS PATCH 0009 (2026-12-26)
   ma_rb_commit_read() وma_rb_commit_write() قبل narrowing إلى ma_uint32.
 - upstream v0.11.26 كان يحول readOffsetInBytes + sizeInBytes أو
   writeOffsetInBytes + sizeInBytes إلى ma_uint32 أولاً ثم يقارن الناتج.
-- لذلك فإن تمرير byte count صحيح وموسع مثل 0x100000040 وحده لا يكفي:
-  قد يلتف داخل generic RB قبل مقارنة الحد.
-- احتفظ Patch 0009 بحارسي الحدود الأصليين في الدالتين العامتين كي لا
-  نعيد فتح overflow بعد طبقة PCM.
-- هذا ليس تغييراً غير مرتبط؛ هو شرط للحفاظ على السلوك المصحح في مصدرنا
-  المرجعي بعد انتقال الفحص إلى طبقة PCM.
+- مصدر S1-S45 يتضمن أيضاً شرط
+  offsetInBytes > subbufferSizeInBytes في ma_rb_seek_write().
+  upstream v0.11.26 لم يكن يحتوي هذا الشرط في seek_write، رغم وجوده في
+  seek_read.
+- أول اختبار full-header كشف أن oversized ma_pcm_rb_seek_write() أعاد
+  نجاحاً غير صحيح عند الطلب الكبير، بعد اجتياز بقية الفحوص ونجاح size-max.
+- لذلك أضفنا إلى Patch 0009 حارس seek_write نفسه الموجود في المصدر
+  المرجعي، إلى جانب حارسي commit_read/write. هذه الحواجز تمنع وصول
+  byte count صحيح وموسع ثم التفافه أو اختزاله داخل طبقة ma_rb.
+- هذا ليس توسيعاً اعتباطياً للنطاق؛ إنه شرط للحفاظ على نفس حدود generic
+  ring buffer الموجودة في fixed_v17 بعد نقل فحوص الضرب إلى طبقة PCM.
 
 الملفات:
 - Patch:
   miniaudoi-fork_fixes/ma-fork/patches/
   0009-pcm-ring-buffer-checked-frame-byte-conversion.patch
 - Patch Git blob:
-  bd4c315ceb025acdd1320fcfdf8b98dc6052c5cc
+  38da44ef2d4d2afa393272effbedf906788cfbc7
 - Test:
   miniaudoi-fork_fixes/ma-fork/tests/pcm_rb_size_overflow.c
 - Test Git blob:
@@ -15808,9 +15813,15 @@ MA-FORK-IMPORT-002 — PORT REPAIR-002 AS PATCH 0009 (2026-12-26)
 - GitHub Actions run الذي بدأ من commit إنشاء Patch 0009 نجح باستخدام
   workflow السابق؛ هذا يثبت تطبيق patch stack 0001-0009 وتشغيل size-max
   بنجاح، لكنه لم يكن يشغل بعد pcm-rb-overflow.
-- تم إطلاق runs أحدث بعد إضافة target وتحديث Workflow وREADME والتقرير.
-  كانت هذه الـruns قيد التنفيذ في وقت كتابة هذا السجل.
-- لم نسجل نتيجة PASS لاختبار pcm-rb-overflow قبل اكتمال run المحدث.
+- أول full-header run محدث:
+  - طبّق patches 0001-0009 من upstream بنجاح.
+  - اجتاز size-max في default وMA_NO_STDINT.
+  - فشل اختبار pcm-rb-overflow تحديداً عند oversized seek_write (check 26)،
+    وكشف غياب حارس offsetInBytes في generic ma_rb_seek_write().
+- أضفنا الحارس المطابق لمصدر S1-S45 إلى patch 0009؛ blob الحالي:
+  38da44ef2d4d2afa393272effbedf906788cfbc7
+- أُطلقت عملية CI جديدة على commit الخاص بهذا التحديث. لا نسجل PASS
+  لاختبار pcm-rb-overflow حتى تنتهي هذه العملية بنجاح.
 - لا ندعي اختبار 32-bit runtime؛ runner الحالي Ubuntu 24.04 x86_64.
 - لا ندعي اختبار Windows/Apple/Android/ARM native SDK أو جهاز صوت حقيقي.
 - لا يوجد Engine integration test؛ ما زال مؤجلاً حتى milestone 1.0v.
