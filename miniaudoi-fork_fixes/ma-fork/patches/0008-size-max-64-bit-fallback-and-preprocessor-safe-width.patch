@@ -35,4 +35,3 @@
  #else
      while (sizeInBytes > 0) {
          ma_uint64 bytesToZeroNow = sizeInBytes;
-     MA_ZERO_MEMORY(dst, (size_t)sizeInBytes);
