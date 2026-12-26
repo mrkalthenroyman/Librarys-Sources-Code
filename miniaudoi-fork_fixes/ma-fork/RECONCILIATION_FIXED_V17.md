@@ -1,6 +1,6 @@
 # Reconciliation: fixed_v17 (S1-S45) vs ma-fork
 
-Status: preliminary source-level reconciliation. No library patch has been changed in this branch yet.
+Status: reconciliation in progress. REPAIR-001 has been imported as patch 0008 and full generated-header validation passed on 64-bit Ubuntu 24.04/GCC; remaining repairs and platform/test matrices are still pending.
 
 ## Immutable references
 
@@ -13,7 +13,7 @@ Status: preliminary source-level reconciliation. No library patch has been chang
 - ma-fork upstream Git blob: b8f61372d97c88b54b97227a5d1d60902726b8e4
 - ma-fork upstream SHA-256 in upstream/SHA256SUMS: 6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e
 
-The correct comparison target is the generated ma-fork header (upstream + patches in order), not the separate top-level miniaudio.h file. The ma-fork build output is generated and is not committed in the inspected tree. This report records source-level comparisons against the exact upstream identity and committed patch stack; it does not claim that make header or the complete test matrix was run in this environment.
+The correct comparison target is the generated ma-fork header (upstream + patches in order), not the separate top-level miniaudio.h file. The ma-fork build output is generated and is not committed in the repository. The full ordered patch stack (0001-0008) has now been applied in GitHub Actions against the exact immutable upstream SHA, and `make size-max` passed on 64-bit Ubuntu 24.04/GCC in both normal and `MA_NO_STDINT` configurations. This validates REPAIR-001 on that target only; it does not constitute the full `make check` matrix, a 32-bit build, native Windows/macOS/Android backend tests, hardware testing, or Engine integration.
 
 ## Existing ma-fork patch stack
 
@@ -31,7 +31,7 @@ The correct comparison target is the generated ma-fork header (upstream + patche
 
 | fixed_v17 repair | ma-fork status | Next action |
 |---|---|---|
-| REPAIR-001 MA_SIZE_MAX portability | Not present in patches 0001-0007; upstream fallback remains 32-bit if SIZE_MAX is unavailable | Ported as patch 0008 on this reconciliation branch. It preserves the 64-bit size_t fallback and makes both preprocessor width tests cast-free. Focused validation passed on x86_64 partial S1-S45; full generated-header build remains pending. |
+| REPAIR-001 MA_SIZE_MAX portability | Not present in patches 0001-0007; upstream fallback remains 32-bit if SIZE_MAX is unavailable | Ported as patch 0008 on this reconciliation branch. It preserves the 64-bit `size_t` fallback and makes both preprocessor width tests cast-free. Full generated-header `make size-max` passed on 64-bit Ubuntu 24.04/GCC in normal and `MA_NO_STDINT` configurations. |
 | REPAIR-002 PCM ring-buffer frame/byte arithmetic | No equivalent identified | Port candidate; check helper dependencies. |
 | REPAIR-003 BPF width and dynamic channel counts | No equivalent identified | Port candidate; preserve the dynamic-channel contract. |
 | REPAIR-004 widened frame size and PCM range guards | No equivalent identified | Port candidate; inspect backend-specific overlap with 0001/0006. |
@@ -65,16 +65,16 @@ The correct comparison target is the generated ma-fork header (upstream + patche
 ## Immediate next steps
 
 - Finish exact overlap review for REPAIR-006, 008, 011, 012, 014, 015 and 017.
-- Patch 0008 (REPAIR-001) is now present on this branch. Next, run the ordered full patch stack (0001-0008) on a complete checkout and execute `make size-max`; then continue exact overlap review for REPAIR-006, 008, 011, 012, 014, 015 and 017 before choosing the next import.
+- Patch 0008 (REPAIR-001) is present and its full generated-header `make size-max` validation has passed. Continue with exact overlap review for REPAIR-006, 008, 011, 012, 014, 015 and 017 before choosing the next import.
 
 
 ## REPAIR-001 import status (patch 0008)
 
 - Patch file: patches/0008-size-max-64-bit-fallback-and-preprocessor-safe-width.patch
-- Patch blob SHA: 7c153bba7ef09a9e0326dd42a0a9bcd100e9477a
+- Patch blob SHA: 7b4388882e282d1885f116169170dbaade2da72c
 - Test: tests/size_max_fallback.c
 - Test blob SHA: 956c2bc89bd594c7b806f21ce321f8d9fd862f9f
-- Makefile blob SHA: ebd6a8079bb74db6c0fc422436b67c7c6b16d74e
+- Makefile blob SHA: 07c3751f7f81ef8018e1642edee162cd920fe8d7
 
 Validation actually performed in this review:
 - 64-bit Linux/GCC, against the fixed_v17 S1-S45 fragment with the later,
@@ -90,8 +90,7 @@ Validation actually performed in this review:
   the 64-bit size_t maximum when SIZE_MAX is absent.
 
 Not yet performed:
-- `tools/apply-patches.sh` over the complete upstream + patches 0001-0008.
-- `make size-max` against generated `build/miniaudio.h`.
+- Full `make check`, 32-bit build/runtime, and native Windows/Apple/Android builds/backends remain untested.
 - Full `make check`, 32-bit build/runtime, native Windows/Apple/Android
   builds, and device/hardware testing.
 
@@ -99,3 +98,24 @@ The local partial-source test used temporary stubs only for declarations
 whose definitions fall outside S1-S45. The committed ma-fork regression
 test intentionally has no such stubs because it is built against the
 complete generated header.
+
+
+## Full-header validation result — 2026-12-26
+
+- GitHub Actions run: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/51945044795
+- Runner: Ubuntu 24.04 x86_64, GCC, GNU C99 test target.
+- Verified immutable upstream SHA-256:
+  `6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e`.
+- All patches 0001-0008 applied in order. Verbose patch output confirmed all three hunks in patch 0008 succeeded, including the previously missed `ma_zero_memory_64()` condition.
+- Generated header SHA-256:
+  `48c7ec0f9a63453fcc1bf217c8e4b5dbcc89053dde0dfdcf0239df0c4f5a0e72`.
+- `make size-max` passed in both configurations:
+  - Normal: `PASS: ptr_bytes=8 size_t_bytes=8 MA_SIZE_MAX_IS_64BIT=1 MA_NO_STDINT=0`.
+  - `MA_NO_STDINT`: `PASS: ptr_bytes=8 size_t_bytes=8 MA_SIZE_MAX_IS_64BIT=1 MA_NO_STDINT=1`.
+- Both builds used AddressSanitizer, UndefinedBehaviorSanitizer and float-cast-overflow instrumentation with sanitizer recovery disabled. The target sets `ASAN_OPTIONS=detect_leaks=0`; therefore this run does not claim leak-sanitizer coverage.
+- The test covers the full size_t maximum, the 64-bit selector, and runtime copy/zero helper behavior against the complete generated header.
+- Root cause found during validation: the copy-helper hunk header in patch 0008 declared 3 old/new lines although the hunk had 4. GNU patch accepted only the first two hunks, leaving the zero-helper preprocessor condition unchanged. Correcting the hunk count to 4/4 made all three hunks apply. This is fixed in the current patch blob above.
+- The Makefile header recipe now invokes the patch script through `sh`, avoiding dependence on the executable bit of the committed script.
+- Not covered: 32-bit targets, Windows/macOS/iOS/Android, ARM/NEON, native audio backends, full `make check`, real hardware, and Audio Engine integration.
+
+Decision: REPAIR-001 is accepted into the reconciliation branch as patch 0008 for the verified 64-bit target. Keep the upstream file untouched and retain the platform/test caveats above.
