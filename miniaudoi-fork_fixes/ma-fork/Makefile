@@ -10,7 +10,7 @@ EXT     := src/ma_ext.c
 MA      := build/miniaudio.c
 TONES   := /tmp/rt/tone.wav
 
-.PHONY: header tones warnings win-compile smoke sanitize tsan ext-test ext-binaural ext-resampler ext-softdriver convert \
+.PHONY: header tones warnings win-compile smoke sanitize tsan ext-test ext-binaural ext-resampler ext-softdriver convert size-max \
         ext-tsan binaural-tsan resampler-tsan softdriver-tsan rt-audit fuzz check check-tsan clean
 header:   ; tools/apply-patches.sh
 tones:    ; @test -f $(TONES) || (mkdir -p /tmp/rt && cd /tmp/rt && sox -n -r 44100 -c 2 -b 16 tone.wav synth 12 sine 440 sine 660 tremolo 5 && flac -s -f tone.wav -o tone.flac && lame --quiet tone.wav tone.mp3)
@@ -25,6 +25,10 @@ warnings: header   ## must stay at zero warnings (library and every extension, C
 win-compile: header   ## compile check only (MinGW cross compiler); nothing is executed
 	cd build && x86_64-w64-mingw32-gcc -std=gnu99 -Wall -Wextra -c miniaudio.c -o /dev/null
 	cd build && x86_64-w64-mingw32-gcc -std=gnu99 -Wall -Wextra -I. -I../ext -c ../$(EXT) -o /dev/null
+
+size-max: header    ## MA_SIZE_MAX fallback and preprocessor-safe width (SIZE_MAX + MA_NO_STDINT)
+	$(CC) -std=gnu99 -g -O1 $(SANF) $(INC) tests/size_max_fallback.c -o build/size_max_default $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/size_max_default
+	$(CC) -std=gnu99 -g -O1 $(SANF) -DMA_NO_STDINT $(INC) tests/size_max_fallback.c -o build/size_max_no_stdint $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/size_max_no_stdint
 
 smoke: header
 	$(CC) -std=gnu99 -g -O1 $(SAN) $(INC) tests/smoke.c $(MA) -o build/smoke $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/smoke
@@ -59,6 +63,6 @@ fuzz: header
 	$(CC) -std=gnu99 -g -O1 $(SANF) $(INC) tests/fuzz_decoders.c $(MA) -o build/fuzz $(LIBS)
 	@echo "usage: ASAN_OPTIONS=abort_on_error=1:detect_leaks=0 build/fuzz <file> <iterations> <mode 0=auto 1=wav 2=flac 3=mp3> <seed>"
 
-check: warnings sanitize convert ext-test ext-binaural ext-resampler ext-softdriver          ## everything that runs on a POSIX host
+check: warnings size-max sanitize convert ext-test ext-binaural ext-resampler ext-softdriver          ## everything that runs on a POSIX host
 check-tsan: tsan ext-tsan binaural-tsan resampler-tsan softdriver-tsan
 clean:    ; rm -rf build
