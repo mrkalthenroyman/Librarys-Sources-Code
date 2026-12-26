@@ -29,6 +29,12 @@
  
      /* Move the read pointer back to the start if necessary. */
      newWriteOffsetLoopFlag = writeOffsetLoopFlag;
+@@ -58627,4 +58629,4 @@
+ 
+-    if (pRB == NULL) {
++    if (pRB == NULL || offsetInBytes > pRB->subbufferSizeInBytes) {
+         return MA_INVALID_ARGS;
+     }
 @@ -58847,6 +58849,36 @@
      return ma_get_bytes_per_frame(pRB->format, pRB->channels);
  }
