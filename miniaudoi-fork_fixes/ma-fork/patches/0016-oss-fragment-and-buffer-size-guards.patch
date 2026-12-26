@@ -1,0 +1,573 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -13508,16 +13508,84 @@
+     return ma_next_power_of_2(x) >> 1;
+ }
+ 
+-static MA_INLINE unsigned int ma_round_to_power_of_2(unsigned int x)
+-{
+-    unsigned int prev = ma_prev_power_of_2(x);
+-    unsigned int next = ma_next_power_of_2(x);
+-    if ((next - x) > (x - prev)) {
+-        return prev;
+-    } else {
+-        return next;
+-    }
+-}
++static MA_INLINE unsigned int ma_round_to_power_of_2(unsigned int x)
++{
++    unsigned int prev = ma_prev_power_of_2(x);
++    unsigned int next = ma_next_power_of_2(x);
++    if ((next - x) > (x - prev)) {
++        return prev;
++    } else {
++        return next;
++    }
++}
++
++/*
++Builds an OSS SNDCTL_DSP_SETFRAGMENT request.
++A zero period count asks the driver to choose the count. Nonzero counts
++must be in the OSS range [2, INT_MAX >> 16]. The requested byte size is
++rounded to the nearest representable power of two, with a 16-byte minimum.
++*/
++static MA_INLINE ma_result ma_get_oss_fragment_request(
++    ma_uint32 periodCount,
++    ma_uint64 periodSizeInBytes,
++    int* pFragmentRequest)
++{
++    ma_uint32 maxPeriodCount;
++    unsigned int maxPowerOfTwo;
++    unsigned int roundedFragmentSize;
++    ma_uint32 fragmentSizePower;
++
++    if (pFragmentRequest == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    maxPeriodCount = (ma_uint32)INT_MAX >> 16;
++    if ((periodCount != 0 && periodCount < 2) || periodCount > maxPeriodCount) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (periodSizeInBytes == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (periodSizeInBytes > (ma_uint64)MA_SIZE_MAX) {
++        return MA_TOO_BIG;
++    }
++
++    maxPowerOfTwo = 1;
++    while (maxPowerOfTwo <= UINT_MAX / 2) {
++        maxPowerOfTwo <<= 1;
++    }
++
++    if (periodSizeInBytes > (ma_uint64)maxPowerOfTwo) {
++        return MA_TOO_BIG;
++    }
++
++    if (periodSizeInBytes < 16) {
++        periodSizeInBytes = 16;
++    }
++
++    roundedFragmentSize = ma_round_to_power_of_2((unsigned int)periodSizeInBytes);
++    if (roundedFragmentSize < 16) {
++        roundedFragmentSize = 16;
++    }
++    if (roundedFragmentSize > maxPowerOfTwo) {
++        return MA_TOO_BIG;
++    }
++
++    fragmentSizePower = 0;
++    while (roundedFragmentSize > 1) {
++        roundedFragmentSize >>= 1;
++        fragmentSizePower += 1;
++    }
++
++    if (fragmentSizePower < 4 || fragmentSizePower > 31) {
++        return MA_TOO_BIG;
++    }
++
++    *pFragmentRequest = (int)((periodCount << 16) | fragmentSizePower);
++    return MA_SUCCESS;
++}
+ 
+ static MA_INLINE unsigned int ma_count_set_bits(unsigned int x)
+ {
+@@ -38591,13 +38591,21 @@
+ OSS Backend
+ 
+ ******************************************************************************/
+-#ifdef MA_HAS_OSS
+-#include <sys/ioctl.h>
+-#include <unistd.h>
+-#include <fcntl.h>
+-#include <sys/soundcard.h>
+-
+-#ifndef SNDCTL_DSP_HALT
++#ifdef MA_HAS_OSS
++#include <sys/ioctl.h>
++#include <unistd.h>
++#include <fcntl.h>
++#include <sys/soundcard.h>
++
++#ifndef MA_SSIZE_MAX
++    #if defined(SSIZE_MAX)
++        #define MA_SSIZE_MAX ((ma_uint64)SSIZE_MAX)
++    #else
++        #define MA_SSIZE_MAX ((ma_uint64)(MA_SIZE_MAX >> 1))
++    #endif
++#endif
++
++#ifndef SNDCTL_DSP_HALT
+ #define SNDCTL_DSP_HALT SNDCTL_DSP_RESET
+ #endif
+ 
+@@ -38917,122 +38917,168 @@
+     return ma_format_unknown;
+ }
+ 
+-static ma_result ma_device_init_fd__oss(ma_device* pDevice, const ma_device_config* pConfig, ma_device_descriptor* pDescriptor, ma_device_type deviceType)
+-{
+-    ma_result result;
+-    int ossResult;
+-    int fd;
+-    const ma_device_id* pDeviceID = NULL;
+-    ma_share_mode shareMode;
+-    int ossFormat;
+-    int ossChannels;
+-    int ossSampleRate;
+-    int ossFragment;
+-
+-    MA_ASSERT(pDevice != NULL);
+-    MA_ASSERT(pConfig != NULL);
+-    MA_ASSERT(deviceType != ma_device_type_duplex);
+-
+-    pDeviceID     = pDescriptor->pDeviceID;
+-    shareMode     = pDescriptor->shareMode;
+-    ossFormat     = ma_format_to_oss((pDescriptor->format != ma_format_unknown) ? pDescriptor->format : ma_format_s16); /* Use s16 by default because OSS doesn't like floating point. */
+-    ossChannels   = (int)(pDescriptor->channels   > 0) ? pDescriptor->channels   : MA_DEFAULT_CHANNELS;
+-    ossSampleRate = (int)(pDescriptor->sampleRate > 0) ? pDescriptor->sampleRate : MA_DEFAULT_SAMPLE_RATE;
+-
+-    result = ma_context_open_device__oss(pDevice->pContext, deviceType, pDeviceID, shareMode, &fd);
+-    if (result != MA_SUCCESS) {
+-        ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OSS] Failed to open device.");
+-        return result;
+-    }
+-
+-    /*
+-    The OSS documentation is very clear about the order we should be initializing the device's properties:
+-      1) Format
+-      2) Channels
+-      3) Sample rate.
+-    */
+-
+-    /* Format. */
+-    ossResult = ioctl(fd, SNDCTL_DSP_SETFMT, &ossFormat);
+-    if (ossResult == -1) {
+-        close(fd);
+-        ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OSS] Failed to set format.");
+-        return ma_result_from_errno(errno);
+-    }
+-
+-    /* Channels. */
+-    ossResult = ioctl(fd, SNDCTL_DSP_CHANNELS, &ossChannels);
+-    if (ossResult == -1) {
+-        close(fd);
+-        ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OSS] Failed to set channel count.");
+-        return ma_result_from_errno(errno);
+-    }
+-
+-    /* Sample Rate. */
+-    ossResult = ioctl(fd, SNDCTL_DSP_SPEED, &ossSampleRate);
+-    if (ossResult == -1) {
+-        close(fd);
+-        ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OSS] Failed to set sample rate.");
+-        return ma_result_from_errno(errno);
+-    }
+-
+-    /*
+-    Buffer.
+-
+-    The documentation says that the fragment settings should be set as soon as possible, but I'm not sure if
+-    it should be done before or after format/channels/rate.
+-
+-    OSS wants the fragment size in bytes and a power of 2. When setting, we specify the power, not the actual
+-    value.
+-    */
+-    {
+-        ma_uint32 periodSizeInFrames;
+-        ma_uint32 periodSizeInBytes;
+-        ma_uint32 ossFragmentSizePower;
+-
+-        periodSizeInFrames = ma_calculate_buffer_size_in_frames_from_descriptor(pDescriptor, (ma_uint32)ossSampleRate, pConfig->performanceProfile);
+-
+-        periodSizeInBytes = ma_round_to_power_of_2(periodSizeInFrames * ma_get_bytes_per_frame(ma_format_from_oss(ossFormat), ossChannels));
+-        if (periodSizeInBytes < 16) {
+-            periodSizeInBytes = 16;
+-        }
+-
+-        ossFragmentSizePower = 4;
+-        periodSizeInBytes >>= 4;
+-        while (periodSizeInBytes >>= 1) {
+-            ossFragmentSizePower += 1;
+-        }
+-
+-        ossFragment = (int)((pConfig->periods << 16) | ossFragmentSizePower);
+-        ossResult = ioctl(fd, SNDCTL_DSP_SETFRAGMENT, &ossFragment);
+-        if (ossResult == -1) {
+-            close(fd);
+-            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OSS] Failed to set fragment size and period count.");
+-            return ma_result_from_errno(errno);
+-        }
+-    }
+-
+-    /* Internal settings. */
+-    if (deviceType == ma_device_type_capture) {
+-        pDevice->oss.fdCapture  = fd;
+-    } else {
+-        pDevice->oss.fdPlayback = fd;
+-    }
+-
+-    pDescriptor->format             = ma_format_from_oss(ossFormat);
+-    pDescriptor->channels           = ossChannels;
+-    pDescriptor->sampleRate         = ossSampleRate;
+-    ma_channel_map_init_standard(ma_standard_channel_map_sound4, pDescriptor->channelMap, ma_countof(pDescriptor->channelMap), pDescriptor->channels);
+-    pDescriptor->periodCount        = (ma_uint32)(ossFragment >> 16);
+-    pDescriptor->periodSizeInFrames = (ma_uint32)(1 << (ossFragment & 0xFFFF)) / ma_get_bytes_per_frame(pDescriptor->format, pDescriptor->channels);
+-
+-    if (pDescriptor->format == ma_format_unknown) {
+-        ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OSS] The device's internal format is not supported by miniaudio.");
+-        return MA_FORMAT_NOT_SUPPORTED;
+-    }
+-
+-    return MA_SUCCESS;
+-}
++static ma_result ma_device_init_fd__oss(ma_device* pDevice, const ma_device_config* pConfig, ma_device_descriptor* pDescriptor, ma_device_type deviceType)
++{
++    ma_result result;
++    ma_result sizeResult;
++    int ossResult;
++    int fd;
++    const ma_device_id* pDeviceID = NULL;
++    ma_share_mode shareMode;
++    int ossFormat;
++    int ossChannels;
++    int ossSampleRate;
++    int ossFragment;
++    ma_format internalFormat;
++    ma_uint32 periodSizeInFrames;
++    ma_uint64 periodSizeInBytes;
++    ma_uint32 actualPeriodSizeInFrames;
++    audio_buf_info bufferInfo;
++
++    MA_ASSERT(pDevice != NULL);
++    MA_ASSERT(pConfig != NULL);
++    MA_ASSERT(deviceType != ma_device_type_duplex);
++
++    if (pDescriptor->channels > (ma_uint32)INT_MAX || pDescriptor->sampleRate > (ma_uint32)INT_MAX) {
++        return MA_INVALID_ARGS;
++    }
++
++    pDeviceID     = pDescriptor->pDeviceID;
++    shareMode     = pDescriptor->shareMode;
++    ossFormat     = ma_format_to_oss((pDescriptor->format != ma_format_unknown) ? pDescriptor->format : ma_format_s16); /* Use s16 by default because OSS doesn't like floating point. */
++    ossChannels   = (pDescriptor->channels   > 0) ? (int)pDescriptor->channels   : MA_DEFAULT_CHANNELS;
++    ossSampleRate = (pDescriptor->sampleRate > 0) ? (int)pDescriptor->sampleRate : MA_DEFAULT_SAMPLE_RATE;
++
++    result = ma_context_open_device__oss(pDevice->pContext, deviceType, pDeviceID, shareMode, &fd);
++    if (result != MA_SUCCESS) {
++        ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OSS] Failed to open device.");
++        return result;
++    }
++
++    /*
++    The OSS documentation is very clear about the order we should be initializing the device's properties:
++      1) Format
++      2) Channels
++      3) Sample rate.
++    */
++
++    /* Format. */
++    ossResult = ioctl(fd, SNDCTL_DSP_SETFMT, &ossFormat);
++    if (ossResult == -1) {
++        close(fd);
++        ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OSS] Failed to set format.");
++        return ma_result_from_errno(errno);
++    }
++
++    internalFormat = ma_format_from_oss(ossFormat);
++    if (internalFormat == ma_format_unknown) {
++        close(fd);
++        ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OSS] The device's internal format is not supported by miniaudio.");
++        return MA_FORMAT_NOT_SUPPORTED;
++    }
++
++    /* Channels. */
++    ossResult = ioctl(fd, SNDCTL_DSP_CHANNELS, &ossChannels);
++    if (ossResult == -1) {
++        close(fd);
++        ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OSS] Failed to set channel count.");
++        return ma_result_from_errno(errno);
++    }
++
++    /* Sample Rate. */
++    ossResult = ioctl(fd, SNDCTL_DSP_SPEED, &ossSampleRate);
++    if (ossResult == -1) {
++        close(fd);
++        ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OSS] Failed to set sample rate.");
++        return ma_result_from_errno(errno);
++    }
++
++    if (ossChannels <= 0 || ossSampleRate <= 0) {
++        close(fd);
++        return MA_INVALID_DATA;
++    }
++
++    /*
++    The SETFRAGMENT request specifies a maximum fragment count and a power-of-two
++    fragment size. Its returned argument is not the actual fragment configuration.
++    Query the real fragment size and total fragment count after setting the format.
++    */
++    periodSizeInFrames = ma_calculate_buffer_size_in_frames_from_descriptor(
++        pDescriptor,
++        (ma_uint32)ossSampleRate,
++        pConfig->performanceProfile);
++    if (periodSizeInFrames == 0) {
++        close(fd);
++        return MA_INVALID_DATA;
++    }
++
++    sizeResult = ma_get_pcm_frame_range_size_with_limits(
++        internalFormat,
++        (ma_uint32)ossChannels,
++        periodSizeInFrames,
++        16,
++        (ma_uint64)0x80000000U,
++        &periodSizeInBytes);
++    if (sizeResult != MA_SUCCESS) {
++        close(fd);
++        return sizeResult;
++    }
++
++    sizeResult = ma_get_oss_fragment_request(pConfig->periods, periodSizeInBytes, &ossFragment);
++    if (sizeResult != MA_SUCCESS) {
++        close(fd);
++        return sizeResult;
++    }
++
++    ossResult = ioctl(fd, SNDCTL_DSP_SETFRAGMENT, &ossFragment);
++    if (ossResult == -1) {
++        close(fd);
++        ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OSS] Failed to set fragment size and period count.");
++        return ma_result_from_errno(errno);
++    }
++
++    MA_ZERO_MEMORY(&bufferInfo, sizeof(bufferInfo));
++    ossResult = ioctl(
++        fd,
++        (deviceType == ma_device_type_capture) ? SNDCTL_DSP_GETISPACE : SNDCTL_DSP_GETOSPACE,
++        &bufferInfo);
++    if (ossResult == -1) {
++        close(fd);
++        ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OSS] Failed to retrieve actual fragment settings.");
++        return ma_result_from_errno(errno);
++    }
++
++    if (bufferInfo.fragsize <= 0 || bufferInfo.fragstotal <= 0) {
++        close(fd);
++        return MA_INVALID_DATA;
++    }
++
++    sizeResult = ma_get_pcm_frame_count_from_byte_count(
++        internalFormat,
++        (ma_uint32)ossChannels,
++        (ma_uint64)bufferInfo.fragsize,
++        &actualPeriodSizeInFrames);
++    if (sizeResult != MA_SUCCESS || actualPeriodSizeInFrames == 0) {
++        close(fd);
++        return (sizeResult != MA_SUCCESS) ? sizeResult : MA_INVALID_DATA;
++    }
++
++    pDescriptor->format             = internalFormat;
++    pDescriptor->channels           = (ma_uint32)ossChannels;
++    pDescriptor->sampleRate         = (ma_uint32)ossSampleRate;
++    pDescriptor->periodCount        = (ma_uint32)bufferInfo.fragstotal;
++    pDescriptor->periodSizeInFrames = actualPeriodSizeInFrames;
++    ma_channel_map_init_standard(ma_standard_channel_map_sound4, pDescriptor->channelMap, ma_countof(pDescriptor->channelMap), pDescriptor->channels);
++
++    /* Internal settings. */
++    if (deviceType == ma_device_type_capture) {
++        pDevice->oss.fdCapture  = fd;
++    } else {
++        pDevice->oss.fdPlayback = fd;
++    }
++
++    return MA_SUCCESS;
++}
+ 
+ static ma_result ma_device_init__oss(ma_device* pDevice, const ma_device_config* pConfig, ma_device_descriptor* pDescriptorPlayback, ma_device_descriptor* pDescriptorCapture)
+ {
+@@ -39103,33 +39103,53 @@
+     return MA_SUCCESS;
+ }
+ 
+-static ma_result ma_device_write__oss(ma_device* pDevice, const void* pPCMFrames, ma_uint32 frameCount, ma_uint32* pFramesWritten)
+-{
+-    int resultOSS;
+-    ma_uint32 deviceState;
+-
+-    if (pFramesWritten != NULL) {
+-        *pFramesWritten = 0;
+-    }
+-
+-    /* Don't do any processing if the device is stopped. */
+-    deviceState = ma_device_get_state(pDevice);
+-    if (deviceState != ma_device_state_started && deviceState != ma_device_state_starting) {
+-        return MA_SUCCESS;
+-    }
+-
+-    resultOSS = write(pDevice->oss.fdPlayback, pPCMFrames, frameCount * ma_get_bytes_per_frame(pDevice->playback.internalFormat, pDevice->playback.internalChannels));
+-    if (resultOSS < 0) {
+-        ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OSS] Failed to send data from the client to the device.");
+-        return ma_result_from_errno(errno);
+-    }
+-
+-    if (pFramesWritten != NULL) {
+-        *pFramesWritten = (ma_uint32)resultOSS / ma_get_bytes_per_frame(pDevice->playback.internalFormat, pDevice->playback.internalChannels);
+-    }
+-
+-    return MA_SUCCESS;
+-}
++static ma_result ma_device_write__oss(ma_device* pDevice, const void* pPCMFrames, ma_uint32 frameCount, ma_uint32* pFramesWritten)
++{
++    ssize_t resultOSS;
++    ma_uint32 deviceState;
++    ma_uint64 sizeInBytes;
++    ma_result sizeResult;
++
++    if (pFramesWritten != NULL) {
++        *pFramesWritten = 0;
++    }
++
++    /* Don't do any processing if the device is stopped. */
++    deviceState = ma_device_get_state(pDevice);
++    if (deviceState != ma_device_state_started && deviceState != ma_device_state_starting) {
++        return MA_SUCCESS;
++    }
++
++    sizeResult = ma_get_pcm_frame_range_size_with_limits(
++        pDevice->playback.internalFormat,
++        pDevice->playback.internalChannels,
++        frameCount,
++        0,
++        MA_SSIZE_MAX,
++        &sizeInBytes);
++    if (sizeResult != MA_SUCCESS) {
++        return sizeResult;
++    }
++
++    resultOSS = write(pDevice->oss.fdPlayback, pPCMFrames, (size_t)sizeInBytes);
++    if (resultOSS < 0) {
++        ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OSS] Failed to send data from the client to the device.");
++        return ma_result_from_errno(errno);
++    }
++
++    if (pFramesWritten != NULL) {
++        sizeResult = ma_get_pcm_frame_count_from_byte_count(
++            pDevice->playback.internalFormat,
++            pDevice->playback.internalChannels,
++            (ma_uint64)resultOSS,
++            pFramesWritten);
++        if (sizeResult != MA_SUCCESS) {
++            return sizeResult;
++        }
++    }
++
++    return MA_SUCCESS;
++}
+ 
+ static ma_result ma_device_read__oss(ma_device* pDevice, void* pPCMFrames, ma_uint32 frameCount, ma_uint32* pFramesRead)
+ {
+@@ -39131,33 +39131,53 @@
+     return MA_SUCCESS;
+ }
+ 
+-static ma_result ma_device_read__oss(ma_device* pDevice, void* pPCMFrames, ma_uint32 frameCount, ma_uint32* pFramesRead)
+-{
+-    int resultOSS;
+-    ma_uint32 deviceState;
+-
+-    if (pFramesRead != NULL) {
+-        *pFramesRead = 0;
+-    }
+-
+-    /* Don't do any processing if the device is stopped. */
+-    deviceState = ma_device_get_state(pDevice);
+-    if (deviceState != ma_device_state_started && deviceState != ma_device_state_starting) {
+-        return MA_SUCCESS;
+-    }
+-
+-    resultOSS = read(pDevice->oss.fdCapture, pPCMFrames, frameCount * ma_get_bytes_per_frame(pDevice->capture.internalFormat, pDevice->capture.internalChannels));
+-    if (resultOSS < 0) {
+-        ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OSS] Failed to read data from the device to be sent to the client.");
+-        return ma_result_from_errno(errno);
+-    }
+-
+-    if (pFramesRead != NULL) {
+-        *pFramesRead = (ma_uint32)resultOSS / ma_get_bytes_per_frame(pDevice->capture.internalFormat, pDevice->capture.internalChannels);
+-    }
+-
+-    return MA_SUCCESS;
+-}
++static ma_result ma_device_read__oss(ma_device* pDevice, void* pPCMFrames, ma_uint32 frameCount, ma_uint32* pFramesRead)
++{
++    ssize_t resultOSS;
++    ma_uint32 deviceState;
++    ma_uint64 sizeInBytes;
++    ma_result sizeResult;
++
++    if (pFramesRead != NULL) {
++        *pFramesRead = 0;
++    }
++
++    /* Don't do any processing if the device is stopped. */
++    deviceState = ma_device_get_state(pDevice);
++    if (deviceState != ma_device_state_started && deviceState != ma_device_state_starting) {
++        return MA_SUCCESS;
++    }
++
++    sizeResult = ma_get_pcm_frame_range_size_with_limits(
++        pDevice->capture.internalFormat,
++        pDevice->capture.internalChannels,
++        frameCount,
++        0,
++        MA_SSIZE_MAX,
++        &sizeInBytes);
++    if (sizeResult != MA_SUCCESS) {
++        return sizeResult;
++    }
++
++    resultOSS = read(pDevice->oss.fdCapture, pPCMFrames, (size_t)sizeInBytes);
++    if (resultOSS < 0) {
++        ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OSS] Failed to read data from the device to be sent to the client.");
++        return ma_result_from_errno(errno);
++    }
++
++    if (pFramesRead != NULL) {
++        sizeResult = ma_get_pcm_frame_count_from_byte_count(
++            pDevice->capture.internalFormat,
++            pDevice->capture.internalChannels,
++            (ma_uint64)resultOSS,
++            pFramesRead);
++        if (sizeResult != MA_SUCCESS) {
++            return sizeResult;
++        }
++    }
++
++    return MA_SUCCESS;
++}
+ 
+ static ma_result ma_context_uninit__oss(ma_context* pContext)
+ {
