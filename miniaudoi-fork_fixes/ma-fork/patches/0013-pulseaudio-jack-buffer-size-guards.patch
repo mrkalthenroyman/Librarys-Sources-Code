@@ -1,0 +1,266 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -31806,12 +31806,39 @@
+ static ma_pa_buffer_attr ma_device__pa_buffer_attr_new(ma_uint32 periodSizeInFrames, ma_uint32 periods, const ma_pa_sample_spec* ss)
+ {
+     ma_pa_buffer_attr attr;
+-    attr.maxlength = periodSizeInFrames * periods * ma_get_bytes_per_frame(ma_format_from_pulse(ss->format), ss->channels);
+-    attr.tlength   = attr.maxlength / periods;
+-    attr.prebuf    = (ma_uint32)-1;
+-    attr.minreq    = (ma_uint32)-1;
+-    attr.fragsize  = attr.maxlength / periods;
++    ma_uint64 periodSizeInBytes;
++    ma_uint64 bufferSizeInBytes;
++    ma_result result;
+ 
++    attr.prebuf = (ma_uint32)-1;
++    attr.minreq = (ma_uint32)-1;
++
++    /*
++    PulseAudio buffer attributes use uint32_t fields. UINT32_MAX means "let the server choose a
++    suitable default", so use that sentinel instead of truncating an unrepresentable size.
++    */
++    if (ss == NULL || periods == 0 || periodSizeInFrames == 0) {
++        attr.maxlength = (ma_uint32)-1;
++        attr.tlength   = (ma_uint32)-1;
++        attr.fragsize  = (ma_uint32)-1;
++        return attr;
++    }
++
++    result = ma_get_pcm_frame_range_size(ma_format_from_pulse(ss->format), ss->channels, periodSizeInFrames, &periodSizeInBytes);
++    if (result != MA_SUCCESS ||
++        !ma_uint64_mul_checked(periodSizeInBytes, (ma_uint64)periods, &bufferSizeInBytes) ||
++        periodSizeInBytes >= (ma_uint64)(ma_uint32)-1 ||
++        bufferSizeInBytes >= (ma_uint64)(ma_uint32)-1) {
++        attr.maxlength = (ma_uint32)-1;
++        attr.tlength   = (ma_uint32)-1;
++        attr.fragsize  = (ma_uint32)-1;
++        return attr;
++    }
++
++    attr.maxlength = (ma_uint32)bufferSizeInBytes;
++    attr.tlength   = (ma_uint32)periodSizeInBytes;
++    attr.fragsize  = (ma_uint32)periodSizeInBytes;
++
+     return attr;
+ }
+ 
+@@ -31837,7 +31864,7 @@
+ static void ma_device_on_read__pulse(ma_pa_stream* pStream, size_t byteCount, void* pUserData)
+ {
+     ma_device* pDevice = (ma_device*)pUserData;
+-    ma_uint32 bpf;
++    ma_uint64 bpf;
+     ma_uint32 deviceState;
+     ma_uint64 frameCount;
+     ma_uint64 framesProcessed;
+@@ -31854,7 +31881,9 @@
+     }
+ 
+     bpf = ma_get_bytes_per_frame(pDevice->capture.internalFormat, pDevice->capture.internalChannels);
+-    MA_ASSERT(bpf > 0);
++    if (bpf == 0) {
++        return;
++    }
+ 
+     frameCount = byteCount / bpf;
+     framesProcessed = 0;
+@@ -31897,14 +31926,16 @@
+     ma_result result = MA_SUCCESS;
+     ma_uint64 framesProcessed = 0;
+     size_t bytesMapped;
+-    ma_uint32 bpf;
++    ma_uint64 bpf;
+     ma_uint32 deviceState;
+ 
+     MA_ASSERT(pDevice != NULL);
+     MA_ASSERT(pStream != NULL);
+ 
+     bpf = ma_get_bytes_per_frame(pDevice->playback.internalFormat, pDevice->playback.internalChannels);
+-    MA_ASSERT(bpf > 0);
++    if (bpf == 0) {
++        return MA_INVALID_ARGS;
++    }
+ 
+     deviceState = ma_device_get_state(pDevice);
+ 
+@@ -31955,7 +31986,7 @@
+ static void ma_device_on_write__pulse(ma_pa_stream* pStream, size_t byteCount, void* pUserData)
+ {
+     ma_device* pDevice = (ma_device*)pUserData;
+-    ma_uint32 bpf;
++    ma_uint64 bpf;
+     ma_uint64 frameCount;
+     ma_uint64 framesProcessed;
+     ma_uint32 deviceState;
+@@ -31973,7 +32004,9 @@
+     }
+ 
+     bpf = ma_get_bytes_per_frame(pDevice->playback.internalFormat, pDevice->playback.internalChannels);
+-    MA_ASSERT(bpf > 0);
++    if (bpf == 0) {
++        return;
++    }
+ 
+     frameCount = byteCount / bpf;
+     framesProcessed = 0;
+@@ -33127,6 +33160,42 @@
+     return MA_SUCCESS;
+ }
+ 
++static ma_result ma_jack_get_pcm_buffer_size(ma_jack_nframes_t frameCount, ma_format format, ma_uint32 channels, size_t* pSizeInBytes)
++{
++    ma_uint64 sizeInBytes;
++    ma_result result;
++
++    if (pSizeInBytes == NULL || frameCount == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    result = ma_get_pcm_frame_range_size(format, channels, (ma_uint64)frameCount, &sizeInBytes);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    *pSizeInBytes = (size_t)sizeInBytes;
++    return MA_SUCCESS;
++}
++
++static ma_result ma_jack_get_port_array_size(ma_uint32 portCount, size_t elementSize, size_t* pSizeInBytes)
++{
++    ma_uint64 sizeInBytes;
++
++    if (pSizeInBytes == NULL || portCount == 0 || elementSize == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (!ma_uint64_mul_checked((ma_uint64)portCount, (ma_uint64)elementSize, &sizeInBytes) ||
++        sizeInBytes > (ma_uint64)MA_SIZE_MAX) {
++        return MA_TOO_BIG;
++    }
++
++    *pSizeInBytes = (size_t)sizeInBytes;
++    return MA_SUCCESS;
++}
++
++
+ static void ma_device__jack_shutdown_callback(void* pUserData)
+ {
+     /* JACK died. Stop the device. */
+@@ -33139,11 +33208,17 @@
+ static int ma_device__jack_buffer_size_callback(ma_jack_nframes_t frameCount, void* pUserData)
+ {
+     ma_device* pDevice = (ma_device*)pUserData;
++    size_t newBufferSize;
++    ma_result result;
+     MA_ASSERT(pDevice != NULL);
+ 
+     if (pDevice->type == ma_device_type_capture || pDevice->type == ma_device_type_duplex) {
+-        size_t newBufferSize = frameCount * (pDevice->capture.internalChannels * ma_get_bytes_per_sample(pDevice->capture.internalFormat));
+-        float* pNewBuffer = (float*)ma_calloc(newBufferSize, &pDevice->pContext->allocationCallbacks);
++        float* pNewBuffer;
++        result = ma_jack_get_pcm_buffer_size(frameCount, pDevice->capture.internalFormat, pDevice->capture.internalChannels, &newBufferSize);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++        pNewBuffer = (float*)ma_calloc(newBufferSize, &pDevice->pContext->allocationCallbacks);
+         if (pNewBuffer == NULL) {
+             return MA_OUT_OF_MEMORY;
+         }
+@@ -33155,8 +33230,12 @@
+     }
+ 
+     if (pDevice->type == ma_device_type_playback || pDevice->type == ma_device_type_duplex) {
+-        size_t newBufferSize = frameCount * (pDevice->playback.internalChannels * ma_get_bytes_per_sample(pDevice->playback.internalFormat));
+-        float* pNewBuffer = (float*)ma_calloc(newBufferSize, &pDevice->pContext->allocationCallbacks);
++        float* pNewBuffer;
++        result = ma_jack_get_pcm_buffer_size(frameCount, pDevice->playback.internalFormat, pDevice->playback.internalChannels, &newBufferSize);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++        pNewBuffer = (float*)ma_calloc(newBufferSize, &pDevice->pContext->allocationCallbacks);
+         if (pNewBuffer == NULL) {
+             return MA_OUT_OF_MEMORY;
+         }
+@@ -33276,6 +33355,7 @@
+     if (pConfig->deviceType == ma_device_type_capture || pConfig->deviceType == ma_device_type_duplex) {
+         ma_uint32 iPort;
+         const char** ppPorts;
++        size_t portArraySize;
+ 
+         pDescriptorCapture->format     = ma_format_f32;
+         pDescriptorCapture->channels   = 0;
+@@ -33293,7 +33373,14 @@
+             pDescriptorCapture->channels += 1;
+         }
+ 
+-        pDevice->jack.ppPortsCapture = (ma_ptr*)ma_malloc(sizeof(*pDevice->jack.ppPortsCapture) * pDescriptorCapture->channels, &pDevice->pContext->allocationCallbacks);
++        result = ma_jack_get_port_array_size(pDescriptorCapture->channels, sizeof(*pDevice->jack.ppPortsCapture), &portArraySize);
++        if (result != MA_SUCCESS) {
++            ((ma_jack_free_proc)pDevice->pContext->jack.jack_free)((void*)ppPorts);
++            ma_device_uninit__jack(pDevice);
++            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[JACK] Capture port array size is not representable.");
++            return result;
++        }
++        pDevice->jack.ppPortsCapture = (ma_ptr*)ma_malloc(portArraySize, &pDevice->pContext->allocationCallbacks);
+         if (pDevice->jack.ppPortsCapture == NULL) {
+             return MA_OUT_OF_MEMORY;
+         }
+@@ -33317,7 +33404,15 @@
+         pDescriptorCapture->periodSizeInFrames = periodSizeInFrames;
+         pDescriptorCapture->periodCount        = 1; /* There's no notion of a period in JACK. Just set to 1. */
+ 
+-        pDevice->jack.pIntermediaryBufferCapture = (float*)ma_calloc(pDescriptorCapture->periodSizeInFrames * ma_get_bytes_per_frame(pDescriptorCapture->format, pDescriptorCapture->channels), &pDevice->pContext->allocationCallbacks);
++        {
++            size_t bufferSizeInBytes;
++            result = ma_jack_get_pcm_buffer_size((ma_jack_nframes_t)pDescriptorCapture->periodSizeInFrames, pDescriptorCapture->format, pDescriptorCapture->channels, &bufferSizeInBytes);
++            if (result != MA_SUCCESS) {
++                ma_device_uninit__jack(pDevice);
++                return result;
++            }
++            pDevice->jack.pIntermediaryBufferCapture = (float*)ma_calloc(bufferSizeInBytes, &pDevice->pContext->allocationCallbacks);
++        }
+         if (pDevice->jack.pIntermediaryBufferCapture == NULL) {
+             ma_device_uninit__jack(pDevice);
+             return MA_OUT_OF_MEMORY;
+@@ -33327,6 +33422,7 @@
+     if (pConfig->deviceType == ma_device_type_playback || pConfig->deviceType == ma_device_type_duplex) {
+         ma_uint32 iPort;
+         const char** ppPorts;
++        size_t portArraySize;
+ 
+         pDescriptorPlayback->format     = ma_format_f32;
+         pDescriptorPlayback->channels   = 0;
+@@ -33344,7 +33440,14 @@
+             pDescriptorPlayback->channels += 1;
+         }
+ 
+-        pDevice->jack.ppPortsPlayback = (ma_ptr*)ma_malloc(sizeof(*pDevice->jack.ppPortsPlayback) * pDescriptorPlayback->channels, &pDevice->pContext->allocationCallbacks);
++        result = ma_jack_get_port_array_size(pDescriptorPlayback->channels, sizeof(*pDevice->jack.ppPortsPlayback), &portArraySize);
++        if (result != MA_SUCCESS) {
++            ((ma_jack_free_proc)pDevice->pContext->jack.jack_free)((void*)ppPorts);
++            ma_device_uninit__jack(pDevice);
++            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[JACK] Playback port array size is not representable.");
++            return result;
++        }
++        pDevice->jack.ppPortsPlayback = (ma_ptr*)ma_malloc(portArraySize, &pDevice->pContext->allocationCallbacks);
+         if (pDevice->jack.ppPortsPlayback == NULL) {
+             ma_free(pDevice->jack.ppPortsCapture, &pDevice->pContext->allocationCallbacks);
+             return MA_OUT_OF_MEMORY;
+@@ -33369,7 +33472,15 @@
+         pDescriptorPlayback->periodSizeInFrames = periodSizeInFrames;
+         pDescriptorPlayback->periodCount        = 1;   /* There's no notion of a period in JACK. Just set to 1. */
+ 
+-        pDevice->jack.pIntermediaryBufferPlayback = (float*)ma_calloc(pDescriptorPlayback->periodSizeInFrames * ma_get_bytes_per_frame(pDescriptorPlayback->format, pDescriptorPlayback->channels), &pDevice->pContext->allocationCallbacks);
++        {
++            size_t bufferSizeInBytes;
++            result = ma_jack_get_pcm_buffer_size((ma_jack_nframes_t)pDescriptorPlayback->periodSizeInFrames, pDescriptorPlayback->format, pDescriptorPlayback->channels, &bufferSizeInBytes);
++            if (result != MA_SUCCESS) {
++                ma_device_uninit__jack(pDevice);
++                return result;
++            }
++            pDevice->jack.pIntermediaryBufferPlayback = (float*)ma_calloc(bufferSizeInBytes, &pDevice->pContext->allocationCallbacks);
++        }
+         if (pDevice->jack.pIntermediaryBufferPlayback == NULL) {
+             ma_device_uninit__jack(pDevice);
+             return MA_OUT_OF_MEMORY;
