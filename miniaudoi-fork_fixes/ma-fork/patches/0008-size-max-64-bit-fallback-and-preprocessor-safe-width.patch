@@ -20,7 +20,7 @@
 +#else
 +    #define MA_SIZE_MAX_IS_64BIT 0
 +#endif
-@@ -13473,3 +13482,3 @@
+@@ -13473,4 +13482,4 @@
  static MA_INLINE void ma_copy_memory_64(void* dst, const void* src, ma_uint64 sizeInBytes)
  {
 -#if MA_SIZE_MAX > 0xFFFFFFFF
