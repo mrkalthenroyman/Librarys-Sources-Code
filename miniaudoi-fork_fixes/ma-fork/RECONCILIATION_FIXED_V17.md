@@ -27,14 +27,14 @@ The correct comparison target is the generated ma-fork header (upstream + patche
 | 0006 duplex unproduced-output silence | 6a18b9685fc865bcf7eb07dfdacdf81a2ec14689 | Exact tail-silence block is already present in the REPAIR-014 implementation inspected in fixed_v12 and carried forward by the repair log; retain 0006 as the current ma-fork baseline, but do not import that same block again with REPAIR-014. |
 | 0007 f32-to-integer NaN/large-value handling | a3b24c2aa5863df7f6182e3a32f30e0c22d311e3 | Core shared PCM f32-to-integer conversion paths overlap REPAIR-008 and should not be duplicated; retain the distinct private dr_mp3 SIMD conversion hunk when REPAIR-008 is ported. |
 | 0008 MA_SIZE_MAX 64-bit fallback | 7b4388882e282d1885f116169170dbaade2da72c | Port of REPAIR-001; full-header validation passed on Ubuntu 24.04 x86_64/GCC for normal and `MA_NO_STDINT`. |
-| 0009 PCM RB checked frame-to-byte conversion | bd4c315ceb025acdd1320fcfdf8b98dc6052c5cc | Port of REPAIR-002; includes checked `size_t` multiplication for six PCM RB APIs plus generic commit boundary guards required to preserve fixed_v17 semantics. Full-header CI is pending. |
+| 0009 PCM RB checked frame-to-byte conversion | 38da44ef2d4d2afa393272effbedf906788cfbc7 | Port of REPAIR-002; includes checked `size_t` multiplication for six PCM RB APIs plus generic commit boundary guards required to preserve fixed_v17 semantics. Full-header CI is pending. |
 
 ## Preliminary REPAIR mapping
 
 | fixed_v17 repair | ma-fork status | Next action |
 |---|---|---|
 | REPAIR-001 MA_SIZE_MAX portability | Not present in patches 0001-0007; upstream fallback remains 32-bit if SIZE_MAX is unavailable | Ported as patch 0008 on this reconciliation branch. It preserves the 64-bit `size_t` fallback and makes both preprocessor width tests cast-free. Full generated-header `make size-max` passed on 64-bit Ubuntu 24.04/GCC in normal and `MA_NO_STDINT` configurations. |
-| REPAIR-002 PCM ring-buffer frame/byte arithmetic | Ported as patch 0009; full-header CI pending | `ma_pcm_rb_get_size_in_bytes()` checks BPF/size_t conversion/multiplication; all six frame-based APIs use it. Two generic `ma_rb_commit_*` guards are included to prevent a checked >4 GiB byte value from wrapping after it reaches the generic layer. REPAIR-003 BPF-width and `ma_pcm_rb_init_ex()` changes remain separate. |
+| REPAIR-002 PCM ring-buffer frame/byte arithmetic | Ported as patch 0009; full-header CI pending | `ma_pcm_rb_get_size_in_bytes()` checks BPF/size_t conversion/multiplication; all six frame-based APIs use it. Two generic `ma_rb_commit_*` guards and the missing `ma_rb_seek_write()` offset bound are included to prevent checked oversized byte counts from wrapping or being reduced inside the generic layer. REPAIR-003 BPF-width and `ma_pcm_rb_init_ex()` changes remain separate. |
 | REPAIR-003 BPF width and dynamic channel counts | No equivalent identified | Port candidate; preserve the dynamic-channel contract. |
 | REPAIR-004 widened frame size and PCM range guards | No equivalent identified | Port candidate; inspect backend-specific overlap with 0001/0006. |
 | REPAIR-005 checked heap layouts and Pink Noise alignment | No equivalent identified | Port candidate; retain checked-layout helpers and their dependent changes together. |
@@ -205,11 +205,12 @@ Focused regression:
 - It verifies the helper's normal 64-byte calculation and, on 64-bit size_t, the exact `0x100000040` (4 GiB + 64) byte result for `0x20000008` frames.
 - It exercises normal acquire/commit/read data parity, all six wrapper overflow paths, unchanged state on rejected operations, representable oversized acquire clamping, the generic commit bounds and the missing-size-pointer guard.
 - Make target `pcm-rb-overflow` builds and runs the complete implementation in default and `MA_NO_STDINT` configurations with AddressSanitizer, UndefinedBehaviorSanitizer and float-cast-overflow instrumentation. Leak detection is disabled in this target, consistent with the existing size-max target.
-- The current GitHub Actions workflow now runs `make size-max pcm-rb-overflow CC=gcc` after applying all patches 0001-0009 to the verified upstream snapshot.
+- The current GitHub Actions workflow now runs `make size-max pcm-rb-overflow CC=gcc` after applying all patches 0001-0009 to the verified upstream snapshot. The first regression pass caught the missing generic seek-write bound; that guard is now present in the updated patch blob above, and a fresh full-header CI run is in progress.
 
 Validation state at this log update:
-- The GitHub Actions run triggered by the patch commit completed successfully using the pre-existing full-header workflow. It confirms the 0001-0009 patch sequence applies and the existing `size-max` test passes, but it did not yet invoke the new `pcm-rb-overflow` test.
-- Three newer Actions runs for the Makefile, workflow and README commits were in progress when this entry was written. The updated workflow run will provide the authoritative full-header test result for `pcm-rb-overflow`.
+- The GitHub Actions run triggered by the original patch commit completed successfully using the pre-existing workflow. It confirms patches 0001-0009 apply and `size-max` passes, but it did not invoke `pcm-rb-overflow`.
+- The first updated full-header run applied all patches and passed both `size-max` configurations, then failed at the exact `seek_write` oversized-count check. This exposed a missing upstream generic bound, not a failure in the checked frame-to-byte helper.
+- The patch was updated to preserve the source's `ma_rb_seek_write()` offset guard. A new workflow run for the updated patch is in progress; its result is authoritative for acceptance.
 - No 32-bit runtime result is claimed. The current CI target is Ubuntu 24.04 x86_64.
 - No native Windows, Apple, Android or ARM backend/device test is claimed.
 - No Audio Engine integration test is claimed; the agreed 1.0v deferral remains.
