@@ -24,8 +24,8 @@ The correct comparison target is the generated ma-fork header (upstream + patche
 | 0003 Linux native semaphore | 884b16abd2830123338a9e8b52dd479f3ad68950 | Additive Linux real-time optimization. Not part of fixed_v17 repairs; keep separate pending strict storage/ABI/alignment review. |
 | 0004 Resampler ratio precision | 69d94c96068cd5e8617ad5881ee8cb057278e7a8 | Directly overlaps REPAIR-018. Both raise ma_resampler ratio precision to 1e-6; fixed_v17 uses the shared checked conversion helper from its earlier DSP repair. |
 | 0005 public device notifications | 516732264e1fde11f52b11f53e5fa94e50d74815 | Additive API needed by the Soft Driver/custom callback backend. Not a duplicate repair; preserve as an opt-in extension dependency. |
-| 0006 duplex unproduced-output silence | 6a18b9685fc865bcf7eb07dfdacdf81a2ec14689 | Behavior is already present in fixed_v17's duplex playback helper; verify exact semantics during generated-header comparison before considering replacement/removal. |
-| 0007 f32-to-integer NaN/large-value handling | a3b24c2aa5863df7f6182e3a32f30e0c22d311e3 | Directly overlaps REPAIR-008. fixed_v17 uses a shared scalar sanitizer and clips SIMD lanes before scaling; compare every conversion path and architecture before choosing a canonical implementation. |
+| 0006 duplex unproduced-output silence | 6a18b9685fc865bcf7eb07dfdacdf81a2ec14689 | Exact tail-silence block is already present in the REPAIR-014 implementation inspected in fixed_v12 and carried forward by the repair log; retain 0006 as the current ma-fork baseline, but do not import that same block again with REPAIR-014. |
+| 0007 f32-to-integer NaN/large-value handling | a3b24c2aa5863df7f6182e3a32f30e0c22d311e3 | Core shared PCM f32-to-integer conversion paths overlap REPAIR-008 and should not be duplicated; retain the distinct private dr_mp3 SIMD conversion hunk when REPAIR-008 is ported. |
 
 ## Preliminary REPAIR mapping
 
@@ -36,20 +36,20 @@ The correct comparison target is the generated ma-fork header (upstream + patche
 | REPAIR-003 BPF width and dynamic channel counts | No equivalent identified | Port candidate; preserve the dynamic-channel contract. |
 | REPAIR-004 widened frame size and PCM range guards | No equivalent identified | Port candidate; inspect backend-specific overlap with 0001/0006. |
 | REPAIR-005 checked heap layouts and Pink Noise alignment | No equivalent identified | Port candidate; retain checked-layout helpers and their dependent changes together. |
-| REPAIR-006 heap-backed lifecycle safety | Partial topical overlap with 0001 Resource Manager/Engine changes, but not yet shown to be the same functions | Compare per function; port only non-overlapping fixes. |
+| REPAIR-006 heap-backed lifecycle safety | No same-function overlap found with 0001 | Keep the slot allocator, job queue, object failure-cleanup and custom-resampler teardown changes; 0001 Resource Manager page-job ordering and Engine cleanup are separate layers. |
 | REPAIR-007 DSP numerical parameter validation | No equivalent identified | Port candidate; includes shared finite/range helpers used by REPAIR-018. |
-| REPAIR-008 defined PCM arithmetic and conversion safety | Overlaps 0007 | Compare scalar, SSE2, NEON and reference paths; retain one canonical implementation, not both. |
+| REPAIR-008 defined PCM arithmetic and conversion safety | Partial direct overlap with 0007 | Use REPAIR-008's shared PCM sanitizer and range/volume/arithmetic fixes as canonical core implementation; retain only 0007's distinct dr_mp3 private conversion hunk. |
 | REPAIR-009 typed PCM conversion/interleave APIs | No equivalent identified | Port candidate. |
 | REPAIR-010 pointer offsets, generic buffers and PCM ring buffer | No equivalent identified | Port candidate; cross-check REPAIR-002/004 helper dependencies. |
-| REPAIR-011 data source/decoder/resampler counts and ranges | Potential topical overlap with 0001 decoder/resampler changes | Compare callbacks, seek paths and actual modified functions; do not assume same fix. |
-| REPAIR-012 custom resampler counts and stale cache invalidation | Potential topical overlap with 0001 seek/resampler reset, likely different call sites | Inspect exact state transitions and merge compatible logic. |
+| REPAIR-011 data source/decoder/resampler counts and ranges | No same-function overlap found with 0001 | Keep Data Source relative-range, callback-count, resampler arithmetic and Decoder cursor guards; 0001's ma_sound seek reset and VFS-init cleanup act on different paths. |
+| REPAIR-012 custom resampler counts and stale cache invalidation | No same-function overlap found with 0001 | Keep custom callback count validation and Decoder cache/logical-seek state; 0001's ma_sound processing-cache/resampler reset is a separate sound-node path. |
 | REPAIR-013 partial converter progress/error propagation | No equivalent identified | Port candidate. |
-| REPAIR-014 device fixed-size buffers/backend error handling | Potential topical overlap with 0001 WASAPI and 0006 duplex silence | Compare by backend function and preserve the stronger validated guard. |
-| REPAIR-015 decoder intermediary/cache safety | Potential topical overlap with 0001 Decoder VFS cleanup | Compare heap-cache and stack-intermediary paths separately from VFS handle ownership. |
+| REPAIR-014 device fixed-size buffers/backend error handling | Partial exact overlap with 0006; 0001 backend-specific changes are additive | Its duplex playback tail-silence block matches 0006 exactly; avoid duplication. Keep REPAIR-014's additional early-return silence, cache/count/capacity guards and backend error propagation, while retaining separate WASAPI/AAudio fixes from 0001. |
+| REPAIR-015 decoder intermediary/cache safety | No same-function overlap found with 0001 | Keep partial-progress/error/drain and stack-buffer guards; 0001's VFS handle cleanup concerns Decoder initialization ownership, not read-time cache progression. |
 | REPAIR-016 DSP filter ranges and WAV Encoder callback errors | 0001 contains dr_wav parser updates, not necessarily the public WAV Encoder adapter | Keep the encoder callback repair unless exact same writer/adapter logic is found. |
-| REPAIR-017 waveform and FLAC/MP3/Vorbis wrapper budgets | 0001/0002 touch embedded codec internals; wrapper guards are a separate layer | Preserve wrapper protections; compare codec-internal hunks when the complete matching source is present. |
-| REPAIR-018 Resampler ratio precision | Already represented by 0004 | Reconcile implementation quality; no duplicate patch. |
-| REPAIR-019 custom Decoder success status | Already represented by 0001 in the three relevant paths | No duplicate patch; keep the existing ma-fork fix and regression test. |
+| REPAIR-017 waveform and FLAC/MP3/Vorbis wrapper budgets | Wrapper layer is separate from 0001/0002 embedded codec internals | Preserve Waveform and codec-wrapper validation; keep compatible private codec hardening from 0001/0002, then validate with exact codec revisions and real-media tests. |
+| REPAIR-018 Resampler ratio precision | Direct same-API overlap with 0004 | Both raise generic resampler ratio precision to 1e-6; REPAIR-007's shared `ma_rate_ratio_to_uint32()` helper is stronger than 0004's local upper-bound-only guard. Refactor the generated ma-fork implementation to call the shared helper; do not add a second ratio conversion path. |
+| REPAIR-019 custom Decoder success status | Exact same three checks are fixed by 0001 | No duplicate patch; retain 0001's conditional error handling and close-on-real-failure behavior. |
 
 ## Rules for the merge
 
@@ -64,8 +64,10 @@ The correct comparison target is the generated ma-fork header (upstream + patche
 
 ## Immediate next steps
 
-- Finish exact overlap review for REPAIR-006, 008, 011, 012, 014, 015 and 017.
-- Patch 0008 (REPAIR-001) is present and its full generated-header `make size-max` validation has passed. Continue with exact overlap review for REPAIR-006, 008, 011, 012, 014, 015 and 017 before choosing the next import.
+- The requested overlap pass for REPAIR-006, 008, 011, 012, 014, 015 and 017 is complete; see the dated audit section below.
+- Keep patches 0001-0007 in place for now. When REPAIR-014 is eventually ported, do not duplicate the tail-silence hunk already supplied by 0006. When REPAIR-008 is ported, retain its shared PCM sanitizer and the non-overlapping fixes while avoiding duplicate core conversion code from 0007.
+- Reconcile REPAIR-018 with patch 0004 by replacing its local ratio conversion guards with the shared checked `ma_rate_ratio_to_uint32()` helper from REPAIR-007; no separate second helper should be introduced.
+- After recording this audit, resume the earliest unrepresented repair in order: REPAIR-002. Do not skip ahead to a later repair merely because an overlap review has completed.
 
 
 ## REPAIR-001 import status (patch 0008)
@@ -119,3 +121,49 @@ complete generated header.
 - Not covered: 32-bit targets, Windows/macOS/iOS/Android, ARM/NEON, native audio backends, full `make check`, real hardware, and Audio Engine integration.
 
 Decision: REPAIR-001 is accepted into the reconciliation branch as patch 0008 for the verified 64-bit target. Keep the upstream file untouched and retain the platform/test caveats above.
+
+
+
+## Fixed_v17 overlap audit — 2026-12-26
+
+This pass resolves the requested overlap questions at function/behavior level. Evidence was separated deliberately:
+- The ma-fork patch contents were fetched from the active reconciliation branch and reviewed directly (patch blobs listed above).
+- The available source artifact was reconstructed as fixed_v12 from the original S1-S45 source plus its recorded cumulative diff. Its SHA-256 is `77d18b472dd0cf1726afd3231a3bdbff5e8caa2867596e00aa199f7af5032803`.
+- The exact fixed_v17 source file itself was not retrievable from the Library in this session. The fixed_v17 repair log identifies the sequential changes from fixed_v12 through fixed_v17. Conclusions about paths not altered by later repair entries are therefore based on fixed_v12 source plus the repair log, not a fresh byte-for-byte comparison of the fixed_v17 file. This is not being represented as a full generated-header/source diff.
+
+### Findings and merge decisions
+
+1. **REPAIR-006 vs patch 0001 — complementary, not duplicate.**
+   REPAIR-006 changes specific heap-backed lifecycle APIs and objects: slot allocator/job queue teardown, job queue initialization failure handling, child-object cleanup after failed preallocated initialization, custom resampler onUninit idempotence, and channel-converter custom-weight validation. Patch 0001's Resource Manager hunk introduces synchronized page-job posting/execution-order handling; its Engine initialization and ma_sound changes are separate call paths. Keep both sets. Do not treat the Resource Manager job-order patch as a replacement for job-queue/slot-allocator cleanup.
+
+2. **REPAIR-008 vs patch 0007 — shared core behavior, plus one distinct codec hunk.**
+   REPAIR-008 introduces the shared PCM-specific float sanitizer `ma_clip_f32_for_pcm_conversion()`, which maps NaN to zero and bounds infinities/out-of-range values before scalar conversion. Its inspected SSE2 and NEON paths also sanitize unordered values and clamp before integer conversion. This covers the shared public PCM conversion behavior addressed by the core hunks of 0007. REPAIR-008 additionally addresses signed-shift UB, fixed-point gain overflow, U8 silence-midpoint semantics, S24 sign extension and checked sample/frame byte ranges; these are not supplied by 0007. Patch 0007 also contains a separate private dr_mp3 float-to-S16/SIMD hunk; that code is outside the shared PCM wrapper and must be preserved as a distinct codec-level improvement. Decision: one shared PCM sanitizer in the core; preserve REPAIR-008's other arithmetic/range fixes and retain the private dr_mp3 hunk from 0007.
+
+3. **REPAIR-011 vs patch 0001 — separate paths.**
+   REPAIR-011 addresses Data Source callback count contracts, range-relative seek and loop invariants, linear/generic resampler frame-count arithmetic, Decoder cursor/range checks and seconds/frame representability. Patch 0001's sound seek change resets a sound node's processing cache and resampler after successful seek; its Decoder VFS changes address initialization status/file ownership. These are not replacements for the REPAIR-011 read/range/count guards. Keep both.
+
+4. **REPAIR-012 vs patch 0001 — separate cache owners.**
+   REPAIR-012 validates custom-resampler callback counts and repairs Decoder logical-cursor, input-cache invalidation, read-ahead seek decisions and cache bounds. Patch 0001 resets `ma_sound` processing cache and its engine-node resampler after a successful sound seek. The similar cache-reset intent belongs to a different object/pipeline. Keep both; do not transplant sound-node reset logic in place of Decoder cache invariants.
+
+5. **REPAIR-014 vs patch 0006 — exact tail-block duplication; rest is additive.**
+   The tail of `ma_device__handle_duplex_callback_playback()` in the available fixed_v12 source contains the same `totalFramesReadOut < frameCount` silence operation as patch 0006. REPAIR-014 also adds earlier invalid-state/cache/range early-return silence paths, converter/callback count checks, stack-capacity validation and backend-error propagation. Decision: when porting REPAIR-014, keep the behavior once and omit its duplicate tail hunk; preserve its additional guards. Patch 0001's WASAPI/AAudio-specific handling remains separate. This code comparison uses fixed_v12 plus the later repair log; it is not a newly retrieved fixed_v17 file comparison.
+
+6. **REPAIR-015 vs patch 0001 — initialization ownership vs streaming progress.**
+   REPAIR-015 preserves partial input/output progress across Data Converter and Decoder errors, drains buffered resampler output when the source ends/errors, validates intermediary/cache counts and protects stack-buffer capacity calculations. Patch 0001's VFS changes close a file handle only on genuine Decoder initialization failure. The latter does not solve read-time partial progress or buffered-output drainage. Keep both.
+
+7. **REPAIR-017 vs patches 0001/0002 — wrapper checks vs embedded codec internals.**
+   REPAIR-017 validates Waveform phase/cursor conversions and the public Vorbis/MP3/FLAC wrapper read/skip/count contracts. Patches 0001/0002 update embedded dr_wav/dr_flac/dr_mp3 internals, metadata/SIMD/platform handling and FLAC prediction arithmetic. These are different layers. Preserve wrapper validation and non-conflicting codec internals; validate them later against the exact embedded codec revisions and real media. The REPAIR-017 tests used controlled codec stubs, not real media integration.
+
+8. **REPAIR-018 vs patch 0004 — same generic resampler API; helper implementation differs.**
+   Both change `ma_resampler_set_rate_ratio()` from denominator 1000 to 1,000,000. Patch 0004 adds a local comparison against `4294967040.0`; fixed_v17's REPAIR-007 introduced the shared `ma_rate_ratio_to_uint32()` helper, validating null output/zero denominator, finite positive input, scaled finiteness and uint32 range before conversion. Use the shared helper for both generic and linear resampler paths. The final ma-fork reconciliation should replace the local 0004 guard with this helper rather than retaining duplicate validation logic.
+
+9. **REPAIR-019 vs patch 0001 — already the same three fixes.**
+   Patch 0001 includes the conditional `result != MA_SUCCESS` checks in generic, narrow-VFS and wide-VFS Decoder initialization, and closes the VFS handle only on the actual failure path. REPAIR-019 documents the same behavior and its focused regression. Keep patch 0001; do not port a duplicate repair.
+
+### Current disposition
+
+- **No patch 0009 was created in this overlap pass.** The audit itself did not require code changes; it establishes the deduplication rules for subsequent imports.
+- Keep 0006 and 0007 in the current patch stack for now. They are active ma-fork fixes; deduplication is applied when the corresponding fixed_v17 repairs are ported, not by removing current behavior prematurely.
+- Preserve patch 0001, including REPAIR-019's matching Decoder status fix. Continue to review its JACK process-wide no-op error callback separately; it remains excluded from automatic adoption because it suppresses host diagnostics.
+- Next import work should resume at REPAIR-002, the earliest unrepresented item in the repair inventory. REPAIR-014/008 should later be integrated without duplicating 0006/0007. REPAIR-018 should use the shared helper rather than duplicate patch 0004's local guards.
+- No changes to upstream or main. No native platform, live backend, real media decode or Audio Engine integration result is inferred from this static/source review.
