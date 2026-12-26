@@ -12,7 +12,7 @@ TONES   := /tmp/rt/tone.wav
 
 .PHONY: header tones warnings win-compile smoke sanitize tsan ext-test ext-binaural ext-resampler ext-softdriver convert size-max \
         ext-tsan binaural-tsan resampler-tsan softdriver-tsan rt-audit fuzz check check-tsan clean
-header:   ; tools/apply-patches.sh
+header:   ; sh tools/apply-patches.sh
 tones:    ; @test -f $(TONES) || (mkdir -p /tmp/rt && cd /tmp/rt && sox -n -r 44100 -c 2 -b 16 tone.wav synth 12 sine 440 sine 660 tremolo 5 && flac -s -f tone.wav -o tone.flac && lame --quiet tone.wav tone.mp3)
 
 warnings: header   ## must stay at zero warnings (library and every extension, C89/C11/C++17)
