@@ -46,7 +46,7 @@
 +    }
 +
 +    maxPeriodCount = (ma_uint32)INT_MAX >> 16;
-+    if ((periodCount != 0 && periodCount < 2) || periodCount > maxPeriodCount) {
++    if (periodCount > maxPeriodCount) {
 +        return MA_INVALID_ARGS;
 +    }
 +
