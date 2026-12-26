@@ -1,0 +1,502 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -26210,6 +26210,43 @@
+     return periodSizeInFrames;
+ }
+ 
++static ma_bool32 ma_dsound_calculate_buffer_size_in_bytes(ma_uint32 periodSizeInFrames, ma_uint32 periodCount, ma_uint64 bytesPerFrame, ma_uint64* pBufferSizeInBytes)
++{
++    ma_uint64 periodSizeInBytes;
++    ma_uint64 bufferSizeInBytes;
++
++    if (pBufferSizeInBytes == NULL || periodSizeInFrames == 0 || periodCount == 0 || bytesPerFrame == 0) {
++        return MA_FALSE;
++    }
++    if (!ma_uint64_mul_checked((ma_uint64)periodSizeInFrames, bytesPerFrame, &periodSizeInBytes) || periodSizeInBytes == 0) {
++        return MA_FALSE;
++    }
++    if (!ma_uint64_mul_checked(periodSizeInBytes, (ma_uint64)periodCount, &bufferSizeInBytes) || bufferSizeInBytes > 0xFFFFFFFFU) {
++        return MA_FALSE;
++    }
++
++    *pBufferSizeInBytes = bufferSizeInBytes;
++    return MA_TRUE;
++}
++
++static ma_bool32 ma_dsound_is_two_period_size_valid(ma_uint32 periodSizeInFrames, ma_uint64 bytesPerFrame)
++{
++    ma_uint64 periodSizeInBytes;
++    ma_uint64 twoPeriodSizeInBytes;
++
++    if (periodSizeInFrames == 0 || bytesPerFrame == 0) {
++        return MA_FALSE;
++    }
++    if (!ma_uint64_mul_checked((ma_uint64)periodSizeInFrames, bytesPerFrame, &periodSizeInBytes) ||
++        !ma_uint64_mul_checked(periodSizeInBytes, 2, &twoPeriodSizeInBytes) ||
++        twoPeriodSizeInBytes > 0xFFFFFFFFU) {
++        return MA_FALSE;
++    }
++
++    return MA_TRUE;
++}
++
++
+ static ma_result ma_device_init__dsound(ma_device* pDevice, const ma_device_config* pConfig, ma_device_descriptor* pDescriptorPlayback, ma_device_descriptor* pDescriptorCapture)
+ {
+     ma_result result;
+@@ -26233,6 +26270,8 @@
+         MA_DSCBUFFERDESC descDS;
+         ma_uint32 periodSizeInFrames;
+         ma_uint32 periodCount;
++        ma_uint64 bytesPerFrame;
++        ma_uint64 bufferSizeInBytes;
+         char rawdata[1024]; /* <-- Ugly hack to avoid a malloc() due to a crappy DirectSound API. */
+         MA_WAVEFORMATEXTENSIBLE* pActualFormat;
+ 
+@@ -26262,10 +26301,16 @@
+         periodSizeInFrames = ma_calculate_period_size_in_frames_from_descriptor__dsound(pDescriptorCapture, wf.nSamplesPerSec, pConfig->performanceProfile);
+         periodCount = (pDescriptorCapture->periodCount > 0) ? pDescriptorCapture->periodCount : MA_DEFAULT_PERIODS;
+ 
++        if (!ma_dsound_calculate_buffer_size_in_bytes(periodSizeInFrames, periodCount, (ma_uint64)wf.nBlockAlign, &bufferSizeInBytes)) {
++            ma_device_uninit__dsound(pDevice);
++            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[DirectSound] Capture buffer size exceeds the backend's DWORD limit.");
++            return MA_TOO_BIG;
++        }
++
+         MA_ZERO_OBJECT(&descDS);
+         descDS.dwSize        = sizeof(descDS);
+         descDS.dwFlags       = 0;
+-        descDS.dwBufferBytes = periodSizeInFrames * periodCount * wf.nBlockAlign;
++        descDS.dwBufferBytes = (DWORD)bufferSizeInBytes;
+         descDS.lpwfxFormat   = (MA_WAVEFORMATEX*)&wf;
+         hr = ma_IDirectSoundCapture_CreateCaptureBuffer((ma_IDirectSoundCapture*)pDevice->dsound.pCapture, &descDS, (ma_IDirectSoundCaptureBuffer**)&pDevice->dsound.pCaptureBuffer, NULL);
+         if (FAILED(hr)) {
+@@ -26299,8 +26344,15 @@
+         After getting the actual format the size of the buffer in frames may have actually changed. However, we want this to be as close to what the
+         user has asked for as possible, so let's go ahead and release the old capture buffer and create a new one in this case.
+         */
+-        if (periodSizeInFrames != (descDS.dwBufferBytes / ma_get_bytes_per_frame(pDescriptorCapture->format, pDescriptorCapture->channels) / periodCount)) {
+-            descDS.dwBufferBytes = periodSizeInFrames * ma_get_bytes_per_frame(pDescriptorCapture->format, pDescriptorCapture->channels) * periodCount;
++        bytesPerFrame = ma_get_bytes_per_frame(pDescriptorCapture->format, pDescriptorCapture->channels);
++        if (!ma_dsound_calculate_buffer_size_in_bytes(periodSizeInFrames, periodCount, bytesPerFrame, &bufferSizeInBytes)) {
++            ma_device_uninit__dsound(pDevice);
++            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[DirectSound] Adjusted capture buffer size exceeds the backend's DWORD limit.");
++            return MA_TOO_BIG;
++        }
++
++        if (periodSizeInFrames != (descDS.dwBufferBytes / bytesPerFrame / periodCount)) {
++            descDS.dwBufferBytes = (DWORD)bufferSizeInBytes;
+             ma_IDirectSoundCaptureBuffer_Release((ma_IDirectSoundCaptureBuffer*)pDevice->dsound.pCaptureBuffer);
+ 
+             hr = ma_IDirectSoundCapture_CreateCaptureBuffer((ma_IDirectSoundCapture*)pDevice->dsound.pCapture, &descDS, (ma_IDirectSoundCaptureBuffer**)&pDevice->dsound.pCaptureBuffer, NULL);
+@@ -26324,6 +26376,7 @@
+         MA_WAVEFORMATEXTENSIBLE* pActualFormat;
+         ma_uint32 periodSizeInFrames;
+         ma_uint32 periodCount;
++        ma_uint64 bufferSizeInBytes;
+         MA_DSBUFFERDESC descDS;
+         WORD nativeChannelCount;
+         DWORD nativeChannelMask = 0;
+@@ -26449,6 +26502,13 @@
+         periodSizeInFrames = ma_calculate_period_size_in_frames_from_descriptor__dsound(pDescriptorPlayback, pDescriptorPlayback->sampleRate, pConfig->performanceProfile);
+         periodCount = (pDescriptorPlayback->periodCount > 0) ? pDescriptorPlayback->periodCount : MA_DEFAULT_PERIODS;
+ 
++        if (!ma_dsound_calculate_buffer_size_in_bytes(periodSizeInFrames, periodCount, ma_get_bytes_per_frame(pDescriptorPlayback->format, pDescriptorPlayback->channels), &bufferSizeInBytes) ||
++            !ma_dsound_is_two_period_size_valid(periodSizeInFrames, ma_get_bytes_per_frame(pDescriptorPlayback->format, pDescriptorPlayback->channels))) {
++            ma_device_uninit__dsound(pDevice);
++            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[DirectSound] Playback buffer size exceeds the backend's DWORD limit.");
++            return MA_TOO_BIG;
++        }
++
+         /*
+         Meaning of dwFlags (from MSDN):
+ 
+@@ -26467,7 +26527,7 @@
+         MA_ZERO_OBJECT(&descDS);
+         descDS.dwSize = sizeof(descDS);
+         descDS.dwFlags = MA_DSBCAPS_CTRLPOSITIONNOTIFY | MA_DSBCAPS_GLOBALFOCUS | MA_DSBCAPS_GETCURRENTPOSITION2;
+-        descDS.dwBufferBytes = periodSizeInFrames * periodCount * ma_get_bytes_per_frame(pDescriptorPlayback->format, pDescriptorPlayback->channels);
++        descDS.dwBufferBytes = (DWORD)bufferSizeInBytes;
+         descDS.lpwfxFormat = (MA_WAVEFORMATEX*)pActualFormat;
+         hr = ma_IDirectSound_CreateSoundBuffer((ma_IDirectSound*)pDevice->dsound.pPlayback, &descDS, (ma_IDirectSoundBuffer**)&pDevice->dsound.pPlaybackBuffer, NULL);
+         if (FAILED(hr)) {
+@@ -26488,8 +26548,8 @@
+ static ma_result ma_device_data_loop__dsound(ma_device* pDevice)
+ {
+     ma_result result = MA_SUCCESS;
+-    ma_uint32 bpfDeviceCapture  = ma_get_bytes_per_frame(pDevice->capture.internalFormat, pDevice->capture.internalChannels);
+-    ma_uint32 bpfDevicePlayback = ma_get_bytes_per_frame(pDevice->playback.internalFormat, pDevice->playback.internalChannels);
++    ma_uint64 bpfDeviceCapture  = ma_get_bytes_per_frame(pDevice->capture.internalFormat, pDevice->capture.internalChannels);
++    ma_uint64 bpfDevicePlayback = ma_get_bytes_per_frame(pDevice->playback.internalFormat, pDevice->playback.internalChannels);
+     HRESULT hr;
+     DWORD lockOffsetInBytesCapture;
+     DWORD lockSizeInBytesCapture;
+@@ -26552,10 +26612,10 @@
+                     The capture position has looped. This is the more complex case. Map to the end of the buffer. If this does not return anything,
+                     do it again from the start.
+                     */
+-                    if (prevReadCursorInBytesCapture < pDevice->capture.internalPeriodSizeInFrames*pDevice->capture.internalPeriods*bpfDeviceCapture) {
++                    if (prevReadCursorInBytesCapture < (ma_uint64)pDevice->capture.internalPeriodSizeInFrames*pDevice->capture.internalPeriods*bpfDeviceCapture) {
+                         /* Lock up to the end of the buffer. */
+                         lockOffsetInBytesCapture = prevReadCursorInBytesCapture;
+-                        lockSizeInBytesCapture   = (pDevice->capture.internalPeriodSizeInFrames*pDevice->capture.internalPeriods*bpfDeviceCapture) - prevReadCursorInBytesCapture;
++                        lockSizeInBytesCapture   = ((ma_uint64)pDevice->capture.internalPeriodSizeInFrames*pDevice->capture.internalPeriods*bpfDeviceCapture) - prevReadCursorInBytesCapture;
+                     } else {
+                         /* Lock starting from the start of the buffer. */
+                         lockOffsetInBytesCapture = 0;
+@@ -26580,9 +26640,9 @@
+ 
+                 for (;;) {  /* Keep writing to the playback device. */
+                     ma_uint8  inputFramesInClientFormat[MA_DATA_CONVERTER_STACK_BUFFER_SIZE];
+-                    ma_uint32 inputFramesInClientFormatCap = sizeof(inputFramesInClientFormat) / ma_get_bytes_per_frame(pDevice->capture.format, pDevice->capture.channels);
++                    ma_uint32 inputFramesInClientFormatCap = (ma_uint32)(sizeof(inputFramesInClientFormat) / ma_get_bytes_per_frame(pDevice->capture.format, pDevice->capture.channels));
+                     ma_uint8  outputFramesInClientFormat[MA_DATA_CONVERTER_STACK_BUFFER_SIZE];
+-                    ma_uint32 outputFramesInClientFormatCap = sizeof(outputFramesInClientFormat) / ma_get_bytes_per_frame(pDevice->playback.format, pDevice->playback.channels);
++                    ma_uint32 outputFramesInClientFormatCap = (ma_uint32)(sizeof(outputFramesInClientFormat) / ma_get_bytes_per_frame(pDevice->playback.format, pDevice->playback.channels));
+                     ma_uint32 outputFramesInClientFormatCount;
+                     ma_uint32 outputFramesInClientFormatConsumed = 0;
+                     ma_uint64 clientCapturedFramesToProcess = ma_min(inputFramesInClientFormatCap, outputFramesInClientFormatCap);
+@@ -26621,7 +26681,7 @@
+                         if (physicalPlayCursorLoopFlagPlayback == virtualWriteCursorLoopFlagPlayback) {
+                             /* Same loop iteration. The available bytes wraps all the way around from the virtual write cursor to the physical play cursor. */
+                             if (physicalPlayCursorInBytes <= virtualWriteCursorInBytesPlayback) {
+-                                availableBytesPlayback  = (pDevice->playback.internalPeriodSizeInFrames*pDevice->playback.internalPeriods*bpfDevicePlayback) - virtualWriteCursorInBytesPlayback;
++                                availableBytesPlayback  = ((ma_uint64)pDevice->playback.internalPeriodSizeInFrames*pDevice->playback.internalPeriods*bpfDevicePlayback) - virtualWriteCursorInBytesPlayback;
+                                 availableBytesPlayback += physicalPlayCursorInBytes;    /* Wrap around. */
+                             } else {
+                                 /* This is an error. */
+@@ -26661,7 +26721,7 @@
+                         lockOffsetInBytesPlayback = virtualWriteCursorInBytesPlayback;
+                         if (physicalPlayCursorLoopFlagPlayback == virtualWriteCursorLoopFlagPlayback) {
+                             /* Same loop iteration. Go up to the end of the buffer. */
+-                            lockSizeInBytesPlayback = (pDevice->playback.internalPeriodSizeInFrames*pDevice->playback.internalPeriods*bpfDevicePlayback) - virtualWriteCursorInBytesPlayback;
++                            lockSizeInBytesPlayback = ((ma_uint64)pDevice->playback.internalPeriodSizeInFrames*pDevice->playback.internalPeriods*bpfDevicePlayback) - virtualWriteCursorInBytesPlayback;
+                         } else {
+                             /* Different loop iterations. Go up to the physical play cursor. */
+                             lockSizeInBytesPlayback = physicalPlayCursorInBytes - virtualWriteCursorInBytesPlayback;
+@@ -26679,9 +26739,9 @@
+                         endless glitching due to it constantly running out of data.
+                         */
+                         if (isPlaybackDeviceStarted) {
+-                            DWORD bytesQueuedForPlayback = (pDevice->playback.internalPeriodSizeInFrames*pDevice->playback.internalPeriods*bpfDevicePlayback) - availableBytesPlayback;
+-                            if (bytesQueuedForPlayback < (pDevice->playback.internalPeriodSizeInFrames*bpfDevicePlayback)) {
+-                                silentPaddingInBytes   = (pDevice->playback.internalPeriodSizeInFrames*2*bpfDevicePlayback) - bytesQueuedForPlayback;
++                            DWORD bytesQueuedForPlayback = ((ma_uint64)pDevice->playback.internalPeriodSizeInFrames*pDevice->playback.internalPeriods*bpfDevicePlayback) - availableBytesPlayback;
++                            if (bytesQueuedForPlayback < ((ma_uint64)pDevice->playback.internalPeriodSizeInFrames*bpfDevicePlayback)) {
++                                silentPaddingInBytes   = ((ma_uint64)pDevice->playback.internalPeriodSizeInFrames*2*bpfDevicePlayback) - bytesQueuedForPlayback;
+                                 if (silentPaddingInBytes > lockSizeInBytesPlayback) {
+                                     silentPaddingInBytes = lockSizeInBytesPlayback;
+                                 }
+@@ -26728,7 +26788,7 @@
+                         a bit of a buffer to prevent the playback buffer from getting starved.
+                         */
+                         framesWrittenToPlaybackDevice += framesWrittenThisIteration;
+-                        if (!isPlaybackDeviceStarted && framesWrittenToPlaybackDevice >= (pDevice->playback.internalPeriodSizeInFrames*2)) {
++                        if (!isPlaybackDeviceStarted && framesWrittenToPlaybackDevice >= ((ma_uint64)pDevice->playback.internalPeriodSizeInFrames*2)) {
+                             hr = ma_IDirectSoundBuffer_Play((ma_IDirectSoundBuffer*)pDevice->dsound.pPlaybackBuffer, 0, 0, MA_DSBPLAY_LOOPING);
+                             if (FAILED(hr)) {
+                                 ma_IDirectSoundCaptureBuffer_Stop((ma_IDirectSoundCaptureBuffer*)pDevice->dsound.pCaptureBuffer);
+@@ -26785,10 +26845,10 @@
+                     The capture position has looped. This is the more complex case. Map to the end of the buffer. If this does not return anything,
+                     do it again from the start.
+                     */
+-                    if (prevReadCursorInBytesCapture < pDevice->capture.internalPeriodSizeInFrames*pDevice->capture.internalPeriods*bpfDeviceCapture) {
++                    if (prevReadCursorInBytesCapture < (ma_uint64)pDevice->capture.internalPeriodSizeInFrames*pDevice->capture.internalPeriods*bpfDeviceCapture) {
+                         /* Lock up to the end of the buffer. */
+                         lockOffsetInBytesCapture = prevReadCursorInBytesCapture;
+-                        lockSizeInBytesCapture   = (pDevice->capture.internalPeriodSizeInFrames*pDevice->capture.internalPeriods*bpfDeviceCapture) - prevReadCursorInBytesCapture;
++                        lockSizeInBytesCapture   = ((ma_uint64)pDevice->capture.internalPeriodSizeInFrames*pDevice->capture.internalPeriods*bpfDeviceCapture) - prevReadCursorInBytesCapture;
+                     } else {
+                         /* Lock starting from the start of the buffer. */
+                         lockOffsetInBytesCapture = 0;
+@@ -26820,7 +26880,7 @@
+                 }
+                 prevReadCursorInBytesCapture = lockOffsetInBytesCapture + mappedSizeInBytesCapture;
+ 
+-                if (prevReadCursorInBytesCapture == (pDevice->capture.internalPeriodSizeInFrames*pDevice->capture.internalPeriods*bpfDeviceCapture)) {
++                if (prevReadCursorInBytesCapture == ((ma_uint64)pDevice->capture.internalPeriodSizeInFrames*pDevice->capture.internalPeriods*bpfDeviceCapture)) {
+                     prevReadCursorInBytesCapture = 0;
+                 }
+             } break;
+@@ -26860,7 +26920,7 @@
+                 if (physicalPlayCursorLoopFlagPlayback == virtualWriteCursorLoopFlagPlayback) {
+                     /* Same loop iteration. The available bytes wraps all the way around from the virtual write cursor to the physical play cursor. */
+                     if (physicalPlayCursorInBytes <= virtualWriteCursorInBytesPlayback) {
+-                        availableBytesPlayback  = (pDevice->playback.internalPeriodSizeInFrames*pDevice->playback.internalPeriods*bpfDevicePlayback) - virtualWriteCursorInBytesPlayback;
++                        availableBytesPlayback  = ((ma_uint64)pDevice->playback.internalPeriodSizeInFrames*pDevice->playback.internalPeriods*bpfDevicePlayback) - virtualWriteCursorInBytesPlayback;
+                         availableBytesPlayback += physicalPlayCursorInBytes;    /* Wrap around. */
+                     } else {
+                         /* This is an error. */
+@@ -26898,7 +26958,7 @@
+                 lockOffsetInBytesPlayback = virtualWriteCursorInBytesPlayback;
+                 if (physicalPlayCursorLoopFlagPlayback == virtualWriteCursorLoopFlagPlayback) {
+                     /* Same loop iteration. Go up to the end of the buffer. */
+-                    lockSizeInBytesPlayback = (pDevice->playback.internalPeriodSizeInFrames*pDevice->playback.internalPeriods*bpfDevicePlayback) - virtualWriteCursorInBytesPlayback;
++                    lockSizeInBytesPlayback = ((ma_uint64)pDevice->playback.internalPeriodSizeInFrames*pDevice->playback.internalPeriods*bpfDevicePlayback) - virtualWriteCursorInBytesPlayback;
+                 } else {
+                     /* Different loop iterations. Go up to the physical play cursor. */
+                     lockSizeInBytesPlayback = physicalPlayCursorInBytes - virtualWriteCursorInBytesPlayback;
+@@ -26922,7 +26982,7 @@
+                 }
+ 
+                 virtualWriteCursorInBytesPlayback += mappedSizeInBytesPlayback;
+-                if (virtualWriteCursorInBytesPlayback == pDevice->playback.internalPeriodSizeInFrames*pDevice->playback.internalPeriods*bpfDevicePlayback) {
++                if (virtualWriteCursorInBytesPlayback == (ma_uint64)pDevice->playback.internalPeriodSizeInFrames*pDevice->playback.internalPeriods*bpfDevicePlayback) {
+                     virtualWriteCursorInBytesPlayback  = 0;
+                     virtualWriteCursorLoopFlagPlayback = !virtualWriteCursorLoopFlagPlayback;
+                 }
+@@ -26980,7 +27040,7 @@
+                 if (physicalPlayCursorLoopFlagPlayback == virtualWriteCursorLoopFlagPlayback) {
+                     /* Same loop iteration. The available bytes wraps all the way around from the virtual write cursor to the physical play cursor. */
+                     if (physicalPlayCursorInBytes <= virtualWriteCursorInBytesPlayback) {
+-                        availableBytesPlayback  = (pDevice->playback.internalPeriodSizeInFrames*pDevice->playback.internalPeriods*bpfDevicePlayback) - virtualWriteCursorInBytesPlayback;
++                        availableBytesPlayback  = ((ma_uint64)pDevice->playback.internalPeriodSizeInFrames*pDevice->playback.internalPeriods*bpfDevicePlayback) - virtualWriteCursorInBytesPlayback;
+                         availableBytesPlayback += physicalPlayCursorInBytes;    /* Wrap around. */
+                     } else {
+                         break;
+@@ -26994,7 +27054,7 @@
+                     }
+                 }
+ 
+-                if (availableBytesPlayback >= (pDevice->playback.internalPeriodSizeInFrames*pDevice->playback.internalPeriods*bpfDevicePlayback)) {
++                if (availableBytesPlayback >= ((ma_uint64)pDevice->playback.internalPeriodSizeInFrames*pDevice->playback.internalPeriods*bpfDevicePlayback)) {
+                     break;
+                 }
+ 
+@@ -27226,12 +27286,30 @@
+     return last;
+ }
+ 
+-static ma_uint32 ma_get_period_size_in_bytes(ma_uint32 periodSizeInFrames, ma_format format, ma_uint32 channels)
++static ma_uint64 ma_get_period_size_in_bytes(ma_uint32 periodSizeInFrames, ma_format format, ma_uint32 channels)
+ {
+-    return periodSizeInFrames * ma_get_bytes_per_frame(format, channels);
++    ma_uint64 sizeInBytes;
++
++    if (!ma_uint64_mul_checked((ma_uint64)periodSizeInFrames, ma_get_bytes_per_frame(format, channels), &sizeInBytes)) {
++        return (ma_uint64)-1;
++    }
++
++    return sizeInBytes;
+ }
+ 
++static ma_bool32 ma_winmm_add_heap_size(ma_uint64* pHeapSize, ma_uint64 sizeInBytes)
++{
++    ma_uint64 maxSize = (ma_uint64)MA_SIZE_MAX;
+ 
++    if (pHeapSize == NULL || *pHeapSize > maxSize || sizeInBytes > (maxSize - *pHeapSize)) {
++        return MA_FALSE;
++    }
++
++    *pHeapSize += sizeInBytes;
++    return MA_TRUE;
++}
++
++
+ /*
+ Our own "WAVECAPS" structure that contains generic information shared between WAVEOUTCAPS2 and WAVEINCAPS2 so
+ we can do things generically and typesafely. Names are being kept the same for consistency.
+@@ -27632,7 +27710,15 @@
+     const char* errorMsg = "";
+     ma_result errorCode = MA_ERROR;
+     ma_result result = MA_SUCCESS;
+-    ma_uint32 heapSize;
++    ma_uint64 heapSize;
++    ma_uint64 capturePeriodSizeInBytes = 0;
++    ma_uint64 playbackPeriodSizeInBytes = 0;
++    ma_uint64 captureBufferSizeInBytes = 0;
++    ma_uint64 playbackBufferSizeInBytes = 0;
++    ma_uint64 captureHeadersSize = 0;
++    ma_uint64 playbackHeadersSize = 0;
++    ma_uint64 totalHeadersSize = 0;
++    ma_uint64 playbackBufferOffset = 0;
+     UINT winMMDeviceIDPlayback = 0;
+     UINT winMMDeviceIDCapture  = 0;
+ 
+@@ -27741,37 +27827,68 @@
+     */
+     heapSize = 0;
+     if (pConfig->deviceType == ma_device_type_capture || pConfig->deviceType == ma_device_type_duplex) {
+-        heapSize += sizeof(MA_WAVEHDR)*pDescriptorCapture->periodCount + (pDescriptorCapture->periodSizeInFrames * pDescriptorCapture->periodCount * ma_get_bytes_per_frame(pDescriptorCapture->format, pDescriptorCapture->channels));
++        capturePeriodSizeInBytes = ma_get_period_size_in_bytes(pDescriptorCapture->periodSizeInFrames, pDescriptorCapture->format, pDescriptorCapture->channels);
++        if (pDescriptorCapture->periodCount == 0 || capturePeriodSizeInBytes == 0 || capturePeriodSizeInBytes == (ma_uint64)-1 || capturePeriodSizeInBytes > 0xFFFFFFFFU ||
++            !ma_uint64_mul_checked(capturePeriodSizeInBytes, (ma_uint64)pDescriptorCapture->periodCount, &captureBufferSizeInBytes) ||
++            !ma_uint64_mul_checked((ma_uint64)sizeof(MA_WAVEHDR), (ma_uint64)pDescriptorCapture->periodCount, &captureHeadersSize) ||
++            !ma_winmm_add_heap_size(&heapSize, captureHeadersSize) ||
++            !ma_winmm_add_heap_size(&heapSize, captureBufferSizeInBytes)) {
++            errorMsg = "[WinMM] Capture intermediary buffer size exceeds the backend's limits.";
++            errorCode = MA_TOO_BIG;
++            goto on_error;
++        }
+     }
+     if (pConfig->deviceType == ma_device_type_playback || pConfig->deviceType == ma_device_type_duplex) {
+-        heapSize += sizeof(MA_WAVEHDR)*pDescriptorPlayback->periodCount + (pDescriptorPlayback->periodSizeInFrames * pDescriptorPlayback->periodCount * ma_get_bytes_per_frame(pDescriptorPlayback->format, pDescriptorPlayback->channels));
++        playbackPeriodSizeInBytes = ma_get_period_size_in_bytes(pDescriptorPlayback->periodSizeInFrames, pDescriptorPlayback->format, pDescriptorPlayback->channels);
++        if (pDescriptorPlayback->periodCount == 0 || playbackPeriodSizeInBytes == 0 || playbackPeriodSizeInBytes == (ma_uint64)-1 || playbackPeriodSizeInBytes > 0xFFFFFFFFU ||
++            !ma_uint64_mul_checked(playbackPeriodSizeInBytes, (ma_uint64)pDescriptorPlayback->periodCount, &playbackBufferSizeInBytes) ||
++            !ma_uint64_mul_checked((ma_uint64)sizeof(MA_WAVEHDR), (ma_uint64)pDescriptorPlayback->periodCount, &playbackHeadersSize) ||
++            !ma_winmm_add_heap_size(&heapSize, playbackHeadersSize) ||
++            !ma_winmm_add_heap_size(&heapSize, playbackBufferSizeInBytes)) {
++            errorMsg = "[WinMM] Playback intermediary buffer size exceeds the backend's limits.";
++            errorCode = MA_TOO_BIG;
++            goto on_error;
++        }
+     }
+ 
+-    pDevice->winmm._pHeapData = (ma_uint8*)ma_calloc(heapSize, &pDevice->pContext->allocationCallbacks);
++    if (!ma_winmm_add_heap_size(&totalHeadersSize, captureHeadersSize) ||
++        !ma_winmm_add_heap_size(&totalHeadersSize, playbackHeadersSize)) {
++        errorMsg = "[WinMM] Intermediary header layout exceeds the addressable size.";
++        errorCode = MA_TOO_BIG;
++        goto on_error;
++    }
++
++    playbackBufferOffset = totalHeadersSize;
++    if ((pConfig->deviceType == ma_device_type_capture || pConfig->deviceType == ma_device_type_duplex) &&
++        !ma_winmm_add_heap_size(&playbackBufferOffset, captureBufferSizeInBytes)) {
++        errorMsg = "[WinMM] Playback buffer offset exceeds the addressable size.";
++        errorCode = MA_TOO_BIG;
++        goto on_error;
++    }
++
++    pDevice->winmm._pHeapData = (ma_uint8*)ma_calloc((size_t)heapSize, &pDevice->pContext->allocationCallbacks);
+     if (pDevice->winmm._pHeapData == NULL) {
+         errorMsg = "[WinMM] Failed to allocate memory for the intermediary buffer.", errorCode = MA_OUT_OF_MEMORY;
+         goto on_error;
+     }
+ 
+-    MA_ZERO_MEMORY(pDevice->winmm._pHeapData, heapSize);
++    MA_ZERO_MEMORY(pDevice->winmm._pHeapData, (size_t)heapSize);
+ 
+     if (pConfig->deviceType == ma_device_type_capture || pConfig->deviceType == ma_device_type_duplex) {
+         ma_uint32 iPeriod;
+ 
+         if (pConfig->deviceType == ma_device_type_capture) {
+             pDevice->winmm.pWAVEHDRCapture            = pDevice->winmm._pHeapData;
+-            pDevice->winmm.pIntermediaryBufferCapture = pDevice->winmm._pHeapData + (sizeof(MA_WAVEHDR)*(pDescriptorCapture->periodCount));
++            pDevice->winmm.pIntermediaryBufferCapture = pDevice->winmm._pHeapData + (size_t)totalHeadersSize;
+         } else {
+             pDevice->winmm.pWAVEHDRCapture            = pDevice->winmm._pHeapData;
+-            pDevice->winmm.pIntermediaryBufferCapture = pDevice->winmm._pHeapData + (sizeof(MA_WAVEHDR)*(pDescriptorCapture->periodCount + pDescriptorPlayback->periodCount));
++            pDevice->winmm.pIntermediaryBufferCapture = pDevice->winmm._pHeapData + (size_t)totalHeadersSize;
+         }
+ 
+         /* Prepare headers. */
+         for (iPeriod = 0; iPeriod < pDescriptorCapture->periodCount; ++iPeriod) {
+-            ma_uint32 periodSizeInBytes = ma_get_period_size_in_bytes(pDescriptorCapture->periodSizeInFrames, pDescriptorCapture->format, pDescriptorCapture->channels);
+-
+-            ((MA_WAVEHDR*)pDevice->winmm.pWAVEHDRCapture)[iPeriod].lpData         = (char*)(pDevice->winmm.pIntermediaryBufferCapture + (periodSizeInBytes*iPeriod));
+-            ((MA_WAVEHDR*)pDevice->winmm.pWAVEHDRCapture)[iPeriod].dwBufferLength = periodSizeInBytes;
++            ((MA_WAVEHDR*)pDevice->winmm.pWAVEHDRCapture)[iPeriod].lpData         = (char*)(pDevice->winmm.pIntermediaryBufferCapture + (size_t)(capturePeriodSizeInBytes * (ma_uint64)iPeriod));
++            ((MA_WAVEHDR*)pDevice->winmm.pWAVEHDRCapture)[iPeriod].dwBufferLength = (DWORD)capturePeriodSizeInBytes;
+             ((MA_WAVEHDR*)pDevice->winmm.pWAVEHDRCapture)[iPeriod].dwFlags        = 0L;
+             ((MA_WAVEHDR*)pDevice->winmm.pWAVEHDRCapture)[iPeriod].dwLoops        = 0L;
+             ((MA_PFN_waveInPrepareHeader)pDevice->pContext->winmm.waveInPrepareHeader)((MA_HWAVEIN)pDevice->winmm.hDeviceCapture, &((MA_WAVEHDR*)pDevice->winmm.pWAVEHDRCapture)[iPeriod], sizeof(MA_WAVEHDR));
+@@ -27789,18 +27906,16 @@
+ 
+         if (pConfig->deviceType == ma_device_type_playback) {
+             pDevice->winmm.pWAVEHDRPlayback            = pDevice->winmm._pHeapData;
+-            pDevice->winmm.pIntermediaryBufferPlayback = pDevice->winmm._pHeapData + (sizeof(MA_WAVEHDR)*pDescriptorPlayback->periodCount);
++            pDevice->winmm.pIntermediaryBufferPlayback = pDevice->winmm._pHeapData + (size_t)playbackBufferOffset;
+         } else {
+-            pDevice->winmm.pWAVEHDRPlayback            = pDevice->winmm._pHeapData + (sizeof(MA_WAVEHDR)*(pDescriptorCapture->periodCount));
+-            pDevice->winmm.pIntermediaryBufferPlayback = pDevice->winmm._pHeapData + (sizeof(MA_WAVEHDR)*(pDescriptorCapture->periodCount + pDescriptorPlayback->periodCount)) + (pDescriptorCapture->periodSizeInFrames*pDescriptorCapture->periodCount*ma_get_bytes_per_frame(pDescriptorCapture->format, pDescriptorCapture->channels));
++            pDevice->winmm.pWAVEHDRPlayback            = pDevice->winmm._pHeapData + (size_t)captureHeadersSize;
++            pDevice->winmm.pIntermediaryBufferPlayback = pDevice->winmm._pHeapData + (size_t)playbackBufferOffset;
+         }
+ 
+         /* Prepare headers. */
+         for (iPeriod = 0; iPeriod < pDescriptorPlayback->periodCount; ++iPeriod) {
+-            ma_uint32 periodSizeInBytes = ma_get_period_size_in_bytes(pDescriptorPlayback->periodSizeInFrames, pDescriptorPlayback->format, pDescriptorPlayback->channels);
+-
+-            ((MA_WAVEHDR*)pDevice->winmm.pWAVEHDRPlayback)[iPeriod].lpData         = (char*)(pDevice->winmm.pIntermediaryBufferPlayback + (periodSizeInBytes*iPeriod));
+-            ((MA_WAVEHDR*)pDevice->winmm.pWAVEHDRPlayback)[iPeriod].dwBufferLength = periodSizeInBytes;
++            ((MA_WAVEHDR*)pDevice->winmm.pWAVEHDRPlayback)[iPeriod].lpData         = (char*)(pDevice->winmm.pIntermediaryBufferPlayback + (size_t)(playbackPeriodSizeInBytes * (ma_uint64)iPeriod));
++            ((MA_WAVEHDR*)pDevice->winmm.pWAVEHDRPlayback)[iPeriod].dwBufferLength = (DWORD)playbackPeriodSizeInBytes;
+             ((MA_WAVEHDR*)pDevice->winmm.pWAVEHDRPlayback)[iPeriod].dwFlags        = 0L;
+             ((MA_WAVEHDR*)pDevice->winmm.pWAVEHDRPlayback)[iPeriod].dwLoops        = 0L;
+             ((MA_PFN_waveOutPrepareHeader)pDevice->pContext->winmm.waveOutPrepareHeader)((MA_HWAVEOUT)pDevice->winmm.hDevicePlayback, &((MA_WAVEHDR*)pDevice->winmm.pWAVEHDRPlayback)[iPeriod], sizeof(MA_WAVEHDR));
+@@ -27939,6 +28054,8 @@
+     ma_result result = MA_SUCCESS;
+     MA_MMRESULT resultMM;
+     ma_uint32 totalFramesWritten;
++    ma_uint64 bpf;
++    ma_uint64 totalPCMBytes;
+     MA_WAVEHDR* pWAVEHDR;
+ 
+     MA_ASSERT(pDevice != NULL);
+@@ -27948,6 +28065,14 @@
+         *pFramesWritten = 0;
+     }
+ 
++    bpf = ma_get_bytes_per_frame(pDevice->playback.internalFormat, pDevice->playback.internalChannels);
++    if (bpf == 0) {
++        return MA_INVALID_ARGS;
++    }
++    if (!ma_uint64_mul_checked((ma_uint64)frameCount, bpf, &totalPCMBytes) || totalPCMBytes > (ma_uint64)MA_SIZE_MAX) {
++        return MA_TOO_BIG;
++    }
++
+     pWAVEHDR = (MA_WAVEHDR*)pDevice->winmm.pWAVEHDRPlayback;
+ 
+     /* Keep processing as much data as possible. */
+@@ -27959,13 +28084,12 @@
+             This header has room in it. We copy as much of it as we can. If we end up fully consuming the buffer we need to
+             write it out and move on to the next iteration.
+             */
+-            ma_uint32 bpf = ma_get_bytes_per_frame(pDevice->playback.internalFormat, pDevice->playback.internalChannels);
+-            ma_uint32 framesRemainingInHeader = (pWAVEHDR[pDevice->winmm.iNextHeaderPlayback].dwBufferLength/bpf) - pDevice->winmm.headerFramesConsumedPlayback;
++            ma_uint32 framesRemainingInHeader = (ma_uint32)((ma_uint64)pWAVEHDR[pDevice->winmm.iNextHeaderPlayback].dwBufferLength / bpf) - pDevice->winmm.headerFramesConsumedPlayback;
+ 
+             ma_uint32 framesToCopy = ma_min(framesRemainingInHeader, (frameCount - totalFramesWritten));
+-            const void* pSrc = ma_offset_ptr(pPCMFrames, totalFramesWritten*bpf);
+-            void* pDst = ma_offset_ptr(pWAVEHDR[pDevice->winmm.iNextHeaderPlayback].lpData, pDevice->winmm.headerFramesConsumedPlayback*bpf);
+-            MA_COPY_MEMORY(pDst, pSrc, framesToCopy*bpf);
++            const void* pSrc = ma_offset_ptr(pPCMFrames, (size_t)((ma_uint64)totalFramesWritten * bpf));
++            void* pDst = ma_offset_ptr(pWAVEHDR[pDevice->winmm.iNextHeaderPlayback].lpData, (size_t)((ma_uint64)pDevice->winmm.headerFramesConsumedPlayback * bpf));
++            MA_COPY_MEMORY(pDst, pSrc, (size_t)((ma_uint64)framesToCopy * bpf));
+ 
+             pDevice->winmm.headerFramesConsumedPlayback += framesToCopy;
+             totalFramesWritten += framesToCopy;
+@@ -28031,6 +28155,8 @@
+     ma_result result = MA_SUCCESS;
+     MA_MMRESULT resultMM;
+     ma_uint32 totalFramesRead;
++    ma_uint64 bpf;
++    ma_uint64 totalPCMBytes;
+     MA_WAVEHDR* pWAVEHDR;
+ 
+     MA_ASSERT(pDevice != NULL);
+@@ -28040,6 +28166,14 @@
+         *pFramesRead = 0;
+     }
+ 
++    bpf = ma_get_bytes_per_frame(pDevice->capture.internalFormat, pDevice->capture.internalChannels);
++    if (bpf == 0) {
++        return MA_INVALID_ARGS;
++    }
++    if (!ma_uint64_mul_checked((ma_uint64)frameCount, bpf, &totalPCMBytes) || totalPCMBytes > (ma_uint64)MA_SIZE_MAX) {
++        return MA_TOO_BIG;
++    }
++
+     pWAVEHDR = (MA_WAVEHDR*)pDevice->winmm.pWAVEHDRCapture;
+ 
+     /* Keep processing as much data as possible. */
+@@ -28048,13 +28182,12 @@
+         /* If the current header has some space available we need to write part of it. */
+         if (pWAVEHDR[pDevice->winmm.iNextHeaderCapture].dwUser == 0) { /* 0 = unlocked. */
+             /* The buffer is available for reading. If we fully consume it we need to add it back to the buffer. */
+-            ma_uint32 bpf = ma_get_bytes_per_frame(pDevice->capture.internalFormat, pDevice->capture.internalChannels);
+-            ma_uint32 framesRemainingInHeader = (pWAVEHDR[pDevice->winmm.iNextHeaderCapture].dwBufferLength/bpf) - pDevice->winmm.headerFramesConsumedCapture;
++            ma_uint32 framesRemainingInHeader = (ma_uint32)((ma_uint64)pWAVEHDR[pDevice->winmm.iNextHeaderCapture].dwBufferLength / bpf) - pDevice->winmm.headerFramesConsumedCapture;
+ 
+             ma_uint32 framesToCopy = ma_min(framesRemainingInHeader, (frameCount - totalFramesRead));
+-            const void* pSrc = ma_offset_ptr(pWAVEHDR[pDevice->winmm.iNextHeaderCapture].lpData, pDevice->winmm.headerFramesConsumedCapture*bpf);
+-            void* pDst = ma_offset_ptr(pPCMFrames, totalFramesRead*bpf);
+-            MA_COPY_MEMORY(pDst, pSrc, framesToCopy*bpf);
++            const void* pSrc = ma_offset_ptr(pWAVEHDR[pDevice->winmm.iNextHeaderCapture].lpData, (size_t)((ma_uint64)pDevice->winmm.headerFramesConsumedCapture * bpf));
++            void* pDst = ma_offset_ptr(pPCMFrames, (size_t)((ma_uint64)totalFramesRead * bpf));
++            MA_COPY_MEMORY(pDst, pSrc, (size_t)((ma_uint64)framesToCopy * bpf));
+ 
+             pDevice->winmm.headerFramesConsumedCapture += framesToCopy;
+             totalFramesRead += framesToCopy;
