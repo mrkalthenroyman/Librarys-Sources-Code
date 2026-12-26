@@ -15845,3 +15845,121 @@ MA-FORK-IMPORT-002 — PORT REPAIR-002 AS PATCH 0009 (2026-12-26)
 ======================================================================
 END OF MA-FORK-IMPORT-002 — PORT REPAIR-002 AS PATCH 0009
 ======================================================================
+
+
+======================================================================
+MA-FORK-IMPORT-003 — PORT REPAIR-003 AS PATCH 0010 (2026-12-26)
+======================================================================
+
+الهدف:
+نقل إصلاحات عرض Bytes Per Frame والقنوات الديناميكية إلى ma-fork،
+مع الحفاظ على واجهات miniaudio العامة وتخطيط البنى، وعدم وضع حد
+MA_MAX_CHANNELS على واجهات PCM Ring Buffer وDelay الديناميكية.
+
+مرجع المصدر:
+- miniaudio v0.11.26
+- upstream Git blob: b8f61372d97c88b54b97227a5d1d60902726b8e4
+- upstream SHA-256: 6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e
+- fixed_v17 هو fragment من S1 إلى S45، وليس بديلاً للهيدر الكامل.
+- patch 0009 يظل مسؤولاً عن تحويلات frame-to-byte داخل واجهات PCM RB الست؛
+  هذا الإصلاح يتناول BPF أثناء التهيئة وحجم ذاكرة Delay.
+
+المشكلة:
+- ma_get_bytes_per_frame() في upstream يرجع ma_uint32 ويحسب
+  ma_get_bytes_per_sample(format) * channels بعرض 32-bit.
+- عند f32 وchannels=0x40000001 تكون القيمة الرياضية:
+  4,294,967,300 bytes، لكنها تلتف إلى 4 عند الضرب في ma_uint32.
+- ma_pcm_rb_init_ex() يخزن BPF في ma_uint32؛ لذلك لا يمكنه تمثيل
+  قيمة BPF التي تتجاوز UINT32_MAX ويجب رفضها قبل التضييق.
+- ma_delay لا يخزن BPF في حقل ma_uint32؛ يجب أن يحتفظ بالحجم الحقيقي
+  حتى يفحص overflow في الضرب وإمكان التمثيل في size_t قبل allocation.
+- مؤشر العينة في ma_delay_process_pcm_frames() كان يضرب cursor في
+  channels داخل ma_uint32، ما يسمح بالتفاف فهرس العينة.
+
+التعديل في Patch 0010:
+1) ma_pcm_rb_init_ex():
+- فحص channels != 0.
+- التحقق من مجال ma_format قبل استدعاء ma_get_bytes_per_sample()،
+  لأن جدول أحجام العينات في upstream مفهرس مباشرة بالقيمة.
+- حساب bytesPerSample * channels داخل ma_uint64.
+- إرجاع MA_TOO_BIG إذا تجاوزت القيمة UINT32_MAX، ثم تضييقها إلى
+  ma_uint32 بعد التحقق فقط.
+- فحص حجم subbufferSizeInFrames وsubbufferStrideInFrames بعد تحويلهما
+  إلى bytes مقابل MA_SIZE_MAX قبل تكوين قيم size_t وتمريرها إلى ma_rb_init_ex().
+- لا نضع MA_MAX_CHANNELS كقيد على هذا API.
+
+2) ma_delay_init():
+- فحص channels وdelayInFrames غير الصفريين.
+- حساب f32 BPF مباشرة في ma_uint64 بدلاً من helper الذي يرجع ma_uint32.
+- منع overflow في ضرب delayInFrames * bytesPerFrame داخل ma_uint64.
+- فحص bufferSizeInBytes مقابل MA_SIZE_MAX قبل تحويله إلى size_t.
+- تمرير الحجم المحسوب والمتحقق منه إلى ma_malloc().
+- استخدام ma_zero_memory_64() لمسح عدد البايتات نفسه، كي لا نعيد الحساب
+  عبر ma_get_bytes_per_frame() ذي العرض الضيق.
+
+3) ma_delay_process_pcm_frames():
+- تغيير iBuffer إلى size_t.
+- إجراء الضرب بعد تحويل cursor وchannels إلى size_t، فلا يحدث ضرب
+  ma_uint32 ثم محاولة توسيعه بعد وقوع الالتفاف.
+
+النطاق الذي لم نغيره:
+- لم نغير public ma_get_bytes_per_frame() أو ABI أو layout للبنى؛
+  مستهلكو helper العام يحتاجون تدقيقاً منفصلاً قبل أي تغيير شامل.
+- لم نستورد إضافات لاحقة تخص pointer offsets أو preallocated stride
+  narrowing أو generic subbuffer layout؛ تظل ضمن REPAIR-010.
+- لم نكرر أي تغييرات في patch 0009.
+- لا يوجد حد MA_MAX_CHANNELS=254 أو 32 على واجهات PCM RB/Delay هذه.
+
+الاختبار:
+- الملف:
+  miniaudoi-fork_fixes/ma-fork/tests/pcm_dynamic_channels.c
+- Git blob validated at run #27:
+  2f682e98e0c8d118781f9645d3f70497cc07876d
+- يهيئ PCM RB بعدد 255 قناة ويتحقق من BPF=1020.
+- يهيئ Delay بعدد 255 قناة ويعالج إطارين (510 عينات) ويتحقق من القيم.
+- يرفض PCM RB BPF البالغ 4,294,967,300 ب MA_TOO_BIG.
+- يستخدم allocator callback رافضاً كي يسجل طلب Delay الحقيقي؛ على 64-bit
+  يتلقى 4,294,967,300 bytes، وعلى size_t ضيق يجب أن يرفض قبل allocator.
+- يختبر overflow في حاصل ضرب Delay داخل ma_uint64 قبل allocation.
+- يختبر channel count صفر، وdelay frames صفر، وunknown/negative/out-of-range
+  sample format.
+- لا توجد stubs؛ الاختبار يبني complete generated header.
+- target make pcm-dynamic-channels يشغل الاختبار مرتين:
+  default و-DMA_MAX_CHANNELS=32.
+- تستخدم الاختبارات AddressSanitizer وUndefinedBehaviorSanitizer
+  وfloat-cast-overflow و-fno-sanitize-recover=all.
+- ASAN_OPTIONS=detect_leaks=0؛ لذلك لا ندعي LeakSanitizer coverage.
+
+حالة التحقق — GitHub Actions run #27:
+- الرابط:
+  https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/51953833039
+- المنصة: Ubuntu 24.04 x86_64 / GCC.
+- تم التحقق من upstream immutable SHA-256.
+- جميع patches 0001-0010 طُبقت بالترتيب؛ hunks الثلاثة في 0010 نجحت،
+  ولم ينتج patch reject.
+- generated header SHA-256:
+  4afb3e886322928c9ad1fd91b696e13a3837c765995caa9682fb4dfecdd3d3af
+- make size-max:
+  Default PASS، وMA_NO_STDINT PASS.
+- make pcm-rb-overflow:
+  Default: 34 checks PASS.
+  MA_NO_STDINT: 34 checks PASS.
+- make pcm-dynamic-channels:
+  Default: 14 checks PASS.
+  MA_MAX_CHANNELS=32: 14 checks PASS.
+- جميع الأهداف المطلوبة انتهت بنجاح.
+- لا ندعي اختبار 32-bit runtime؛ تم تشغيل CI على x86_64 فقط.
+- لم يتم اختبار Windows/macOS/iOS/Android/ARM native SDK أو backend
+  صوت حقيقي أو جهاز مادي.
+- لم يتم تنفيذ Full Audio Engine integration.
+
+القرار:
+- Patch 0010 مقبول بوصفه استيراد REPAIR-003 إلى ma-fork على المنصة
+  التي جرى التحقق منها: Ubuntu 24.04 x86_64/GCC.
+- الخطوة التالية في ترتيب الإصلاحات هي REPAIR-004 الخاص بتوسيع frame
+  sizes وحراس PCM range.
+- لم يتم تعديل main أو upstream/miniaudio.h.
+
+======================================================================
+END OF MA-FORK-IMPORT-003 — PORT REPAIR-003 AS PATCH 0010
+======================================================================

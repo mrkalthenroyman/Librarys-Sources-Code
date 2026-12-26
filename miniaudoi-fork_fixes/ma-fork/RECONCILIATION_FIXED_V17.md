@@ -1,6 +1,6 @@
 # Reconciliation: fixed_v17 (S1-S45) vs ma-fork
 
-Status: reconciliation in progress. REPAIR-001 is accepted as patch 0008 and REPAIR-002 is accepted as patch 0009 after full-header CI validation on Ubuntu 24.04 x86_64/GCC. Remaining repairs and platform/test matrices are pending.
+Status: REPAIR-001, REPAIR-002 and REPAIR-003 are accepted as patches 0008, 0009 and 0010 respectively, after full-header CI validation on Ubuntu 24.04 x86_64/GCC. Remaining repairs and platform/test matrices are pending.
 
 ## Immutable references
 
@@ -13,7 +13,7 @@ Status: reconciliation in progress. REPAIR-001 is accepted as patch 0008 and REP
 - ma-fork upstream Git blob: b8f61372d97c88b54b97227a5d1d60902726b8e4
 - ma-fork upstream SHA-256 in upstream/SHA256SUMS: 6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e
 
-The correct comparison target is the generated ma-fork header (upstream + patches in order), not the separate top-level miniaudio.h file. The ma-fork build output is generated and is not committed in the repository. The full ordered patch stack (0001-0009) has now been applied in GitHub Actions against the exact immutable upstream SHA. `make size-max` and `make pcm-rb-overflow` passed on Ubuntu 24.04 x86_64/GCC in normal and `MA_NO_STDINT` configurations; the PCM RB suite passed 34 checks per configuration. This validates REPAIR-001 and REPAIR-002 on that target only; it does not constitute the full `make check` matrix, a 32-bit runtime, native Windows/macOS/Android backend tests, hardware testing, or Engine integration.
+The correct comparison target is the generated ma-fork header (upstream + patches in order), not the separate top-level miniaudio.h file. The ma-fork build output is generated and is not committed in the repository. The full ordered patch stack (0001-0010) has now been applied in GitHub Actions against the exact immutable upstream SHA. `make size-max`, `make pcm-rb-overflow` and `make pcm-dynamic-channels` passed on Ubuntu 24.04 x86_64/GCC. The PCM RB suite passed 34 checks in both default and `MA_NO_STDINT` configurations; the dynamic-channel suite passed 14 checks in both the default and `MA_MAX_CHANNELS=32` builds. This validates REPAIR-001, REPAIR-002 and REPAIR-003 on that target only; it does not constitute a 32-bit runtime, native Windows/macOS/Android backend tests, hardware testing, the full `make check` matrix, or Engine integration.
 
 ## Existing ma-fork patch stack
 
@@ -28,14 +28,15 @@ The correct comparison target is the generated ma-fork header (upstream + patche
 | 0007 f32-to-integer NaN/large-value handling | a3b24c2aa5863df7f6182e3a32f30e0c22d311e3 | Core shared PCM f32-to-integer conversion paths overlap REPAIR-008 and should not be duplicated; retain the distinct private dr_mp3 SIMD conversion hunk when REPAIR-008 is ported. |
 | 0008 MA_SIZE_MAX 64-bit fallback | 7b4388882e282d1885f116169170dbaade2da72c | Port of REPAIR-001; full-header validation passed on Ubuntu 24.04 x86_64/GCC for normal and `MA_NO_STDINT`. |
 | 0009 PCM RB checked frame-to-byte conversion | 38da44ef2d4d2afa393272effbedf906788cfbc7 | Port of REPAIR-002; checked `size_t` conversion for all six PCM RB APIs plus generic commit/seek-write bounds required to preserve fixed_v17 semantics. Full-header CI passed: 34 checks in default and 34 in `MA_NO_STDINT` under ASan/UBSan/float-cast-overflow. |
+| 0010 dynamic-channel BPF and delay-size safety | d9f16851fe2c9434686e84914af2ad12d8df87df | Port of REPAIR-003; widens `ma_pcm_rb_init_ex()` BPF calculation before the `ma_uint32` representability check, validates delay allocation arithmetic in `ma_uint64`/`size_t`, clears the checked byte range, and widens delay sample indexing. Full-header CI passed 14 checks in default and `MA_MAX_CHANNELS=32` configurations. |
 
 ## Preliminary REPAIR mapping
 
 | fixed_v17 repair | ma-fork status | Next action |
 |---|---|---|
 | REPAIR-001 MA_SIZE_MAX portability | Not present in patches 0001-0007; upstream fallback remains 32-bit if SIZE_MAX is unavailable | Ported as patch 0008 on this reconciliation branch. It preserves the 64-bit `size_t` fallback and makes both preprocessor width tests cast-free. Full generated-header `make size-max` passed on 64-bit Ubuntu 24.04/GCC in normal and `MA_NO_STDINT` configurations. |
-| REPAIR-002 PCM ring-buffer frame/byte arithmetic | Ported as patch 0009; full-header CI pending | `ma_pcm_rb_get_size_in_bytes()` checks BPF/size_t conversion/multiplication; all six frame-based APIs use it. Two generic `ma_rb_commit_*` guards and the missing `ma_rb_seek_write()` offset bound are included to prevent checked oversized byte counts from wrapping or being reduced inside the generic layer. REPAIR-003 BPF-width and `ma_pcm_rb_init_ex()` changes remain separate. |
-| REPAIR-003 BPF width and dynamic channel counts | No equivalent identified | Port candidate; preserve the dynamic-channel contract. |
+| REPAIR-002 PCM ring-buffer frame/byte arithmetic | ACCEPTED as patch 0009 after full-header CI run #22 | `ma_pcm_rb_get_size_in_bytes()` checks BPF/size_t conversion/multiplication; all six frame-based APIs use it. Two generic `ma_rb_commit_*` guards and the missing `ma_rb_seek_write()` offset bound are included to prevent checked oversized byte counts from wrapping or being reduced inside the generic layer. |
+| REPAIR-003 BPF width and dynamic channel counts | ACCEPTED as patch 0010 after full-header CI run #27 | `ma_pcm_rb_init_ex()` computes bytes-per-frame in `ma_uint64` before narrowing and returns `MA_TOO_BIG` when the value cannot fit its `ma_uint32` BPF field. Delay allocation size uses checked `ma_uint64` arithmetic and `MA_SIZE_MAX`; delay sample indexing uses `size_t`. Dynamic APIs intentionally remain uncapped by `MA_MAX_CHANNELS`. |
 | REPAIR-004 widened frame size and PCM range guards | No equivalent identified | Port candidate; inspect backend-specific overlap with 0001/0006. |
 | REPAIR-005 checked heap layouts and Pink Noise alignment | No equivalent identified | Port candidate; retain checked-layout helpers and their dependent changes together. |
 | REPAIR-006 heap-backed lifecycle safety | No same-function overlap found with 0001 | Keep the slot allocator, job queue, object failure-cleanup and custom-resampler teardown changes; 0001 Resource Manager page-job ordering and Engine cleanup are separate layers. |
@@ -66,8 +67,8 @@ The correct comparison target is the generated ma-fork header (upstream + patche
 
 ## Immediate next steps
 
-- REPAIR-002 is accepted as patch 0009 after full-header CI run #22 passed. Proceed to the next unrepresented repair, REPAIR-003.
-- Keep REPAIR-003 BPF-width and `ma_pcm_rb_init_ex()` work separate from patch 0009's six frame/byte wrappers.
+- REPAIR-003 is accepted as patch 0010 after full-header CI run #27 passed. Proceed to REPAIR-004, widened frame sizes and PCM range guards.
+- Keep the public `ma_get_bytes_per_frame()` helper out of patch 0010; its consumers require a separate audit before any global width change.
 - Patch 0009 already includes generic `ma_rb_commit_read/write` and `ma_rb_seek_write` bounds required to preserve fixed_v17 behavior. When REPAIR-010 is imported, skip these exact guards and retain its remaining pointer-offset/subbuffer-layout improvements.
 - The 32-bit runtime matrix and native Windows/Apple/Android builds remain future work; the focused test's narrow-size_t branch is present but current CI was x86_64.
 
@@ -225,3 +226,45 @@ Decision:
 - Proceed to REPAIR-003, keeping BPF-width/`ma_pcm_rb_init_ex()` changes separate.
 - When importing REPAIR-010, do not duplicate the generic commit/seek-write bounds already included in patch 0009; retain its other pointer-offset and subbuffer-layout fixes.
 - Neither `main` nor `upstream/miniaudio.h` has been modified.
+
+
+## REPAIR-003 import status (patch 0010) — 2026-12-26
+
+Patch:
+- `patches/0010-dynamic-channel-bpf-and-delay-size-safety.patch`
+- Git blob SHA: `d9f16851fe2c9434686e84914af2ad12d8df87df`
+- Test: `tests/pcm_dynamic_channels.c`
+- Test Git blob SHA validated by full-header run #27: `2f682e98e0c8d118781f9645d3f70497cc07876d`
+- Makefile blob SHA: `fa133f03f055c1fc995e0ed862dd1690a6cbc592`
+- Workflow blob SHA: `3b8c3087d53ada6253ebe0d4e0f179c01b865d1e`
+
+Scope and arithmetic:
+- `ma_pcm_rb_init_ex()` now validates channels and the `ma_format` enum before consulting the sample-size table. It computes `bytesPerSample * channels` in `ma_uint64`, returns `MA_TOO_BIG` if the mathematical BPF exceeds `UINT32_MAX`, and only then narrows to the `ma_uint32` BPF stored by `ma_pcm_rb`.
+- The PCM ring-buffer initializer checks both subbuffer frame-to-byte products against `MA_SIZE_MAX` before converting them to `size_t` and calling `ma_rb_init_ex()`. This is separate from patch 0009's six runtime frame/byte wrappers.
+- `ma_delay_init()` calculates the f32 BPF directly in `ma_uint64`, checks multiplication by `delayInFrames` for `ma_uint64` overflow, and verifies the result is representable by `size_t` before allocation. The zero-initialization uses `ma_zero_memory_64()` with the exact validated byte count rather than recomputing the size through the narrow BPF helper.
+- `ma_delay_process_pcm_frames()` computes the internal sample index in `size_t`, so `cursor * channels` is not evaluated in `ma_uint32`.
+- No `MA_MAX_CHANNELS` cap was added to the dynamic-channel PCM ring-buffer or delay APIs. The public `ma_get_bytes_per_frame()` helper was deliberately left unchanged; its other call sites are outside this repair and need their own compatibility audit.
+- Public API and structure layout are unchanged.
+
+Regression:
+- A 255-channel f32 PCM ring buffer and a 255-channel delay both initialize successfully.
+- A two-frame, 255-channel delay processes all 510 samples and preserves the expected sample values.
+- f32 BPF for `channels=0x40000001` is exactly 4,294,967,300 bytes. The PCM ring buffer rejects it with `MA_TOO_BIG` before narrowing; the delay path preserves the full value for allocator/size validation.
+- On the 64-bit runner, the refusing custom allocator observed the full 4,294,967,300-byte delay request. The test also exercises `ma_uint64` multiplication overflow, zero channels/frames, unknown sample format, and negative/out-of-range enum values.
+- The test has no stubs and compiles against the complete generated header. Target `make pcm-dynamic-channels` builds and runs it both normally and with `-DMA_MAX_CHANNELS=32`, proving the dynamic APIs do not inherit the fixed channel-map limit.
+
+Full-header validation — GitHub Actions run #27:
+- URL: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/51953833039
+- Runner: Ubuntu 24.04 x86_64 / GCC.
+- The immutable upstream SHA-256 was verified and patches 0001-0010 all applied in order. Patch 0010's three hunks applied successfully; there were no reject files.
+- Generated header SHA-256: `4afb3e886322928c9ad1fd91b696e13a3837c765995caa9682fb4dfecdd3d3af`.
+- `make size-max`: PASS in default and `MA_NO_STDINT` configurations.
+- `make pcm-rb-overflow`: 34 checks PASS in default and 34 checks PASS in `MA_NO_STDINT`.
+- `make pcm-dynamic-channels`: 14 checks PASS in default and 14 checks PASS with `MA_MAX_CHANNELS=32`.
+- All test builds used AddressSanitizer, UndefinedBehaviorSanitizer, float-cast-overflow and `-fno-sanitize-recover=all`. `ASAN_OPTIONS=detect_leaks=0` was used; LeakSanitizer coverage is not claimed.
+- The runner was 64-bit x86_64. The 32-bit `size_t` code path is present but was not executed. No native Windows/macOS/iOS/Android/ARM backend, real audio device or full Engine integration was tested.
+
+Decision:
+- REPAIR-003 is **ACCEPTED** as patch 0010 for the verified Ubuntu 24.04 x86_64/GCC target.
+- REPAIR-004, widened frame sizes and PCM range guards, is the next unrepresented repair.
+- Neither `main` nor `upstream/miniaudio.h` was modified.
