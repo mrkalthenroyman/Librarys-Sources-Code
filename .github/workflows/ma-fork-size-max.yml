@@ -31,7 +31,7 @@ jobs:
           sha256sum -c upstream/SHA256SUMS
           test "$(sha256sum upstream/miniaudio.h | cut -d' ' -f1)" = "6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e"
 
-      - name: Apply patches verbosely and inspect generated helper guards
+      - name: Apply patches verbosely and run full-header regression
         working-directory: miniaudoi-fork_fixes/ma-fork
         run: |
           set -eux
@@ -46,22 +46,8 @@ jobs:
           echo "--- size guard matches ---"
           grep -nE '^#if.*MA_SIZE_MAX' build/miniaudio.h || true
           echo "--- patch reject/original files ---"
-          find build -maxdepth 1 -type f | grep -E '\\.(rej|orig)
-          make size-max CC=gcc
-          echo "GENERATED_HEADER_SHA256=$(sha256sum build/miniaudio.h | cut -d' ' -f1)"
-
-      - name: Upload patch diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ma-fork-size-max-patch-diagnostics
-          if-no-files-found: ignore
-          path: |
-            miniaudoi-fork_fixes/ma-fork/build/miniaudio.h
-            miniaudoi-fork_fixes/ma-fork/build/miniaudio.h.rej
-            miniaudoi-fork_fixes/ma-fork/build/miniaudio.h.orig
-            miniaudoi-fork_fixes/ma-fork/build/patch.log
- || true
+          find build -maxdepth 1 -type f -name '*.rej' -print
+          find build -maxdepth 1 -type f -name '*.orig' -print
           make size-max CC=gcc
           echo "GENERATED_HEADER_SHA256=$(sha256sum build/miniaudio.h | cut -d' ' -f1)"
 
