@@ -55,6 +55,50 @@ static int test_checked_pcm_frame_range_helper(void)
     return 0;
 }
 
+static int test_pcm_rb_wide_bpf_getters(void)
+{
+    ma_pcm_rb rb;
+    ma_uint32 frameCount;
+    void* pBuffer = NULL;
+    float* pSamples;
+    ma_result result;
+    ma_uint32 i;
+
+    result = ma_pcm_rb_init(ma_format_f32, 255, 4, NULL, NULL, &rb);
+    if (result != MA_SUCCESS) return 80;
+    if (ma_pcm_rb_get_bpf(&rb) != (ma_uint64)1020) {
+        ma_pcm_rb_uninit(&rb);
+        return 81;
+    }
+    if (ma_pcm_rb_get_subbuffer_size(&rb) != 4 ||
+        ma_pcm_rb_available_read(&rb) != 0 ||
+        ma_pcm_rb_available_write(&rb) != 4 ||
+        ma_pcm_rb_pointer_distance(&rb) != 0) {
+        ma_pcm_rb_uninit(&rb);
+        return 82;
+    }
+
+    frameCount = 1;
+    result = ma_pcm_rb_acquire_write(&rb, &frameCount, &pBuffer);
+    if (result != MA_SUCCESS || frameCount != 1 || pBuffer == NULL) {
+        ma_pcm_rb_uninit(&rb);
+        return 83;
+    }
+    pSamples = (float*)pBuffer;
+    for (i = 0; i < 255; ++i) pSamples[i] = (float)i;
+    result = ma_pcm_rb_commit_write(&rb, 1);
+    if (result != MA_SUCCESS ||
+        ma_pcm_rb_available_read(&rb) != 1 ||
+        ma_pcm_rb_available_write(&rb) != 3 ||
+        ma_pcm_rb_pointer_distance(&rb) != 1) {
+        ma_pcm_rb_uninit(&rb);
+        return 84;
+    }
+
+    ma_pcm_rb_uninit(&rb);
+    return 0;
+}
+
 static int test_pcm_rb_overflow(void)
 {
     ma_pcm_rb rb;
@@ -315,6 +359,7 @@ int main(void)
     int result;
     result = test_bytes_per_frame(); if (result != 0) return result;
     result = test_checked_pcm_frame_range_helper(); if (result != 0) return result;
+    result = test_pcm_rb_wide_bpf_getters(); if (result != 0) return result;
     result = test_pcm_rb_overflow(); if (result != 0) return result;
     result = test_delay_255_channels(); if (result != 0) return result;
     result = test_generic_frame_byte_overflow(); if (result != 0) return result;

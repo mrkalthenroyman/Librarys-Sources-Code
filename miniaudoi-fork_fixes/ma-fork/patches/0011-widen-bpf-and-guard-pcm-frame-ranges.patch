@@ -562,6 +562,175 @@
 +        default: return MA_INVALID_OPERATION;   /* Should never hit this. */
 +    }
 +}
+@@ -58843,1 +58843,1 @@
+-static MA_INLINE ma_uint32 ma_pcm_rb_get_bpf(ma_pcm_rb* pRB)
++static MA_INLINE ma_uint64 ma_pcm_rb_get_bpf(ma_pcm_rb* pRB)
+@@ -58914,5 +58914,5 @@
+-MA_API ma_result ma_pcm_rb_acquire_read(ma_pcm_rb* pRB, ma_uint32* pSizeInFrames, void** ppBufferOut)
+-{
+-    size_t sizeInBytes;
+-    ma_uint32 bpf;
+-    ma_result result;
++MA_API ma_result ma_pcm_rb_acquire_read(ma_pcm_rb* pRB, ma_uint32* pSizeInFrames, void** ppBufferOut)
++{
++    size_t sizeInBytes;
++    ma_uint64 bpf;
++    ma_result result;
+@@ -58943,5 +58943,5 @@
+-MA_API ma_result ma_pcm_rb_acquire_write(ma_pcm_rb* pRB, ma_uint32* pSizeInFrames, void** ppBufferOut)
+-{
+-    size_t sizeInBytes;
+-    ma_uint32 bpf;
+-    ma_result result;
++MA_API ma_result ma_pcm_rb_acquire_write(ma_pcm_rb* pRB, ma_uint32* pSizeInFrames, void** ppBufferOut)
++{
++    size_t sizeInBytes;
++    ma_uint64 bpf;
++    ma_result result;
+@@ -58990,8 +58990,15 @@
+-MA_API ma_int32 ma_pcm_rb_pointer_distance(ma_pcm_rb* pRB)
+-{
+-    if (pRB == NULL) {
+-        return 0;
+-    }
+-
+-    return ma_rb_pointer_distance(&pRB->rb) / ma_pcm_rb_get_bpf(pRB);
+-}
++MA_API ma_int32 ma_pcm_rb_pointer_distance(ma_pcm_rb* pRB)
++{
++    ma_uint64 bpf;
++
++    if (pRB == NULL) {
++        return 0;
++    }
++
++    bpf = ma_pcm_rb_get_bpf(pRB);
++    if (bpf == 0 || bpf > 0x7FFFFFFFULL) {
++        return 0;
++    }
++
++    return ma_rb_pointer_distance(&pRB->rb) / (ma_int32)bpf;
++}
+@@ -58999,8 +58999,15 @@
+-MA_API ma_uint32 ma_pcm_rb_available_read(ma_pcm_rb* pRB)
+-{
+-    if (pRB == NULL) {
+-        return 0;
+-    }
+-
+-    return ma_rb_available_read(&pRB->rb) / ma_pcm_rb_get_bpf(pRB);
+-}
++MA_API ma_uint32 ma_pcm_rb_available_read(ma_pcm_rb* pRB)
++{
++    ma_uint64 bpf;
++
++    if (pRB == NULL) {
++        return 0;
++    }
++
++    bpf = ma_pcm_rb_get_bpf(pRB);
++    if (bpf == 0) {
++        return 0;
++    }
++
++    return (ma_uint32)((ma_uint64)ma_rb_available_read(&pRB->rb) / bpf);
++}
+@@ -59008,8 +59008,15 @@
+-MA_API ma_uint32 ma_pcm_rb_available_write(ma_pcm_rb* pRB)
+-{
+-    if (pRB == NULL) {
+-        return 0;
+-    }
+-
+-    return ma_rb_available_write(&pRB->rb) / ma_pcm_rb_get_bpf(pRB);
+-}
++MA_API ma_uint32 ma_pcm_rb_available_write(ma_pcm_rb* pRB)
++{
++    ma_uint64 bpf;
++
++    if (pRB == NULL) {
++        return 0;
++    }
++
++    bpf = ma_pcm_rb_get_bpf(pRB);
++    if (bpf == 0) {
++        return 0;
++    }
++
++    return (ma_uint32)((ma_uint64)ma_rb_available_write(&pRB->rb) / bpf);
++}
+@@ -59017,8 +59017,15 @@
+-MA_API ma_uint32 ma_pcm_rb_get_subbuffer_size(ma_pcm_rb* pRB)
+-{
+-    if (pRB == NULL) {
+-        return 0;
+-    }
+-
+-    return (ma_uint32)(ma_rb_get_subbuffer_size(&pRB->rb) / ma_pcm_rb_get_bpf(pRB));
+-}
++MA_API ma_uint32 ma_pcm_rb_get_subbuffer_size(ma_pcm_rb* pRB)
++{
++    ma_uint64 bpf;
++
++    if (pRB == NULL) {
++        return 0;
++    }
++
++    bpf = ma_pcm_rb_get_bpf(pRB);
++    if (bpf == 0) {
++        return 0;
++    }
++
++    return (ma_uint32)((ma_uint64)ma_rb_get_subbuffer_size(&pRB->rb) / bpf);
++}
+@@ -59026,8 +59026,15 @@
+-MA_API ma_uint32 ma_pcm_rb_get_subbuffer_stride(ma_pcm_rb* pRB)
+-{
+-    if (pRB == NULL) {
+-        return 0;
+-    }
+-
+-    return (ma_uint32)(ma_rb_get_subbuffer_stride(&pRB->rb) / ma_pcm_rb_get_bpf(pRB));
+-}
++MA_API ma_uint32 ma_pcm_rb_get_subbuffer_stride(ma_pcm_rb* pRB)
++{
++    ma_uint64 bpf;
++
++    if (pRB == NULL) {
++        return 0;
++    }
++
++    bpf = ma_pcm_rb_get_bpf(pRB);
++    if (bpf == 0) {
++        return 0;
++    }
++
++    return (ma_uint32)((ma_uint64)ma_rb_get_subbuffer_stride(&pRB->rb) / bpf);
++}
+@@ -59035,8 +59035,15 @@
+-MA_API ma_uint32 ma_pcm_rb_get_subbuffer_offset(ma_pcm_rb* pRB, ma_uint32 subbufferIndex)
+-{
+-    if (pRB == NULL) {
+-        return 0;
+-    }
+-
+-    return (ma_uint32)(ma_rb_get_subbuffer_offset(&pRB->rb, subbufferIndex) / ma_pcm_rb_get_bpf(pRB));
+-}
++MA_API ma_uint32 ma_pcm_rb_get_subbuffer_offset(ma_pcm_rb* pRB, ma_uint32 subbufferIndex)
++{
++    ma_uint64 bpf;
++
++    if (pRB == NULL) {
++        return 0;
++    }
++
++    bpf = ma_pcm_rb_get_bpf(pRB);
++    if (bpf == 0) {
++        return 0;
++    }
++
++    return (ma_uint32)((ma_uint64)ma_rb_get_subbuffer_offset(&pRB->rb, subbufferIndex) / bpf);
++}
 @@ -68578,1 +68578,1 @@
 -    ma_uint32 bpf = bps * pWaveform->config.channels;
 +    ma_uint64 bpf = (ma_uint64)bps * (ma_uint64)pWaveform->config.channels;
@@ -821,3 +990,4 @@
 +
 +    return MA_SUCCESS;
 +}
+
