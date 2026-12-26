@@ -345,3 +345,40 @@ Decision:
 - Patch 0014 is accepted for the tested CI matrix only.
 - REPAIR-004 is still open: audio(4), OSS, OpenSL ES and remaining device cache/intermediary allocations must be reviewed before REPAIR-005.
 - Neither `main` nor `upstream/miniaudio.h` was modified.
+
+
+
+## REPAIR-004 — patch 0015 (NetBSD/OpenBSD audio(4))
+
+- Patch: `patches/0015-audio4-buffer-size-guards.patch`
+- Patch blob SHA: `67db5ab18437213c7be88084c3ca2d46bae6da5b`
+- Test: `tests/audio4_size_guards.c`; final blob SHA `e01085633189b50693e4adc61da0259f774ecfbf`.
+- Make target: `make audio4-size-guards`.
+
+Implementation:
+- Added `ma_get_pcm_frame_range_size_with_limits()`, which reuses the checked PCM frame-range helper, validates min/max bounds and `MA_SIZE_MAX`, and leaves output unchanged on failure.
+- Added `ma_get_pcm_frame_count_from_byte_count()`, which validates format/channels/BPF, divides in `ma_uint64`, floors incomplete trailing frames to preserve current callback semantics, and rejects values above `UINT32_MAX`.
+- NetBSD audio(4): period byte counts are widened and bounded before assignment to unsigned `fdInfo.blocksize`; the returned block size is validated before converting it back to frames.
+- OpenBSD audio(4): requested bytes are bounded before assignment to unsigned `fdPar.round`; returned format, channel count and block size are checked before frame conversion.
+- The NetBSD/OpenBSD fields are unsigned, so the code checks their unsigned representation bound rather than incorrectly using `INT_MAX`.
+- audio4 callbacks now retain POSIX `ssize_t` results. Requested PCM byte ranges are checked against `MA_SSIZE_MAX` before conversion to `size_t` and the system call. Returned byte counts are converted to frame counts without narrowing first.
+
+Regression:
+- The focused test exercises the actual shared helpers without opening a BSD device.
+- Covers ordinary and clamped sizes, max-bound rejection, invalid min/max, normal/partial byte-to-frame conversion, UINT32 frame overflow, invalid format/channels and null output.
+- `AUDIO4_SIZE_GUARD_RESULT=PASS checks=10` in both default and `MA_NO_STDINT`.
+- The first full-header attempt, CI #42, applied patches 0001-0015 cleanly but stopped because the test expected 64 frames for 512 bytes of s16 stereo. The correct bytes-per-frame is 4, so the test expectation was corrected to 128 frames (and 127 for 510 bytes). No implementation logic changed.
+- Full-header CI #43: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/51985099865
+- The immutable upstream checksum was verified; patches 0001-0015 applied in order; C89/C11/C++17 warnings, smoke, MinGW compile-only and existing regressions passed.
+- Generated header SHA-256: `6fa56eed9d11929fe5ab2f07523690929e554390adfd959a73469f967191eafa`.
+
+Validation limits:
+- Ubuntu 24.04 x86_64/GCC only. The arithmetic test has `MA_NO_DEVICE_IO`; native NetBSD/OpenBSD audio(4) headers, BSD builds and device runtime were not tested.
+- MinGW is compile-only; no 32-bit runtime, ARM/NEON, physical device or full Audio Engine integration test.
+- `ASAN_OPTIONS=detect_leaks=0`; LeakSanitizer coverage is not claimed.
+- The existing non-fatal C89 `-Wlong-long` warning remains tracked separately (generated header line 59950 in run #43).
+
+Decision:
+- Patch 0015 is accepted for the CI matrix above only.
+- REPAIR-004 remains open: OSS, OpenSL ES and remaining device cache/intermediary allocations still require review. REPAIR-005 remains deferred.
+- Neither `main` nor `upstream/miniaudio.h` was modified.
