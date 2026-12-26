@@ -10,6 +10,8 @@ New functionality lives in `ext/` and only uses miniaudio's public API, so it su
     tools/update-upstream.sh <tag> # per patch: APPLIES / ALREADY UPSTREAM (delete it) / CONFLICT (rebase by hand)
 
 ## Library patches
+
+Patch 0008 adds the focused `make size-max` regression target; it is also part of `make check`.
 | # | What | Evidence | Verified on |
 |---|------|----------|-------------|
 | 0001 | Upstream `dev` fixes not in 0.11.26: WASAPI reroute/leak/NULL-client fixes, AAudio performance profile kept on reroute, resource-manager job-order races, decoder VFS handle leak, engine init leak, seek resampler reset, dr_wav/dr_flac/dr_mp3 hardening, JACK error silencing | read from the upstream diff | Linux build and tests; **compiles for Windows (MinGW, not executed)**. The WASAPI/AAudio/JACK logic itself is untested. |
@@ -19,6 +21,7 @@ New functionality lives in `ext/` and only uses miniaudio's public API, so it su
 | 0005 | Public `ma_device_post_notification_{started,stopped,rerouted,interruption_began,interruption_ended}`. Custom backends had no way to tell the application about a disconnect or driver reset | soft driver test: reroute and disconnect notifications delivered, data stops | Linux |
 | 0006 | Duplex playback: whatever could not be produced (device not yet started, capture underrun) is now silence. It used to leave the backend's output buffer untouched, i.e. stale audio or uninitialized memory went to the speakers | deterministic repro: 960 stale samples reached the output before, 0 after | Linux, ASan+UBSan+TSan |
 | 0007 | f32 -> integer conversions: NaN becomes 0 (was UB), and the SSE2 f32->s16 path now clips before scaling. Before, any |x| above about 65536 (and NaN) came out as **-32768**, so a huge positive sample was a full-scale negative click | 1e30 and 3.4e38 gave -32768; 3 UBSan reports -> 0; 1059 converter checks | Linux (SSE2 path). The NEON path was not changed and not run. |
+| 0008 | Preserve the full 64-bit `size_t` fallback when `SIZE_MAX` is unavailable; replace two preprocessor comparisons against typed `MA_SIZE_MAX` with `MA_SIZE_MAX_IS_64BIT` | Upstream baseline mismatch reproduced on 64-bit `MA_NO_STDINT`; focused copy/zero, width and maximum-value checks | x86_64 partial S1-S45 source: normal + `MA_NO_STDINT`, ASan/UBSan/float-cast-overflow and strict C89 syntax pass. Patch context fixture applies. Full generated ma-fork header / `make check` not run in this environment. |
 
 ## Extensions (`ext/`, additive)
 | File | Provides | Verified |
