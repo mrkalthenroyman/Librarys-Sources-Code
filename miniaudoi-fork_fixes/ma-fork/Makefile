@@ -10,7 +10,7 @@ EXT     := src/ma_ext.c
 MA      := build/miniaudio.c
 TONES   := /tmp/rt/tone.wav
 
-.PHONY: header tones warnings win-compile smoke sanitize tsan ext-test ext-binaural ext-resampler ext-softdriver convert size-max pcm-rb-overflow pcm-dynamic-channels \
+.PHONY: header tones warnings win-compile smoke sanitize tsan ext-test ext-binaural ext-resampler ext-softdriver convert size-max pcm-rb-overflow pcm-dynamic-channels pcm-bpf-range \
         ext-tsan binaural-tsan resampler-tsan softdriver-tsan rt-audit fuzz check check-tsan clean
 header:   ; sh tools/apply-patches.sh
 tones:    ; @test -f $(TONES) || (mkdir -p /tmp/rt && cd /tmp/rt && sox -n -r 44100 -c 2 -b 16 tone.wav synth 12 sine 440 sine 660 tremolo 5 && flac -s -f tone.wav -o tone.flac && lame --quiet tone.wav tone.mp3)
@@ -37,6 +37,11 @@ pcm-rb-overflow: header   ## checked PCM frame-to-byte arithmetic and generic RB
 pcm-dynamic-channels: header   ## wide BPF arithmetic and dynamic channel-count regression
 	$(CC) -std=gnu99 -g -O1 $(SANF) $(INC) tests/pcm_dynamic_channels.c -o build/pcm_dynamic_channels $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/pcm_dynamic_channels
 	$(CC) -std=gnu99 -g -O1 $(SANF) -DMA_MAX_CHANNELS=32 $(INC) tests/pcm_dynamic_channels.c -o build/pcm_dynamic_channels_cap32 $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/pcm_dynamic_channels_cap32
+
+pcm-bpf-range: header   ## widened BPF and checked public PCM frame-range regression
+	$(CC) -std=gnu99 -g -O1 $(SANF) $(INC) tests/pcm_bpf_range.c -o build/pcm_bpf_range $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/pcm_bpf_range
+	$(CC) -std=gnu99 -g -O1 $(SANF) -DMA_NO_STDINT $(INC) tests/pcm_bpf_range.c -o build/pcm_bpf_range_no_stdint $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/pcm_bpf_range_no_stdint
+	$(CC) -std=gnu99 -g -O1 $(SANF) -DMA_MAX_CHANNELS=32 $(INC) tests/pcm_bpf_range.c -o build/pcm_bpf_range_cap32 $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/pcm_bpf_range_cap32
 
 smoke: header
 	$(CC) -std=gnu99 -g -O1 $(SAN) $(INC) tests/smoke.c $(MA) -o build/smoke $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/smoke
@@ -71,6 +76,6 @@ fuzz: header
 	$(CC) -std=gnu99 -g -O1 $(SANF) $(INC) tests/fuzz_decoders.c $(MA) -o build/fuzz $(LIBS)
 	@echo "usage: ASAN_OPTIONS=abort_on_error=1:detect_leaks=0 build/fuzz <file> <iterations> <mode 0=auto 1=wav 2=flac 3=mp3> <seed>"
 
-check: warnings size-max pcm-rb-overflow pcm-dynamic-channels sanitize convert ext-test ext-binaural ext-resampler ext-softdriver          ## everything that runs on a POSIX host
+check: warnings size-max pcm-rb-overflow pcm-dynamic-channels pcm-bpf-range sanitize convert ext-test ext-binaural ext-resampler ext-softdriver          ## everything that runs on a POSIX host
 check-tsan: tsan ext-tsan binaural-tsan resampler-tsan softdriver-tsan
 clean:    ; rm -rf build
