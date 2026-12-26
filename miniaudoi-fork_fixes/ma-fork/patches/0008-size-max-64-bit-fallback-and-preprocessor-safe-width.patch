@@ -1,6 +1,6 @@
 --- a/miniaudio.h
 +++ b/miniaudio.h
-@@ -3851,7 +3851,15 @@
+@@ -3851,7 +3851,16 @@
 -#if defined(SIZE_MAX)
 +#define MA_UINT64_MAX      (((ma_uint64)0xFFFFFFFF << 32) | (ma_uint64)0xFFFFFFFF)   /* Weird shifting syntax is for VC6 compatibility. */
 +
@@ -20,13 +20,13 @@
 +#else
 +    #define MA_SIZE_MAX_IS_64BIT 0
 +#endif
-@@ -13452,7 +13460,7 @@
+@@ -13452,3 +13461,3 @@
  static MA_INLINE void ma_copy_memory_64(void* dst, const void* src, ma_uint64 sizeInBytes)
  {
 -#if MA_SIZE_MAX > 0xFFFFFFFF
 +#if MA_SIZE_MAX_IS_64BIT
      MA_COPY_MEMORY(dst, src, (size_t)sizeInBytes);
-@@ -13472,7 +13480,7 @@
+@@ -13472,3 +13481,3 @@
  static MA_INLINE void ma_zero_memory_64(void* dst, ma_uint64 sizeInBytes)
  {
 -#if MA_SIZE_MAX > 0xFFFFFFFF
