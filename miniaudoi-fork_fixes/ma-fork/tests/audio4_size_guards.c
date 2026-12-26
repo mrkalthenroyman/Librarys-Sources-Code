@@ -37,11 +37,11 @@ static int test_byte_count_to_frame_count(void)
 
     frameCount = 0;
     result = ma_get_pcm_frame_count_from_byte_count(ma_format_s16, 2, 512, &frameCount);
-    if (result != MA_SUCCESS || frameCount != 64) return 5;
+    if (result != MA_SUCCESS || frameCount != 128) return 5;
 
     frameCount = 0;
     result = ma_get_pcm_frame_count_from_byte_count(ma_format_s16, 2, 510, &frameCount);
-    if (result != MA_SUCCESS || frameCount != 63) return 6;
+    if (result != MA_SUCCESS || frameCount != 127) return 6;
 
     frameCount = 0x13572468U;
     result = ma_get_pcm_frame_count_from_byte_count(ma_format_u8, 1, (ma_uint64)0x100000000ULL, &frameCount);
