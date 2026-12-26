@@ -1,6 +1,6 @@
 --- a/miniaudio.h
 +++ b/miniaudio.h
-@@ -6220,3 +6220,58 @@
+@@ -6220,6 +6220,61 @@
      *pSizeInBytes = sizeInBytes;
      return MA_SUCCESS;
  }
@@ -59,6 +59,9 @@
 +    *pBufferCount = bufferCount;
 +    return MA_SUCCESS;
 +}
+ 
+ /*
+ Converts a log level to a string.
 @@ -35150,43 +35172,43 @@
  static AudioBufferList* ma_allocate_AudioBufferList__coreaudio(ma_uint32 sizeInFrames, ma_format format, ma_uint32 channels, ma_stream_layout layout, const ma_allocation_callbacks* pAllocationCallbacks)
  {
