@@ -46,7 +46,22 @@ jobs:
           echo "--- size guard matches ---"
           grep -nE '^#if.*MA_SIZE_MAX' build/miniaudio.h || true
           echo "--- patch reject/original files ---"
-          find build -maxdepth 1 -type f \\( -name '*.rej' -o -name '*.orig' \\) -print
+          find build -maxdepth 1 -type f | grep -E '\\.(rej|orig)
+          make size-max CC=gcc
+          echo "GENERATED_HEADER_SHA256=$(sha256sum build/miniaudio.h | cut -d' ' -f1)"
+
+      - name: Upload patch diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ma-fork-size-max-patch-diagnostics
+          if-no-files-found: ignore
+          path: |
+            miniaudoi-fork_fixes/ma-fork/build/miniaudio.h
+            miniaudoi-fork_fixes/ma-fork/build/miniaudio.h.rej
+            miniaudoi-fork_fixes/ma-fork/build/miniaudio.h.orig
+            miniaudoi-fork_fixes/ma-fork/build/patch.log
+ || true
           make size-max CC=gcc
           echo "GENERATED_HEADER_SHA256=$(sha256sum build/miniaudio.h | cut -d' ' -f1)"
 
