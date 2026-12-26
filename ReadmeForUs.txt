@@ -15701,3 +15701,126 @@ Buffer frame/byte. يجب فحص اعتماده على helpers من REPAIR-001/0
 ======================================================================
 END OF MA-FORK-RECONCILIATION — FIXED_V17 OVERLAP AUDIT
 ======================================================================
+
+
+
+======================================================================
+MA-FORK-IMPORT-002 — PORT REPAIR-002 AS PATCH 0009 (2026-12-26)
+======================================================================
+
+الهدف:
+نقل إصلاح حساب frameCount إلى bytes في PCM Ring Buffer إلى سلسلة ma-fork
+من دون تغيير واجهات المكتبة العامة أو تعديل upstream.
+
+مرجع المصدر:
+- miniaudio v0.11.26
+- commit: 877ea4a7c2601c7b0f2a44e83dfac42e6470fea6
+- upstream header blob: b8f61372d97c88b54b97227a5d1d60902726b8e4
+- fixed_v17 المرجعي هو fragment S1-S45، ولا يتم استخدامه كبديل للهيدر الكامل.
+
+المشكلة:
+- واجهات ma_pcm_rb_* تستقبل frame counts من نوع ma_uint32.
+- طبقة ma_rb_* تستقبل byte counts من نوع size_t.
+- acquire_read/acquire_write كانتا تضربان frame count في bytes-per-frame
+  مباشرة قبل تمرير الناتج إلى ma_rb.
+- commit_read/commit_write/seek_read/seek_write كانت تضرب قيم ma_uint32
+  في BPF من نوع ma_uint32، ما يسمح بحدوث overflow قبل وصول الناتج إلى
+  دوال ma_rb حتى على أنظمة 64-bit.
+- acquire APIs قد تفقد جزءاً من الطلب قبل أن تتمكن ma_rb من تطبيق
+  clamp الصحيح على السعة المتاحة.
+
+التعديل في Patch 0009:
+- أُضيف helper داخلي:
+  ma_pcm_rb_get_size_in_bytes()
+- يتحقق من المؤشرات، وBPF غير الصفري، وقابلية تمثيل frameCount في size_t،
+  ومن حد SIZE_MAX / bytesPerFrame قبل الضرب.
+- لا يكتب قيمة output إلا بعد نجاح جميع الفحوص.
+- تم ربط العمليات الست به:
+  ma_pcm_rb_acquire_read()
+  ma_pcm_rb_acquire_write()
+  ma_pcm_rb_commit_read()
+  ma_pcm_rb_commit_write()
+  ma_pcm_rb_seek_read()
+  ma_pcm_rb_seek_write()
+- تظل acquire operations محافظة على clamp behavior للطلبات الكبيرة
+  القابلة للتمثيل.
+- الطلب غير القابل للتمثيل يعيد MA_TOO_BIG قبل تعديل frame count أو output.
+- الطلب القابل للتمثيل الذي يتجاوز سعة الحلقة يظل يصل إلى ma_rb ويُرفض
+  بنتيجة السعة الأصلية MA_INVALID_ARGS.
+- أُضيف فحص NULL لـpSizeInFrames في ma_pcm_rb_acquire_write()؛ كان غائباً
+  في upstream لكنه موجود في مصدر S1-S45.
+- لم نغير ma_pcm_rb_get_bpf() أو ma_pcm_rb_init_ex() أو
+  ma_get_bytes_per_frame()؛ فحص عرض BPF وتهيئة الحلقة جزء من REPAIR-003
+  وليس هذا الاستيراد.
+
+اعتماد لازم أُضيف إلى نفس Patch:
+- مصدر S1-S45 يتضمن subtraction-based boundary checks داخل
+  ma_rb_commit_read() وma_rb_commit_write() قبل narrowing إلى ma_uint32.
+- upstream v0.11.26 كان يحول readOffsetInBytes + sizeInBytes أو
+  writeOffsetInBytes + sizeInBytes إلى ma_uint32 أولاً ثم يقارن الناتج.
+- لذلك فإن تمرير byte count صحيح وموسع مثل 0x100000040 وحده لا يكفي:
+  قد يلتف داخل generic RB قبل مقارنة الحد.
+- احتفظ Patch 0009 بحارسي الحدود الأصليين في الدالتين العامتين كي لا
+  نعيد فتح overflow بعد طبقة PCM.
+- هذا ليس تغييراً غير مرتبط؛ هو شرط للحفاظ على السلوك المصحح في مصدرنا
+  المرجعي بعد انتقال الفحص إلى طبقة PCM.
+
+الملفات:
+- Patch:
+  miniaudoi-fork_fixes/ma-fork/patches/
+  0009-pcm-ring-buffer-checked-frame-byte-conversion.patch
+- Patch Git blob:
+  bd4c315ceb025acdd1320fcfdf8b98dc6052c5cc
+- Test:
+  miniaudoi-fork_fixes/ma-fork/tests/pcm_rb_size_overflow.c
+- Test Git blob:
+  7b9b8955ceea6c66ef5959545fcda5cf5266307c
+- Makefile Git blob بعد إضافة pcm-rb-overflow:
+  7987afb2b26a522d7948313c2517884302273cfd
+- Workflow Git blob بعد توسيع التحقق:
+  b0266dda122821b585d36f9cc41ca27fdc75a4ab
+- README Git blob:
+  11e622f4252e51bd87b201dc78dcde3e7202a9e5
+
+الاختبار:
+- يهيئ f32 stereo PCM Ring Buffer بسعة 8 frames.
+- يتحقق من helper في الحالة العادية: 8 frames × 8 bytes = 64 bytes.
+- يختبر frameCount=0x20000008؛ القيمة الرياضية هي 0x100000040 bytes.
+- على 64-bit يتأكد من بقاء الحجم الرياضي الكامل، لا 0x40 بعد الالتفاف.
+- على size_t الأضيق يتأكد من MA_TOO_BIG وعدم تغيير output sentinel.
+- يختبر acquire/commit/read العادية وصحة بيانات PCM.
+- يختبر جميع wrapper paths الستة عند overflow.
+- يختبر clamp لطلبات acquire الكبيرة عندما تكون قابلة للتمثيل.
+- يختبر generic ma_rb commit boundary checks مباشرة.
+- يختبر NULL pSizeInFrames في acquire_write.
+
+البناء:
+- أُضيف target: make pcm-rb-overflow
+- يشغّل target الوضع العادي وMA_NO_STDINT، باستخدام:
+  AddressSanitizer, UndefinedBehaviorSanitizer, float-cast-overflow
+  و-fno-sanitize-recover=all.
+- أُضيف target إلى make check.
+- تم تحديث GitHub Actions لتطبيق patches 0001-0009 من upstream immutable
+  وتشغيل:
+  make size-max pcm-rb-overflow CC=gcc
+
+حالة التحقق:
+- GitHub Actions run الذي بدأ من commit إنشاء Patch 0009 نجح باستخدام
+  workflow السابق؛ هذا يثبت تطبيق patch stack 0001-0009 وتشغيل size-max
+  بنجاح، لكنه لم يكن يشغل بعد pcm-rb-overflow.
+- تم إطلاق runs أحدث بعد إضافة target وتحديث Workflow وREADME والتقرير.
+  كانت هذه الـruns قيد التنفيذ في وقت كتابة هذا السجل.
+- لم نسجل نتيجة PASS لاختبار pcm-rb-overflow قبل اكتمال run المحدث.
+- لا ندعي اختبار 32-bit runtime؛ runner الحالي Ubuntu 24.04 x86_64.
+- لا ندعي اختبار Windows/Apple/Android/ARM native SDK أو جهاز صوت حقيقي.
+- لا يوجد Engine integration test؛ ما زال مؤجلاً حتى milestone 1.0v.
+
+القرار المؤقت:
+- Patch 0009 موجود على فرع reconcile/fixed-v17-s1-s45.
+- حالته PENDING FULL-HEADER REGRESSION CI حتى ينجح target pcm-rb-overflow.
+- لا نعلن قبول REPAIR-002 ولا نبدأ استيراد REPAIR-003 قبل تأكيد النتيجة.
+- لم يتم تعديل main أو upstream/miniaudio.h.
+
+======================================================================
+END OF MA-FORK-IMPORT-002 — PORT REPAIR-002 AS PATCH 0009
+======================================================================
