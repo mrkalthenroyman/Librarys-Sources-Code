@@ -16204,3 +16204,123 @@ sndio:
 ======================================================================
 END OF MA-FORK-IMPORT-004A — PATCH 0014
 ======================================================================
+
+
+
+======================================================================
+MA-FORK-IMPORT-004B — PATCH 0015 (AUDIO(4) / AUDIO4)
+التاريخ: 2026-12-26
+======================================================================
+
+الحالة:
+- Patch 0015 مقبول في فرع reconcile/fixed-v17-s1-s45 بعد نجاح
+  GitHub Actions run #43.
+- بقي REPAIR-004 مفتوحاً؛ ما زال OSS وOpenSL ES ومسارات device
+  cache/intermediary بحاجة إلى المراجعة.
+- لم يتم تعديل main أو upstream/miniaudio.h.
+
+الملفات والهوية:
+- Patch:
+  miniaudoi-fork_fixes/ma-fork/patches/0015-audio4-buffer-size-guards.patch
+- Patch blob SHA:
+  67db5ab18437213c7be88084c3ca2d46bae6da5b
+- Test:
+  miniaudoi-fork_fixes/ma-fork/tests/audio4_size_guards.c
+- Test blob SHA بعد تصحيح التوقعات:
+  e01085633189b50693e4adc61da0259f774ecfbf
+- Make target:
+  make audio4-size-guards
+- Makefile blob SHA:
+  be50b9deafb30171b0eb2c9fce5e3ae81d38f4a2
+- Workflow blob SHA:
+  d8775ce0edab9a927bc5271af52474a55ba47c32
+- Patch creation commit:
+  38df3de4d6e675d5017a89b6cfbf8c8500580ffa
+- Test expectation correction commit:
+  3dd1a72a47d254012c43aaf1db340d64f960ba2d
+
+نطاق التغيير:
+1) أضيف helper ma_get_pcm_frame_range_size_with_limits():
+   - يعتمد على ma_get_pcm_frame_range_size() الموجود من patch 0011.
+   - يفرض حداً أدنى وحداً أقصى لحجم PCM.
+   - يتحقق من قابلية التمثيل في MA_SIZE_MAX.
+   - لا يكتب إلى output عند الفشل.
+2) أضيف helper ma_get_pcm_frame_count_from_byte_count():
+   - يتحقق من format وchannels وBPF وoutput pointer.
+   - يحسب عدد الإطارات بقسمة ma_uint64 دون تضييق مسبق.
+   - يتجاهل ذيل البايتات الذي لا يكمل إطاراً، حفاظاً على سلوك callback
+     الحالي.
+   - يعيد MA_TOO_BIG إذا تجاوز عدد الإطارات MA_UINT32_MAX.
+3) NetBSD audio(4):
+   - يحسب حجم الكتلة في ma_uint64 بدلاً من ma_uint32.
+   - يفحص frame count وPCM byte range قبل تحويل الحجم إلى unsigned
+     field fdInfo.blocksize.
+   - يفحص blocksize الذي يعيده النظام قبل تحويله إلى frame count.
+4) OpenBSD audio(4):
+   - يفحص حجم الكتلة قبل تخزينه في fdPar.round.
+   - يتحقق من format وchannels وround بعد AUDIO_GETPAR لتجنب القسمة
+     على BPF غير صالح أو صفر.
+   - يحول حجم الكتلة إلى frames عبر helper واسع ومتحقق منه.
+5) read/write callbacks:
+   - أصبح نوع نتيجة POSIX read()/write() هو ssize_t بدلاً من int.
+   - يتم حساب frameCount * BPF باستخدام helper مع حد MA_SSIZE_MAX
+     قبل تحويل الحجم إلى size_t وتمريره إلى النظام.
+   - يحول عدد البايتات العائد إلى frames دون cast مسبق إلى ma_uint32.
+
+ملاحظة مهمة عن أنواع حقول audio(4):
+- NetBSD fdInfo.blocksize وOpenBSD fdPar.round حقول غير موقعة؛ لذلك
+  استخدمنا حد التمثيل غير الموقع (UINT_MAX) بدلاً من افتراض INT_MAX.
+- لا يعني هذا أن الحجم صالح تلقائياً: ما زالت فحوصات BPF وMA_SIZE_MAX
+  وعدد الإطارات مطلوبة قبل وبعد ioctl.
+
+الاختبار:
+- tests/audio4_size_guards.c يختبر helpers الفعلية التي يستخدمها
+  implementation، ولا يفتح جهاز صوت.
+- يغطي:
+  * الحجم الطبيعي وحد الحد الأدنى 16 bytes.
+  * تجاوز الحد الأقصى مع إبقاء output دون تغيير.
+  * رفض min > max.
+  * تحويل s16 stereo: 512 bytes إلى 128 frames.
+  * 510 bytes إلى 127 frames مع تجاهل الذيل غير المكتمل.
+  * تجاوز عدد الإطارات UINT32_MAX، وformat/channels/output غير صالح.
+- Make target يعمل في default وMA_NO_STDINT.
+- النتيجة في كلا الوضعين:
+  AUDIO4_SIZE_GUARD_RESULT=PASS checks=10
+
+التحقق:
+- CI #42:
+  https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/51984366819
+  طبقت جميع patches 0001-0015 بنجاح واجتازت warnings وsmoke وبقية
+  الاختبارات السابقة، لكن توقفت في الاختبار الجديد بسبب توقع خاطئ:
+  s16 stereo يحتاج 4 bytes/frame؛ لذلك 512 bytes = 128 frames وليس 64.
+- تم تصحيح توقعات الاختبار فقط، دون تغيير منطق Patch 0015.
+- CI #43:
+  https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/51985099865
+- تحقق immutable upstream SHA-256، وطبقت patches 0001-0015 بالترتيب.
+- نجحت warnings (C89/C11/C++17)، smoke، MinGW compile-only، size-max،
+  PCM RB، dynamic channels، BPF range، Pulse/JACK وCoreAudio layout
+  وaudio4 size guards.
+- AUDIO4_SIZE_GUARD_RESULT=PASS checks=10 في default وMA_NO_STDINT.
+- Generated header SHA-256:
+  6fa56eed9d11929fe5ab2f07523690929e554390adfd959a73469f967191eafa
+
+حدود التحقق:
+- CI على Ubuntu 24.04 x86_64/GCC.
+- اختبار audio4 هو اختبار حسابات helpers المشتركة؛ لم يتم بناء مسارات
+  backend باستخدام NetBSD/OpenBSD native headers أو تشغيل جهاز audio(4).
+- MinGW compile-only، ولا يختبر audio(4) أو BSD.
+- لم يتم اختبار 32-bit runtime أو ARM/NEON أو أجهزة فعلية أو Audio
+  Engine integration.
+- ASAN_OPTIONS=detect_leaks=0؛ لا ندعي LeakSanitizer coverage.
+- تحذير C89 غير القاتل -Wlong-long لا يزال موجوداً في الكود السابق
+  (generated header line 59950)، ولم يعالجه patch 0015.
+
+القرار:
+- PATCH 0015 مقبول ضمن منصة CI ومصفوفة الاختبارات المذكورة فقط.
+- ما زال REPAIR-004 غير مكتمل. الخطوة التالية: OSS، ثم OpenSL ES،
+  ثم device input cache/intermediary allocations المتبقية.
+- لم يتم تعديل main أو upstream/miniaudio.h.
+
+======================================================================
+END OF MA-FORK-IMPORT-004B — PATCH 0015
+======================================================================
