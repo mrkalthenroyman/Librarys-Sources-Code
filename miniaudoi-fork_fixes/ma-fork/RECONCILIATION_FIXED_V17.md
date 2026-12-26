@@ -1,6 +1,6 @@
 # Reconciliation: fixed_v17 (S1-S45) vs ma-fork
 
-Status: reconciliation in progress. REPAIR-001 is accepted as patch 0008 after full-header CI validation. REPAIR-002 has been ported as patch 0009 with a focused full-header regression target; generated-header CI for patches 0001-0009 and both test configurations is currently running. Remaining repairs and platform/test matrices are pending.
+Status: reconciliation in progress. REPAIR-001 is accepted as patch 0008 and REPAIR-002 is accepted as patch 0009 after full-header CI validation on Ubuntu 24.04 x86_64/GCC. Remaining repairs and platform/test matrices are pending.
 
 ## Immutable references
 
@@ -27,7 +27,7 @@ The correct comparison target is the generated ma-fork header (upstream + patche
 | 0006 duplex unproduced-output silence | 6a18b9685fc865bcf7eb07dfdacdf81a2ec14689 | Exact tail-silence block is already present in the REPAIR-014 implementation inspected in fixed_v12 and carried forward by the repair log; retain 0006 as the current ma-fork baseline, but do not import that same block again with REPAIR-014. |
 | 0007 f32-to-integer NaN/large-value handling | a3b24c2aa5863df7f6182e3a32f30e0c22d311e3 | Core shared PCM f32-to-integer conversion paths overlap REPAIR-008 and should not be duplicated; retain the distinct private dr_mp3 SIMD conversion hunk when REPAIR-008 is ported. |
 | 0008 MA_SIZE_MAX 64-bit fallback | 7b4388882e282d1885f116169170dbaade2da72c | Port of REPAIR-001; full-header validation passed on Ubuntu 24.04 x86_64/GCC for normal and `MA_NO_STDINT`. |
-| 0009 PCM RB checked frame-to-byte conversion | 38da44ef2d4d2afa393272effbedf906788cfbc7 | Port of REPAIR-002; includes checked `size_t` multiplication for six PCM RB APIs plus generic commit boundary guards required to preserve fixed_v17 semantics. Full-header CI is pending. |
+| 0009 PCM RB checked frame-to-byte conversion | 38da44ef2d4d2afa393272effbedf906788cfbc7 | Port of REPAIR-002; checked `size_t` conversion for all six PCM RB APIs plus generic commit/seek-write bounds required to preserve fixed_v17 semantics. Full-header CI passed: 34 checks in default and 34 in `MA_NO_STDINT` under ASan/UBSan/float-cast-overflow. |
 
 ## Preliminary REPAIR mapping
 
@@ -66,12 +66,10 @@ The correct comparison target is the generated ma-fork header (upstream + patche
 
 ## Immediate next steps
 
-- The requested overlap pass for REPAIR-006, 008, 011, 012, 014, 015 and 017 is complete; see the dated audit section below.
-- Keep patches 0001-0007 in place for now. When REPAIR-014 is eventually ported, do not duplicate the tail-silence hunk already supplied by 0006. When REPAIR-008 is ported, retain its shared PCM sanitizer and the non-overlapping fixes while avoiding duplicate core conversion code from 0007.
-- Reconcile REPAIR-018 with patch 0004 by replacing its local ratio conversion guards with the shared checked `ma_rate_ratio_to_uint32()` helper from REPAIR-007; no separate second helper should be introduced.
-- REPAIR-002 is now represented by patch 0009. The current Ubuntu 24.04 workflow applies patches 0001-0009 from immutable upstream and runs `make size-max pcm-rb-overflow CC=gcc`; wait for the completed CI result before marking REPAIR-002 accepted.
-- If CI passes, proceed to the next unrepresented repair, REPAIR-003. Keep its BPF-width/init_ex work separate from patch 0009's six frame/byte wrappers.
-- The 32-bit runtime matrix and native Windows/Apple/Android builds remain future work; the focused test has a narrow-size_t branch but the present CI runner is x86_64.
+- REPAIR-002 is accepted as patch 0009 after full-header CI run #22 passed. Proceed to the next unrepresented repair, REPAIR-003.
+- Keep REPAIR-003 BPF-width and `ma_pcm_rb_init_ex()` work separate from patch 0009's six frame/byte wrappers.
+- Patch 0009 already includes generic `ma_rb_commit_read/write` and `ma_rb_seek_write` bounds required to preserve fixed_v17 behavior. When REPAIR-010 is imported, skip these exact guards and retain its remaining pointer-offset/subbuffer-layout improvements.
+- The 32-bit runtime matrix and native Windows/Apple/Android builds remain future work; the focused test's narrow-size_t branch is present but current CI was x86_64.
 
 
 ## REPAIR-001 import status (patch 0008)
@@ -178,7 +176,7 @@ This pass resolves the requested overlap questions at function/behavior level. E
 
 Patch:
 - `patches/0009-pcm-ring-buffer-checked-frame-byte-conversion.patch`
-- Git blob SHA: `bd4c315ceb025acdd1320fcfdf8b98dc6052c5cc`
+- Git blob SHA: `38da44ef2d4d2afa393272effbedf906788cfbc7`
 - Test: `tests/pcm_rb_size_overflow.c`
 - Test blob SHA: `7b9b8955ceea6c66ef5959545fcda5cf5266307c`
 - Makefile blob SHA after adding `pcm-rb-overflow`: `7987afb2b26a522d7948313c2517884302273cfd`
@@ -194,11 +192,12 @@ Source identity and scope:
 - Commit/seek pass the complete checked `size_t` byte count to the generic ring buffer. Arithmetic overflow and a valid but out-of-capacity operation therefore remain distinct.
 - `ma_pcm_rb_acquire_write()` also gains the missing null frame-count pointer check already present in the fixed_v17 S1-S45 source.
 
-Why patch 0009 also changes generic RB commit checks:
-- The S1-S45 source used a subtraction-based bound check in `ma_rb_commit_read()` and `ma_rb_commit_write()` before narrowing the sum to ma_uint32.
-- The pinned upstream v0.11.26 implementation narrowed `readOffsetInBytes + sizeInBytes` / `writeOffsetInBytes + sizeInBytes` first, then compared the potentially wrapped result.
-- Without preserving those two source-level guards, a correctly widened PCM request such as `0x100000040` bytes could still wrap inside the generic RB commit function and be accepted.
-- Patch 0009 therefore includes the two generic boundary checks as a required dependency of the exact frame-to-byte fix, rather than applying only the helper at the PCM layer.
+Why patch 0009 also changes generic RB bounds:
+- The S1-S45 source used subtraction-based bounds in `ma_rb_commit_read()` and `ma_rb_commit_write()` before narrowing to ma_uint32; pinned upstream narrowed first, allowing a large byte count to wrap before comparison.
+- The S1-S45 source also rejected `offsetInBytes > subbufferSizeInBytes` in `ma_rb_seek_write()`. Upstream checked only for a NULL pointer in this function, while `ma_rb_seek_read()` already had the size bound.
+- The first full-header regression run reproduced this missing guard: all preceding checks and both MA_SIZE_MAX configurations passed, but the oversized `ma_pcm_rb_seek_write()` assertion failed.
+- Patch 0009 was extended with the matching generic seek-write bound from S1-S45. The current patch therefore preserves all three generic guards needed to keep checked large frame-to-byte values from wrapping or being reduced inside the generic layer.
+
 
 Focused regression:
 - `tests/pcm_rb_size_overflow.c` initializes a real f32 stereo 8-frame ring buffer.
@@ -207,15 +206,22 @@ Focused regression:
 - Make target `pcm-rb-overflow` builds and runs the complete implementation in default and `MA_NO_STDINT` configurations with AddressSanitizer, UndefinedBehaviorSanitizer and float-cast-overflow instrumentation. Leak detection is disabled in this target, consistent with the existing size-max target.
 - The current GitHub Actions workflow now runs `make size-max pcm-rb-overflow CC=gcc` after applying all patches 0001-0009 to the verified upstream snapshot. The first regression pass caught the missing generic seek-write bound; that guard is now present in the updated patch blob above, and a fresh full-header CI run is in progress.
 
-Validation state at this log update:
-- The GitHub Actions run triggered by the original patch commit completed successfully using the pre-existing workflow. It confirms patches 0001-0009 apply and `size-max` passes, but it did not invoke `pcm-rb-overflow`.
-- The first updated full-header run applied all patches and passed both `size-max` configurations, then failed at the exact `seek_write` oversized-count check. This exposed a missing upstream generic bound, not a failure in the checked frame-to-byte helper.
-- The patch was updated to preserve the source's `ma_rb_seek_write()` offset guard. A new workflow run for the updated patch is in progress; its result is authoritative for acceptance.
-- No 32-bit runtime result is claimed. The current CI target is Ubuntu 24.04 x86_64.
-- No native Windows, Apple, Android or ARM backend/device test is claimed.
-- No Audio Engine integration test is claimed; the agreed 1.0v deferral remains.
+Full-header validation — GitHub Actions run #22:
+- URL: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/51949855250
+- Runner: Ubuntu 24.04 x86_64, GCC.
+- Verified immutable upstream snapshot and applied patches 0001-0009 in order.
+- Generated header SHA-256:
+  `7b47dfc32c747d99197b285113683f50b06ee63ca332646c6ac8974ae6ee9a09`.
+- `make size-max` passed in default and `MA_NO_STDINT` configurations.
+- `make pcm-rb-overflow` passed:
+  - Default: `PCM_RB_OVERFLOW_CHECKS=34`, `PCM_RB_OVERFLOW_RESULT=PASS`.
+  - `MA_NO_STDINT`: `PCM_RB_OVERFLOW_CHECKS=34`, `PCM_RB_OVERFLOW_RESULT=PASS`.
+- Both targets used AddressSanitizer, UndefinedBehaviorSanitizer and float-cast-overflow with sanitizer recovery disabled. `ASAN_OPTIONS=detect_leaks=0` was used; this run does not claim leak-sanitizer coverage.
+- The first updated full-header run caught the missing generic `ma_rb_seek_write()` bound. After that guard was added to patch 0009, run #22 passed.
+- Not covered: 32-bit runtime, Windows/macOS/iOS/Android native SDKs, ARM/NEON, physical audio backends or Audio Engine integration.
 
 Decision:
-- Patch 0009 is present on the reconciliation branch but remains **PENDING full-header regression CI** until the updated workflow reports a successful `pcm-rb-overflow` run.
-- Do not advance the repair register to REPAIR-003 acceptance until that result is confirmed.
+- Patch 0009 is **ACCEPTED** as the ma-fork import of REPAIR-002 for the tested Ubuntu 24.04 x86_64/GCC target.
+- Proceed to REPAIR-003, keeping BPF-width/`ma_pcm_rb_init_ex()` changes separate.
+- When importing REPAIR-010, do not duplicate the generic commit/seek-write bounds already included in patch 0009; retain its other pointer-offset and subbuffer-layout fixes.
 - Neither `main` nor `upstream/miniaudio.h` has been modified.
