@@ -15389,3 +15389,99 @@ merged, and the extension suites were not independently executed here.
 ======================================================================
 END OF SUPPLEMENTAL STATIC REVIEW
 ======================================================================
+
+
+======================================================================
+MA-FORK-IMPORT-001 — PORT FIXED_V17 REPAIR-001 AS PATCH 0008
+======================================================================
+
+Comparison references:
+- fixed_v17 source:
+  miniaudio_batch_s1_to_s45_fixed_v17.c
+- fixed_v17 SHA-256:
+  f3608c4702817cd818a2e24757fbf287c9b6f6b9224fef0093b99ec3bed2cd5a
+- Upstream miniaudio v0.11.26 Git blob:
+  b8f61372d97c88b54b97227a5d1d60902726b8e4
+- Upstream SHA-256 recorded by ma-fork:
+  6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e
+
+Finding:
+- In upstream 0.11.26, if SIZE_MAX is unavailable, MA_SIZE_MAX is fixed to
+  0xFFFFFFFF even when MA_SIZEOF_PTR identifies a 64-bit target.
+- This is preprocessor-safe, but it does not express the full 64-bit size_t
+  range on a 64-bit MA_NO_STDINT build.
+- fixed_v17 improves this by using MA_UINT64_MAX for the 64-bit fallback.
+  Because MA_UINT64_MAX is a typed expression containing casts, it cannot
+  safely be evaluated in #if expressions.
+- The only two upstream preprocessor comparisons against MA_SIZE_MAX are in
+  ma_copy_memory_64() and ma_zero_memory_64(). Other MA_SIZE_MAX references
+  are ordinary C expressions and remain valid.
+
+Ported change:
+1. MA_UINT64_MAX is placed before the MA_SIZE_MAX selection.
+2. MA_SIZE_MAX selection is now:
+   - SIZE_MAX when the standard macro is available.
+   - MA_UINT64_MAX when SIZE_MAX is unavailable and MA_SIZEOF_PTR == 8.
+   - 0xFFFFFFFFU on the 32-bit fallback.
+3. MA_SIZE_MAX_IS_64BIT is defined from MA_SIZEOF_PTR.
+4. The two #if MA_SIZE_MAX > 0xFFFFFFFF conditions are replaced with
+   #if MA_SIZE_MAX_IS_64BIT.
+5. No public function, structure layout or runtime copy semantics are changed
+   when SIZE_MAX is available. The MA_NO_STDINT 64-bit fallback now uses the
+   complete size_t range rather than the old conservative 32-bit ceiling.
+
+Patch:
+- patches/0008-size-max-64-bit-fallback-and-preprocessor-safe-width.patch
+- Git blob SHA:
+  7c153bba7ef09a9e0326dd42a0a9bcd100e9477a
+
+Regression test and build integration:
+- tests/size_max_fallback.c
+- Git blob SHA:
+  956c2bc89bd594c7b806f21ce321f8d9fd862f9f
+- Makefile adds target size-max and includes it in make check.
+- Makefile Git blob SHA:
+  ebd6a8079bb74db6c0fc422436b67c7c6b16d74e
+
+Validation actually performed:
+1. Baseline behavior:
+   - On 64-bit with SIZE_MAX absent, the upstream fallback is 0xFFFFFFFF.
+   - A focused baseline test reproduced that this is smaller than (size_t)-1.
+2. Patch context:
+   - The three patch hunks applied successfully to a fixture containing
+     the exact macro and helper contexts extracted from upstream 0.11.26.
+3. fixed_v17 S1-S45 partial-source regression on x86_64 Linux/GCC:
+   - Default configuration: compiled, linked and ran PASS.
+   - MA_NO_STDINT: compiled, linked and ran PASS.
+   - Both verified MA_SIZE_MAX_IS_64BIT, MA_SIZE_MAX == (size_t)-1,
+     ma_copy_memory_64() and ma_zero_memory_64().
+   - The local partial-source translation unit supplied temporary stubs for
+     nine Resource Manager job handlers whose definitions are outside S1-S45.
+4. Sanitizers:
+   - Both configurations passed AddressSanitizer, UndefinedBehaviorSanitizer,
+     float-cast-overflow and leak detection; no diagnostics.
+5. Strict syntax:
+   - Both configurations passed ISO C89 syntax-only compilation with
+     -pedantic -Wno-long-long and empty stderr.
+
+Explicit limitations:
+- The patch has been added to the ordered stack on the reconciliation branch,
+  but tools/apply-patches.sh has not yet been run against a complete local
+  checkout of upstream + patches 0001-0008 in this review.
+- The committed make size-max target has not yet been run against the
+  generated complete build/miniaudio.h.
+- Full make check, 32-bit build/runtime and native platform builds remain
+  outstanding.
+- This is a portability/range enhancement over upstream's conservative
+  fallback, not a claim that upstream's original #if was syntactically broken
+  under its original 32-bit fallback.
+
+Decision:
+- Keep patch 0008 as the canonical ma-fork implementation of fixed_v17
+  REPAIR-001.
+- Do not edit upstream/miniaudio.h or the main branch.
+- Re-run full generated-header validation before selecting the next repair.
+
+======================================================================
+END OF MA-FORK-IMPORT-001
+======================================================================
