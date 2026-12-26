@@ -15809,27 +15809,37 @@ MA-FORK-IMPORT-002 — PORT REPAIR-002 AS PATCH 0009 (2026-12-26)
   وتشغيل:
   make size-max pcm-rb-overflow CC=gcc
 
-حالة التحقق:
-- GitHub Actions run الذي بدأ من commit إنشاء Patch 0009 نجح باستخدام
-  workflow السابق؛ هذا يثبت تطبيق patch stack 0001-0009 وتشغيل size-max
-  بنجاح، لكنه لم يكن يشغل بعد pcm-rb-overflow.
-- أول full-header run محدث:
-  - طبّق patches 0001-0009 من upstream بنجاح.
-  - اجتاز size-max في default وMA_NO_STDINT.
-  - فشل اختبار pcm-rb-overflow تحديداً عند oversized seek_write (check 26)،
-    وكشف غياب حارس offsetInBytes في generic ma_rb_seek_write().
-- أضفنا الحارس المطابق لمصدر S1-S45 إلى patch 0009؛ blob الحالي:
-  38da44ef2d4d2afa393272effbedf906788cfbc7
-- أُطلقت عملية CI جديدة على commit الخاص بهذا التحديث. لا نسجل PASS
-  لاختبار pcm-rb-overflow حتى تنتهي هذه العملية بنجاح.
-- لا ندعي اختبار 32-bit runtime؛ runner الحالي Ubuntu 24.04 x86_64.
+حالة التحقق — GitHub Actions run #22:
+- الرابط:
+  https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/51949855250
+- المنصة: Ubuntu 24.04 x86_64 / GCC.
+- تم التحقق من بصمة upstream immutable وتطبيق patches 0001-0009 بترتيبها.
+- generated header SHA-256:
+  7b47dfc32c747d99197b285113683f50b06ee63ca332646c6ac8974ae6ee9a09
+- make size-max:
+  - Default: PASS.
+  - MA_NO_STDINT: PASS.
+- make pcm-rb-overflow:
+  - Default: PCM_RB_OVERFLOW_CHECKS=34 / RESULT=PASS.
+  - MA_NO_STDINT: PCM_RB_OVERFLOW_CHECKS=34 / RESULT=PASS.
+- الاختباران شُغّلا مع AddressSanitizer وUndefinedBehaviorSanitizer
+  وfloat-cast-overflow و-fno-sanitize-recover=all.
+- ASAN_OPTIONS=detect_leaks=0؛ لذلك لا ندعي تغطية LeakSanitizer في هذا
+  التشغيل.
+- التشغيل الأول كشف نقص حارس generic ma_rb_seek_write()؛ أضفناه إلى
+  patch 0009 ثم نجح تشغيل #22 كاملاً.
+- لا ندعي اختبار 32-bit runtime؛ runner الحالي x86_64 فقط.
 - لا ندعي اختبار Windows/Apple/Android/ARM native SDK أو جهاز صوت حقيقي.
 - لا يوجد Engine integration test؛ ما زال مؤجلاً حتى milestone 1.0v.
 
-القرار المؤقت:
-- Patch 0009 موجود على فرع reconcile/fixed-v17-s1-s45.
-- حالته PENDING FULL-HEADER REGRESSION CI حتى ينجح target pcm-rb-overflow.
-- لا نعلن قبول REPAIR-002 ولا نبدأ استيراد REPAIR-003 قبل تأكيد النتيجة.
+القرار:
+- Patch 0009 مقبول بوصفه استيراد REPAIR-002 إلى ma-fork للمنصة التي تم
+  التحقق منها: Ubuntu 24.04 x86_64/GCC.
+- الخطوة التالية هي REPAIR-003؛ نحافظ على فصل فحوص BPF وma_pcm_rb_init_ex()
+  عن إصلاحات frame-to-byte الستة في patch 0009.
+- عند استيراد REPAIR-010 لاحقاً، لا نكرر generic ma_rb_commit_read/write
+  وma_rb_seek_write bounds الموجودة بالفعل في patch 0009؛ نستورد بقية
+  إصلاحات pointer-offset وsubbuffer layout.
 - لم يتم تعديل main أو upstream/miniaudio.h.
 
 ======================================================================
