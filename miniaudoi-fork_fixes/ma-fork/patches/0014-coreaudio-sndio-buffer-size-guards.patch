@@ -1,0 +1,177 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -6220,3 +6220,58 @@
+     *pSizeInBytes = sizeInBytes;
+     return MA_SUCCESS;
+ }
++/*
++Calculates the allocation layout for a variable-length AudioBufferList.
++For interleaved audio there is one buffer containing all channels. For
++non-interleaved audio there is one buffer per channel. CoreAudio stores each
++buffer's mDataByteSize in a UInt32 field, so that field's representability
++must be checked separately from the total size_t allocation.
++*/
++static MA_INLINE ma_result ma_get_audio_buffer_list_allocation_info(
++    ma_uint32 sizeInFrames,
++    ma_format format,
++    ma_uint32 channels,
++    ma_bool32 isInterleaved,
++    size_t headerSize,
++    size_t audioBufferSize,
++    size_t* pDataOffset,
++    size_t* pAllocationSize,
++    ma_uint32* pDataSizePerBuffer,
++    ma_uint32* pBufferCount)
++{
++    ma_uint64 dataSizePerBuffer;
++    ma_uint64 totalDataSize;
++    ma_uint64 bufferArraySize;
++    ma_uint64 dataOffset;
++    ma_uint64 allocationSize;
++    ma_uint32 bufferCount;
++    ma_result result;
++
++    if (sizeInFrames == 0 || channels == 0 || audioBufferSize == 0 ||
++        pDataOffset == NULL || pAllocationSize == NULL ||
++        pDataSizePerBuffer == NULL || pBufferCount == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    bufferCount = isInterleaved ? 1 : channels;
++    result = ma_get_pcm_frame_range_size(format, isInterleaved ? channels : 1, sizeInFrames, &dataSizePerBuffer);
++    if (result != MA_SUCCESS) return result;
++    if (dataSizePerBuffer > 0xFFFFFFFFU) return MA_TOO_BIG;
++
++    result = ma_get_pcm_frame_range_size(format, channels, sizeInFrames, &totalDataSize);
++    if (result != MA_SUCCESS) return result;
++
++    if (!ma_uint64_mul_checked((ma_uint64)audioBufferSize, (ma_uint64)bufferCount, &bufferArraySize)) return MA_TOO_BIG;
++    if ((ma_uint64)headerSize > ((ma_uint64)-1 - bufferArraySize)) return MA_TOO_BIG;
++    dataOffset = (ma_uint64)headerSize + bufferArraySize;
++    if (totalDataSize > ((ma_uint64)-1 - dataOffset)) return MA_TOO_BIG;
++    allocationSize = dataOffset + totalDataSize;
++
++    if (dataOffset > (ma_uint64)MA_SIZE_MAX || allocationSize > (ma_uint64)MA_SIZE_MAX) return MA_TOO_BIG;
++
++    *pDataOffset = (size_t)dataOffset;
++    *pAllocationSize = (size_t)allocationSize;
++    *pDataSizePerBuffer = (ma_uint32)dataSizePerBuffer;
++    *pBufferCount = bufferCount;
++    return MA_SUCCESS;
++}
+@@ -35150,43 +35172,43 @@
+ static AudioBufferList* ma_allocate_AudioBufferList__coreaudio(ma_uint32 sizeInFrames, ma_format format, ma_uint32 channels, ma_stream_layout layout, const ma_allocation_callbacks* pAllocationCallbacks)
+ {
+     AudioBufferList* pBufferList;
+-    UInt32 audioBufferSizeInBytes;
++    ma_uint32 audioBufferSizeInBytes;
++    ma_uint32 audioBufferCount;
+     size_t allocationSize;
++    size_t dataOffset;
++    ma_result result;
+ 
+     MA_ASSERT(sizeInFrames > 0);
+     MA_ASSERT(format != ma_format_unknown);
+     MA_ASSERT(channels > 0);
+ 
+-    allocationSize = sizeof(AudioBufferList) - sizeof(AudioBuffer);  /* Subtract sizeof(AudioBuffer) because that part is dynamically sized. */
+-    if (layout == ma_stream_layout_interleaved) {
+-        /* Interleaved case. This is the simple case because we just have one buffer. */
+-        allocationSize += sizeof(AudioBuffer) * 1;
+-    } else {
+-        /* Non-interleaved case. This is the more complex case because there's more than one buffer. */
+-        allocationSize += sizeof(AudioBuffer) * channels;
+-    }
++    result = ma_get_audio_buffer_list_allocation_info(
++        sizeInFrames,
++        format,
++        channels,
++        (layout == ma_stream_layout_interleaved),
++        sizeof(AudioBufferList) - sizeof(AudioBuffer),
++        sizeof(AudioBuffer),
++        &dataOffset,
++        &allocationSize,
++        &audioBufferSizeInBytes,
++        &audioBufferCount);
++    if (result != MA_SUCCESS) return NULL;
+ 
+-    allocationSize += sizeInFrames * ma_get_bytes_per_frame(format, channels);
+-
+     pBufferList = (AudioBufferList*)ma_malloc(allocationSize, pAllocationCallbacks);
+-    if (pBufferList == NULL) {
+-        return NULL;
+-    }
++    if (pBufferList == NULL) return NULL;
+ 
+-    audioBufferSizeInBytes = (UInt32)(sizeInFrames * ma_get_bytes_per_sample(format));
+-
++    pBufferList->mNumberBuffers = audioBufferCount;
+     if (layout == ma_stream_layout_interleaved) {
+-        pBufferList->mNumberBuffers = 1;
+         pBufferList->mBuffers[0].mNumberChannels = channels;
+-        pBufferList->mBuffers[0].mDataByteSize   = audioBufferSizeInBytes * channels;
+-        pBufferList->mBuffers[0].mData           = (ma_uint8*)pBufferList + sizeof(AudioBufferList);
++        pBufferList->mBuffers[0].mDataByteSize   = audioBufferSizeInBytes;
++        pBufferList->mBuffers[0].mData           = (ma_uint8*)pBufferList + dataOffset;
+     } else {
+         ma_uint32 iBuffer;
+-        pBufferList->mNumberBuffers = channels;
+-        for (iBuffer = 0; iBuffer < pBufferList->mNumberBuffers; ++iBuffer) {
++        for (iBuffer = 0; iBuffer < audioBufferCount; ++iBuffer) {
+             pBufferList->mBuffers[iBuffer].mNumberChannels = 1;
+             pBufferList->mBuffers[iBuffer].mDataByteSize   = audioBufferSizeInBytes;
+-            pBufferList->mBuffers[iBuffer].mData           = (ma_uint8*)pBufferList + ((sizeof(AudioBufferList) - sizeof(AudioBuffer)) + (sizeof(AudioBuffer) * channels)) + (audioBufferSizeInBytes * iBuffer);
++            pBufferList->mBuffers[iBuffer].mData           = (ma_uint8*)pBufferList + dataOffset + ((size_t)audioBufferSizeInBytes * (size_t)iBuffer);
+         }
+     }
+ 
+@@ -37579,13 +37601,22 @@
+ 
+ static ma_result ma_device_write__sndio(ma_device* pDevice, const void* pPCMFrames, ma_uint32 frameCount, ma_uint32* pFramesWritten)
+ {
+-    int result;
++    size_t result;
++    size_t bytesToWrite;
++    ma_uint64 sizeInBytes;
++    ma_result sizeResult;
+ 
+     if (pFramesWritten != NULL) {
+         *pFramesWritten = 0;
+     }
+ 
+-    result = ((ma_sio_write_proc)pDevice->pContext->sndio.sio_write)((struct ma_sio_hdl*)pDevice->sndio.handlePlayback, pPCMFrames, frameCount * ma_get_bytes_per_frame(pDevice->playback.internalFormat, pDevice->playback.internalChannels));
++    sizeResult = ma_get_pcm_frame_range_size(pDevice->playback.internalFormat, pDevice->playback.internalChannels, frameCount, &sizeInBytes);
++    if (sizeResult != MA_SUCCESS) {
++        return sizeResult;
++    }
++    bytesToWrite = (size_t)sizeInBytes;
++
++    result = ((ma_sio_write_proc)pDevice->pContext->sndio.sio_write)((struct ma_sio_hdl*)pDevice->sndio.handlePlayback, pPCMFrames, bytesToWrite);
+     if (result == 0) {
+         ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[sndio] Failed to send data from the client to the device.");
+         return MA_IO_ERROR;
+@@ -37600,13 +37631,22 @@
+ 
+ static ma_result ma_device_read__sndio(ma_device* pDevice, void* pPCMFrames, ma_uint32 frameCount, ma_uint32* pFramesRead)
+ {
+-    int result;
++    size_t result;
++    size_t bytesToRead;
++    ma_uint64 sizeInBytes;
++    ma_result sizeResult;
+ 
+     if (pFramesRead != NULL) {
+         *pFramesRead = 0;
+     }
+ 
+-    result = ((ma_sio_read_proc)pDevice->pContext->sndio.sio_read)((struct ma_sio_hdl*)pDevice->sndio.handleCapture, pPCMFrames, frameCount * ma_get_bytes_per_frame(pDevice->capture.internalFormat, pDevice->capture.internalChannels));
++    sizeResult = ma_get_pcm_frame_range_size(pDevice->capture.internalFormat, pDevice->capture.internalChannels, frameCount, &sizeInBytes);
++    if (sizeResult != MA_SUCCESS) {
++        return sizeResult;
++    }
++    bytesToRead = (size_t)sizeInBytes;
++
++    result = ((ma_sio_read_proc)pDevice->pContext->sndio.sio_read)((struct ma_sio_hdl*)pDevice->sndio.handleCapture, pPCMFrames, bytesToRead);
+     if (result == 0) {
+         ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[sndio] Failed to read data from the device to be sent to the device.");
+         return MA_IO_ERROR;

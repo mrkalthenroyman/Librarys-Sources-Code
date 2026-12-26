@@ -10,7 +10,7 @@ EXT     := src/ma_ext.c
 MA      := build/miniaudio.c
 TONES   := /tmp/rt/tone.wav
 
-.PHONY: header tones warnings win-compile smoke sanitize tsan ext-test ext-binaural ext-resampler ext-softdriver convert size-max pcm-rb-overflow pcm-dynamic-channels pcm-bpf-range backend-size-guards \
+.PHONY: header tones warnings win-compile smoke sanitize tsan ext-test ext-binaural ext-resampler ext-softdriver convert size-max pcm-rb-overflow pcm-dynamic-channels pcm-bpf-range backend-size-guards backend-layout-size-guards \
         ext-tsan binaural-tsan resampler-tsan softdriver-tsan rt-audit fuzz check check-tsan clean
 header:   ; sh tools/apply-patches.sh
 tones:    ; @test -f $(TONES) || (mkdir -p /tmp/rt && cd /tmp/rt && sox -n -r 44100 -c 2 -b 16 tone.wav synth 12 sine 440 sine 660 tremolo 5 && flac -s -f tone.wav -o tone.flac && lame --quiet tone.wav tone.mp3)
@@ -46,6 +46,10 @@ pcm-bpf-range: header   ## widened BPF and checked public PCM frame-range regres
 backend-size-guards: header   ## PulseAudio and JACK backend allocation-size regressions
 	$(CC) -std=gnu99 -g -O1 $(SANF) $(INC) tests/backend_size_guards.c -o build/backend_size_guards $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/backend_size_guards
 
+backend-layout-size-guards: header   ## CoreAudio AudioBufferList layout arithmetic regression
+	$(CC) -std=gnu99 -g -O1 $(SANF) $(INC) tests/backend_layout_size_guards.c -o build/backend_layout_size_guards $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/backend_layout_size_guards
+	$(CC) -std=gnu99 -g -O1 $(SANF) -DMA_NO_STDINT $(INC) tests/backend_layout_size_guards.c -o build/backend_layout_size_guards_no_stdint $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/backend_layout_size_guards_no_stdint
+
 smoke: header
 	$(CC) -std=gnu99 -g -O1 $(SAN) $(INC) tests/smoke.c $(MA) -o build/smoke $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/smoke
 sanitize: smoke
@@ -79,6 +83,6 @@ fuzz: header
 	$(CC) -std=gnu99 -g -O1 $(SANF) $(INC) tests/fuzz_decoders.c $(MA) -o build/fuzz $(LIBS)
 	@echo "usage: ASAN_OPTIONS=abort_on_error=1:detect_leaks=0 build/fuzz <file> <iterations> <mode 0=auto 1=wav 2=flac 3=mp3> <seed>"
 
-check: warnings size-max pcm-rb-overflow pcm-dynamic-channels pcm-bpf-range backend-size-guards sanitize convert ext-test ext-binaural ext-resampler ext-softdriver          ## everything that runs on a POSIX host
+check: warnings size-max pcm-rb-overflow pcm-dynamic-channels pcm-bpf-range backend-size-guards backend-layout-size-guards sanitize convert ext-test ext-binaural ext-resampler ext-softdriver          ## everything that runs on a POSIX host
 check-tsan: tsan ext-tsan binaural-tsan resampler-tsan softdriver-tsan
 clean:    ; rm -rf build
