@@ -1,11 +1,8 @@
 --- a/miniaudio.h
 +++ b/miniaudio.h
-@@ -2493,7 +2500,46 @@
-   This API is pure.
- */
- MA_API ma_uint32 ma_get_bytes_per_sample(ma_format format);
--MA_UNUSED static MA_INLINE ma_uint32 ma_get_bytes_per_frame(ma_format format, ma_uint32 channels) { return ma_get_bytes_per_sample(format) * channels; }
-+MA_UNUSED static MA_INLINE ma_uint64 ma_get_bytes_per_frame(ma_format format, ma_uint32 channels)
+@@ -6171,1 +6171,43 @@
+-static MA_INLINE ma_uint32 ma_get_bytes_per_frame(ma_format format, ma_uint32 channels) { return ma_get_bytes_per_sample(format) * channels; }
++static MA_INLINE ma_uint64 ma_get_bytes_per_frame(ma_format format, ma_uint32 channels)
 +{
 +    return (ma_uint64)ma_get_bytes_per_sample(format) * (ma_uint64)channels;
 +}
@@ -32,6 +29,9 @@
 +    if (pSizeInBytes == NULL) {
 +        return MA_INVALID_ARGS;
 +    }
++    if ((ma_uint32)format >= (ma_uint32)ma_format_count || channels == 0) {
++        return MA_INVALID_ARGS;
++    }
 +
 +    bytesPerFrame = ma_get_bytes_per_frame(format, channels);
 +    if (bytesPerFrame == 0) {
@@ -45,605 +45,89 @@
 +    *pSizeInBytes = sizeInBytes;
 +    return MA_SUCCESS;
 +}
- 
- /*
- Converts a log level to a string.
-@@ -16791,8 +16837,8 @@
-             /* Volume control of input makes things a bit awkward because the input buffer is read-only. We'll need to use a temp buffer and loop in this case. */
-             if (pFramesIn != NULL && masterVolumeFactor != 1) {
-                 ma_uint8 tempFramesIn[MA_DATA_CONVERTER_STACK_BUFFER_SIZE];
--                ma_uint32 bpfCapture  = ma_get_bytes_per_frame(pDevice->capture.format, pDevice->capture.channels);
--                ma_uint32 bpfPlayback = ma_get_bytes_per_frame(pDevice->playback.format, pDevice->playback.channels);
-+                ma_uint64 bpfCapture  = ma_get_bytes_per_frame(pDevice->capture.format, pDevice->capture.channels);
-+                ma_uint64 bpfPlayback = ma_get_bytes_per_frame(pDevice->playback.format, pDevice->playback.channels);
-                 ma_uint32 totalFramesProcessed = 0;
-                 while (totalFramesProcessed < frameCount) {
-                     ma_uint32 framesToProcessThisIteration = frameCount - totalFramesProcessed;
-@@ -17000,7 +17046,7 @@
-     /* Write to the ring buffer. The ring buffer is in the client format which means we need to convert. */
-     for (;;) {
-         ma_uint32 framesToProcessInDeviceFormat = (frameCountInDeviceFormat - totalDeviceFramesProcessed);
--        ma_uint32 framesToProcessInClientFormat = MA_DATA_CONVERTER_STACK_BUFFER_SIZE / ma_get_bytes_per_frame(pDevice->capture.format, pDevice->capture.channels);
-+        ma_uint32 framesToProcessInClientFormat = (ma_uint32)(MA_DATA_CONVERTER_STACK_BUFFER_SIZE / ma_get_bytes_per_frame(pDevice->capture.format, pDevice->capture.channels));
-         ma_uint64 framesProcessedInDeviceFormat;
-         ma_uint64 framesProcessedInClientFormat;
-         void* pFramesInClientFormat;
-@@ -17218,8 +17264,8 @@
-                         ma_uint8  capturedClientData[MA_DATA_CONVERTER_STACK_BUFFER_SIZE];
-                         ma_uint8  playbackClientData[MA_DATA_CONVERTER_STACK_BUFFER_SIZE];
-                         ma_uint64 playbackClientFramesProcessed = 0;
--                        ma_uint32 capturedClientDataCapInFrames = sizeof(capturedClientData) / ma_get_bytes_per_frame(pDevice->capture.format,  pDevice->capture.channels);
--                        ma_uint32 playbackClientDataCapInFrames = sizeof(playbackClientData) / ma_get_bytes_per_frame(pDevice->playback.format, pDevice->playback.channels);
-+                        ma_uint32 capturedClientDataCapInFrames = (ma_uint32)(sizeof(capturedClientData) / ma_get_bytes_per_frame(pDevice->capture.format,  pDevice->capture.channels));
-+                        ma_uint32 playbackClientDataCapInFrames = (ma_uint32)(sizeof(playbackClientData) / ma_get_bytes_per_frame(pDevice->playback.format, pDevice->playback.channels));
-                         ma_uint64 capturedClientFramesToProcessThisIteration = ma_min(capturedClientDataCapInFrames, playbackClientDataCapInFrames);
-                         ma_uint64 capturedDeviceFramesToProcessThisIteration = capturedDeviceFramesRemaining;
-                         ma_uint8* pRunningCapturedDeviceFrames = ma_offset_ptr(capturedDeviceData, capturedDeviceFramesProcessed * ma_get_bytes_per_frame(pDevice->capture.internalFormat,  pDevice->capture.internalChannels));
-@@ -17737,7 +17783,7 @@
- 
-         /* If there are any frames remaining in the current period, consume those first. */
-         if (pDevice->null_device.currentPeriodFramesRemainingCapture > 0) {
--            ma_uint32 bpf = ma_get_bytes_per_frame(pDevice->capture.internalFormat, pDevice->capture.internalChannels);
-+            ma_uint64 bpf = ma_get_bytes_per_frame(pDevice->capture.internalFormat, pDevice->capture.internalChannels);
-             ma_uint32 framesRemaining = (frameCount - totalPCMFramesProcessed);
-             ma_uint32 framesToProcess = pDevice->null_device.currentPeriodFramesRemainingCapture;
-             if (framesToProcess > framesRemaining) {
-@@ -22845,8 +22912,8 @@
- static ma_result ma_device_data_loop__dsound(ma_device* pDevice)
- {
-     ma_result result = MA_SUCCESS;
--    ma_uint32 bpfDeviceCapture  = ma_get_bytes_per_frame(pDevice->capture.internalFormat, pDevice->capture.internalChannels);
--    ma_uint32 bpfDevicePlayback = ma_get_bytes_per_frame(pDevice->playback.internalFormat, pDevice->playback.internalChannels);
-+    ma_uint64 bpfDeviceCapture  = ma_get_bytes_per_frame(pDevice->capture.internalFormat, pDevice->capture.internalChannels);
-+    ma_uint64 bpfDevicePlayback = ma_get_bytes_per_frame(pDevice->playback.internalFormat, pDevice->playback.internalChannels);
-     HRESULT hr;
-     DWORD lockOffsetInBytesCapture;
-     DWORD lockSizeInBytesCapture;
-@@ -22937,9 +23004,9 @@
- 
-                 for (;;) {  /* Keep writing to the playback device. */
-                     ma_uint8  inputFramesInClientFormat[MA_DATA_CONVERTER_STACK_BUFFER_SIZE];
--                    ma_uint32 inputFramesInClientFormatCap = sizeof(inputFramesInClientFormat) / ma_get_bytes_per_frame(pDevice->capture.format, pDevice->capture.channels);
-+                    ma_uint32 inputFramesInClientFormatCap = (ma_uint32)(sizeof(inputFramesInClientFormat) / ma_get_bytes_per_frame(pDevice->capture.format, pDevice->capture.channels));
-                     ma_uint8  outputFramesInClientFormat[MA_DATA_CONVERTER_STACK_BUFFER_SIZE];
--                    ma_uint32 outputFramesInClientFormatCap = sizeof(outputFramesInClientFormat) / ma_get_bytes_per_frame(pDevice->playback.format, pDevice->playback.channels);
-+                    ma_uint32 outputFramesInClientFormatCap = (ma_uint32)(sizeof(outputFramesInClientFormat) / ma_get_bytes_per_frame(pDevice->playback.format, pDevice->playback.channels));
-                     ma_uint32 outputFramesInClientFormatCount;
-                     ma_uint32 outputFramesInClientFormatConsumed = 0;
-                     ma_uint64 clientCapturedFramesToProcess = ma_min(inputFramesInClientFormatCap, outputFramesInClientFormatCap);
-@@ -24337,7 +24460,7 @@
-             This header has room in it. We copy as much of it as we can. If we end up fully consuming the buffer we need to
-             write it out and move on to the next iteration.
-             */
--            ma_uint32 bpf = ma_get_bytes_per_frame(pDevice->playback.internalFormat, pDevice->playback.internalChannels);
-+            ma_uint64 bpf = ma_get_bytes_per_frame(pDevice->playback.internalFormat, pDevice->playback.internalChannels);
-             ma_uint32 framesRemainingInHeader = (pWAVEHDR[pDevice->winmm.iNextHeaderPlayback].dwBufferLength/bpf) - pDevice->winmm.headerFramesConsumedPlayback;
- 
-             ma_uint32 framesToCopy = ma_min(framesRemainingInHeader, (frameCount - totalFramesWritten));
-@@ -24426,7 +24549,7 @@
-         /* If the current header has some space available we need to write part of it. */
-         if (pWAVEHDR[pDevice->winmm.iNextHeaderCapture].dwUser == 0) { /* 0 = unlocked. */
-             /* The buffer is available for reading. If we fully consume it we need to add it back to the buffer. */
--            ma_uint32 bpf = ma_get_bytes_per_frame(pDevice->capture.internalFormat, pDevice->capture.internalChannels);
-+            ma_uint64 bpf = ma_get_bytes_per_frame(pDevice->capture.internalFormat, pDevice->capture.internalChannels);
-             ma_uint32 framesRemainingInHeader = (pWAVEHDR[pDevice->winmm.iNextHeaderCapture].dwBufferLength/bpf) - pDevice->winmm.headerFramesConsumedCapture;
- 
-             ma_uint32 framesToCopy = ma_min(framesRemainingInHeader, (frameCount - totalFramesRead));
-@@ -28271,7 +28409,7 @@
- static void ma_device_on_read__pulse(ma_pa_stream* pStream, size_t byteCount, void* pUserData)
- {
-     ma_device* pDevice = (ma_device*)pUserData;
--    ma_uint32 bpf;
-+    ma_uint64 bpf;
-     ma_uint32 deviceState;
-     ma_uint64 frameCount;
-     ma_uint64 framesProcessed;
-@@ -28331,7 +28469,7 @@
-     ma_result result = MA_SUCCESS;
-     ma_uint64 framesProcessed = 0;
-     size_t bytesMapped;
--    ma_uint32 bpf;
-+    ma_uint64 bpf;
-     ma_uint32 deviceState;
- 
-     MA_ASSERT(pDevice != NULL);
-@@ -28389,7 +28527,7 @@
- static void ma_device_on_write__pulse(ma_pa_stream* pStream, size_t byteCount, void* pUserData)
- {
-     ma_device* pDevice = (ma_device*)pUserData;
--    ma_uint32 bpf;
-+    ma_uint64 bpf;
-     ma_uint64 frameCount;
-     ma_uint64 framesProcessed;
-     ma_uint32 deviceState;
-@@ -31752,7 +31930,7 @@
-         UInt32 iBuffer;
-         for (iBuffer = 0; iBuffer < pBufferList->mNumberBuffers; ++iBuffer) {
-             if (pBufferList->mBuffers[iBuffer].mNumberChannels == pDevice->playback.internalChannels) {
--                ma_uint32 frameCountForThisBuffer = pBufferList->mBuffers[iBuffer].mDataByteSize / ma_get_bytes_per_frame(pDevice->playback.internalFormat, pDevice->playback.internalChannels);
-+                ma_uint32 frameCountForThisBuffer = (ma_uint32)(pBufferList->mBuffers[iBuffer].mDataByteSize / ma_get_bytes_per_frame(pDevice->playback.internalFormat, pDevice->playback.internalChannels));
-                 if (frameCountForThisBuffer > 0) {
-                     ma_device_handle_backend_data_callback(pDevice, pBufferList->mBuffers[iBuffer].mData, NULL, frameCountForThisBuffer);
-                 }
-@@ -31787,7 +31965,7 @@
-                 while (framesRemaining > 0) {
-                     void* ppDeinterleavedBuffers[MA_MAX_CHANNELS];
-                     ma_uint32 iChannel;
--                    ma_uint32 framesToRead = sizeof(tempBuffer) / ma_get_bytes_per_frame(pDevice->playback.internalFormat, pDevice->playback.internalChannels);
-+                    ma_uint32 framesToRead = (ma_uint32)(sizeof(tempBuffer) / ma_get_bytes_per_frame(pDevice->playback.internalFormat, pDevice->playback.internalChannels));
-                     if (framesToRead > framesRemaining) {
-                         framesToRead = framesRemaining;
-                     }
-@@ -31890,7 +32068,7 @@
- 
-                 framesRemaining = frameCount;
-                 while (framesRemaining > 0) {
--                    ma_uint32 framesToSend = sizeof(silentBuffer) / ma_get_bytes_per_frame(pDevice->capture.internalFormat, pDevice->capture.internalChannels);
-+                    ma_uint32 framesToSend = (ma_uint32)(sizeof(silentBuffer) / ma_get_bytes_per_frame(pDevice->capture.internalFormat, pDevice->capture.internalChannels));
-                     if (framesToSend > framesRemaining) {
-                         framesToSend = framesRemaining;
-                     }
-@@ -31918,7 +32096,7 @@
-                 while (framesRemaining > 0) {
-                     void* ppDeinterleavedBuffers[MA_MAX_CHANNELS];
-                     ma_uint32 iChannel;
--                    ma_uint32 framesToSend = sizeof(tempBuffer) / ma_get_bytes_per_frame(pDevice->capture.internalFormat, pDevice->capture.internalChannels);
-+                    ma_uint32 framesToSend = (ma_uint32)(sizeof(tempBuffer) / ma_get_bytes_per_frame(pDevice->capture.internalFormat, pDevice->capture.internalChannels));
-                     if (framesToSend > framesRemaining) {
-                         framesToSend = framesRemaining;
-                     }
-@@ -34173,7 +34351,7 @@
- 
- static ma_result ma_device_write__sndio(ma_device* pDevice, const void* pPCMFrames, ma_uint32 frameCount, ma_uint32* pFramesWritten)
- {
--    ma_uint32 bpf;
-+    ma_uint64 bpf;
-     size_t bytesWritten;
- 
-     if (pFramesWritten != NULL) {
-@@ -34200,7 +34378,7 @@
- 
- static ma_result ma_device_read__sndio(ma_device* pDevice, void* pPCMFrames, ma_uint32 frameCount, ma_uint32* pFramesRead)
- {
--    ma_uint32 bpf;
-+    ma_uint64 bpf;
-     size_t bytesRead;
- 
-     if (pFramesRead != NULL) {
-@@ -34940,7 +35121,7 @@
- 
-             internalPeriods            = fdInfo.hiwat;
-             {
--                ma_uint32 bpf = ma_get_bytes_per_frame(internalFormat, internalChannels);
-+                ma_uint64 bpf = ma_get_bytes_per_frame(internalFormat, internalChannels);
-                 if (bpf == 0) {
-                     close(fd);
-                     return MA_ERROR;
-@@ -35155,7 +35339,7 @@
- 
- static ma_result ma_device_write__audio4(ma_device* pDevice, const void* pPCMFrames, ma_uint32 frameCount, ma_uint32* pFramesWritten)
- {
--    ma_uint32 bpf;
-+    ma_uint64 bpf;
-     ssize_t result;
- 
-     if (pFramesWritten != NULL) {
-@@ -35182,7 +35366,7 @@
- 
- static ma_result ma_device_read__audio4(ma_device* pDevice, void* pPCMFrames, ma_uint32 frameCount, ma_uint32* pFramesRead)
- {
--    ma_uint32 bpf;
-+    ma_uint64 bpf;
-     ssize_t result;
- 
-     if (pFramesRead != NULL) {
-@@ -35671,7 +35861,7 @@
-     {
-         ma_format internalFormat = ma_format_from_oss(ossFormat);
-         ma_uint32 fragShift = (ma_uint32)(ossFragment & 0xFFFF);
--        ma_uint32 bpf;
-+        ma_uint64 bpf;
- 
-         if (internalFormat == ma_format_unknown) {
-             close(fd);
-@@ -35785,7 +35975,7 @@
- 
- static ma_result ma_device_write__oss(ma_device* pDevice, const void* pPCMFrames, ma_uint32 frameCount, ma_uint32* pFramesWritten)
- {
--    ma_uint32 bpf;
-+    ma_uint64 bpf;
-     ssize_t resultOSS;
-     ma_uint32 deviceState;
- 
-@@ -35819,7 +36009,7 @@
- 
- static ma_result ma_device_read__oss(ma_device* pDevice, void* pPCMFrames, ma_uint32 frameCount, ma_uint32* pFramesRead)
- {
--    ma_uint32 bpf;
-+    ma_uint64 bpf;
-     ssize_t resultOSS;
-     ma_uint32 deviceState;
- 
-@@ -41708,38 +41980,57 @@
- 
- MA_API void ma_copy_pcm_frames(void* dst, const void* src, ma_uint64 frameCount, ma_format format, ma_uint32 channels)
- {
+@@ -44783,8 +44783,14 @@
+-MA_API void ma_copy_pcm_frames(void* dst, const void* src, ma_uint64 frameCount, ma_format format, ma_uint32 channels)
+-{
+-    if (dst == src) {
+-        return; /* No-op. */
+-    }
+-
+-    ma_copy_memory_64(dst, src, frameCount * ma_get_bytes_per_frame(format, channels));
+-}
++MA_API void ma_copy_pcm_frames(void* dst, const void* src, ma_uint64 frameCount, ma_format format, ma_uint32 channels)
++{
 +    ma_uint64 sizeInBytes;
 +
-     if (dst == NULL || src == NULL || frameCount == 0 || dst == src) {
-         return; /* No-op. */
-     }
- 
--    ma_copy_memory_64(dst, src, frameCount * ma_get_bytes_per_frame(format, channels));
-+    if (ma_get_pcm_frame_range_size(format, channels, frameCount, &sizeInBytes) != MA_SUCCESS) {
-+        return; /* The requested byte range cannot be represented/addressed. */
++    if (dst == NULL || src == NULL || frameCount == 0 || dst == src) {
++        return; /* No-op. */
 +    }
 +
-+    ma_copy_memory_64(dst, src, sizeInBytes);
- }
- 
- MA_API void ma_silence_pcm_frames(void* p, ma_uint64 frameCount, ma_format format, ma_uint32 channels)
- {
-+    ma_uint64 sizeInBytes;
-+    ma_uint64 iSample;
-+
-     if (p == NULL || frameCount == 0) {
-         return;
-     }
- 
 +    if (ma_get_pcm_frame_range_size(format, channels, frameCount, &sizeInBytes) != MA_SUCCESS) {
 +        return;
 +    }
 +
-     if (format == ma_format_u8) {
++    ma_copy_memory_64(dst, src, sizeInBytes);
++}
+@@ -44792,12 +44792,20 @@
+-MA_API void ma_silence_pcm_frames(void* p, ma_uint64 frameCount, ma_format format, ma_uint32 channels)
+-{
+-    if (format == ma_format_u8) {
 -        ma_uint64 sampleCount = frameCount * channels;
 -        ma_uint64 iSample;
 -        for (iSample = 0; iSample < sampleCount; iSample += 1) {
-+        for (iSample = 0; iSample < sizeInBytes; iSample += 1) {
-             ((ma_uint8*)p)[iSample] = 128;
-         }
-     } else {
+-            ((ma_uint8*)p)[iSample] = 128;
+-        }
+-    } else {
 -        ma_zero_memory_64(p, frameCount * ma_get_bytes_per_frame(format, channels));
+-    }
+-}
++MA_API void ma_silence_pcm_frames(void* p, ma_uint64 frameCount, ma_format format, ma_uint32 channels)
++{
++    ma_uint64 sizeInBytes;
++    ma_uint64 iSample;
++
++    if (p == NULL || frameCount == 0) {
++        return;
++    }
++    if (ma_get_pcm_frame_range_size(format, channels, frameCount, &sizeInBytes) != MA_SUCCESS) {
++        return;
++    }
++
++    if (format == ma_format_u8) {
++        for (iSample = 0; iSample < sizeInBytes; iSample += 1) {
++            ((ma_uint8*)p)[iSample] = 128;
++        }
++    } else {
 +        ma_zero_memory_64(p, sizeInBytes);
-     }
- }
- 
- MA_API void* ma_offset_pcm_frames_ptr(void* p, ma_uint64 offsetInFrames, ma_format format, ma_uint32 channels)
- {
++    }
++}
+@@ -44805,4 +44805,8 @@
+-MA_API void* ma_offset_pcm_frames_ptr(void* p, ma_uint64 offsetInFrames, ma_format format, ma_uint32 channels)
+-{
 -    return ma_offset_ptr(p, offsetInFrames * ma_get_bytes_per_frame(format, channels));
+-}
++MA_API void* ma_offset_pcm_frames_ptr(void* p, ma_uint64 offsetInFrames, ma_format format, ma_uint32 channels)
++{
 +    ma_uint64 offsetInBytes;
 +    if (ma_get_pcm_frame_range_size(format, channels, offsetInFrames, &offsetInBytes) != MA_SUCCESS) {
 +        return NULL;
 +    }
 +    return ma_offset_ptr(p, (size_t)offsetInBytes);
- }
- 
- MA_API const void* ma_offset_pcm_frames_const_ptr(const void* p, ma_uint64 offsetInFrames, ma_format format, ma_uint32 channels)
- {
++}
+@@ -44810,4 +44810,8 @@
+-MA_API const void* ma_offset_pcm_frames_const_ptr(const void* p, ma_uint64 offsetInFrames, ma_format format, ma_uint32 channels)
+-{
 -    return ma_offset_ptr(p, offsetInFrames * ma_get_bytes_per_frame(format, channels));
+-}
++MA_API const void* ma_offset_pcm_frames_const_ptr(const void* p, ma_uint64 offsetInFrames, ma_format format, ma_uint32 channels)
++{
 +    ma_uint64 offsetInBytes;
 +    if (ma_get_pcm_frame_range_size(format, channels, offsetInFrames, &offsetInBytes) != MA_SUCCESS) {
 +        return NULL;
 +    }
 +    return ma_offset_ptr(p, (size_t)offsetInBytes);
- }
- 
- 
-@@ -48557,10 +48857,18 @@
- 
- MA_API ma_result ma_panner_process_pcm_frames(ma_panner* pPanner, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
- {
-+    ma_uint64 sizeInBytes;
-+    ma_result result;
-+
-     if (pPanner == NULL || pFramesOut == NULL || pFramesIn == NULL) {
-         return MA_INVALID_ARGS;
-     }
- 
-+    result = ma_get_pcm_frame_range_size(pPanner->format, pPanner->channels, frameCount, &sizeInBytes);
-+    if (result != MA_SUCCESS) {
-+        return result;
-+    }
-+
-     if (pPanner->channels == 2) {
-         /* Stereo case. For now assume channel 0 is left and channel right is 1, but should probably add support for a channel map. */
-         if (pPanner->mode == ma_pan_mode_balance) {
-@@ -48661,6 +48969,9 @@
- 
- MA_API ma_result ma_fader_process_pcm_frames(ma_fader* pFader, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
- {
-+    ma_uint64 sizeInBytes;
-+    ma_result result;
-+
-     if (pFader == NULL) {
-         return MA_INVALID_ARGS;
-     }
-@@ -48669,6 +48980,13 @@
-         return MA_INVALID_ARGS;
-     }
- 
-+    if (frameCount > 0) {
-+        result = ma_get_pcm_frame_range_size(pFader->config.format, pFader->config.channels, frameCount, &sizeInBytes);
-+        if (result != MA_SUCCESS) {
-+            return result;
-+        }
-+    }
-+
-     /* If the cursor is still negative we need to just copy the absolute number of those frames, but no more than frameCount. */
-     if (pFader->cursorInFrames < 0) {
-         ma_uint64 absCursorInFrames = (ma_uint64)0 - pFader->cursorInFrames;
-@@ -53268,6 +53586,9 @@
- 
- MA_API ma_result ma_channel_converter_process_pcm_frames(ma_channel_converter* pConverter, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
- {
-+    ma_uint64 sizeInBytes;
-+    ma_result result;
-+
-     if (pConverter == NULL) {
-         return MA_INVALID_ARGS;
-     }
-@@ -53276,6 +53597,17 @@
-         return MA_INVALID_ARGS;
-     }
- 
-+    result = ma_get_pcm_frame_range_size(pConverter->format, pConverter->channelsOut, frameCount, &sizeInBytes);
-+    if (result != MA_SUCCESS) {
-+        return result;
-+    }
-+    if (pFramesIn != NULL) {
-+        result = ma_get_pcm_frame_range_size(pConverter->format, pConverter->channelsIn, frameCount, &sizeInBytes);
-+        if (result != MA_SUCCESS) {
-+            return result;
-+        }
-+    }
-+
-     if (pFramesIn == NULL) {
-         ma_zero_memory_64(pFramesOut, frameCount * ma_get_bytes_per_frame(pConverter->format, pConverter->channelsOut));
-         return MA_SUCCESS;
-@@ -53787,7 +54119,7 @@
- 
-     while (framesProcessedOut < frameCountOut) {
-         ma_uint8 pTempBufferOut[MA_DATA_CONVERTER_STACK_BUFFER_SIZE];
--        const ma_uint32 tempBufferOutCap = sizeof(pTempBufferOut) / ma_get_bytes_per_frame(pConverter->resampler.format, pConverter->resampler.channels);
-+        const ma_uint32 tempBufferOutCap = (ma_uint32)(sizeof(pTempBufferOut) / ma_get_bytes_per_frame(pConverter->resampler.format, pConverter->resampler.channels));
-         const void* pFramesInThisIteration;
-         /* */ void* pFramesOutThisIteration;
-         ma_uint64 frameCountInThisIteration;
-@@ -53808,7 +54140,7 @@
-         /* Do a pre format conversion if necessary. */
-         if (pConverter->hasPreFormatConversion) {
-             ma_uint8 pTempBufferIn[MA_DATA_CONVERTER_STACK_BUFFER_SIZE];
--            const ma_uint32 tempBufferInCap = sizeof(pTempBufferIn) / ma_get_bytes_per_frame(pConverter->resampler.format, pConverter->resampler.channels);
-+            const ma_uint32 tempBufferInCap = (ma_uint32)(sizeof(pTempBufferIn) / ma_get_bytes_per_frame(pConverter->resampler.format, pConverter->resampler.channels));
- 
-             frameCountInThisIteration  = (frameCountIn - framesProcessedIn);
-             if (frameCountInThisIteration > tempBufferInCap) {
-@@ -53934,7 +54266,7 @@
- 
-         while (framesProcessed < frameCount) {
-             ma_uint8 pTempBufferOut[MA_DATA_CONVERTER_STACK_BUFFER_SIZE];
--            const ma_uint32 tempBufferOutCap = sizeof(pTempBufferOut) / ma_get_bytes_per_frame(pConverter->channelConverter.format, pConverter->channelConverter.channelsOut);
-+            const ma_uint32 tempBufferOutCap = (ma_uint32)(sizeof(pTempBufferOut) / ma_get_bytes_per_frame(pConverter->channelConverter.format, pConverter->channelConverter.channelsOut));
-             const void* pFramesInThisIteration;
-             /* */ void* pFramesOutThisIteration;
-             ma_uint64 frameCountThisIteration;
-@@ -53954,7 +54286,7 @@
-             /* Do a pre format conversion if necessary. */
-             if (pConverter->hasPreFormatConversion) {
-                 ma_uint8 pTempBufferIn[MA_DATA_CONVERTER_STACK_BUFFER_SIZE];
--                const ma_uint32 tempBufferInCap = sizeof(pTempBufferIn) / ma_get_bytes_per_frame(pConverter->channelConverter.format, pConverter->channelConverter.channelsIn);
-+                const ma_uint32 tempBufferInCap = (ma_uint32)(sizeof(pTempBufferIn) / ma_get_bytes_per_frame(pConverter->channelConverter.format, pConverter->channelConverter.channelsIn));
- 
-                 frameCountThisIteration = (frameCount - framesProcessed);
-                 if (frameCountThisIteration > tempBufferInCap) {
-@@ -54053,8 +54385,8 @@
-     framesProcessedOut = 0;
- 
-     {
--        ma_uint32 bpfMid = ma_get_bytes_per_frame(pConverter->resampler.format, pConverter->resampler.channels);
--        ma_uint32 bpfOut = ma_get_bytes_per_frame(pConverter->channelConverter.format, pConverter->channelConverter.channelsOut);
-+        ma_uint64 bpfMid = ma_get_bytes_per_frame(pConverter->resampler.format, pConverter->resampler.channels);
-+        ma_uint64 bpfOut = ma_get_bytes_per_frame(pConverter->channelConverter.format, pConverter->channelConverter.channelsOut);
-         if (bpfMid == 0 || bpfOut == 0) {
-             return MA_INVALID_OPERATION;
-         }
-@@ -54220,9 +54552,9 @@
-     framesProcessedOut = 0;
- 
-     {
--        ma_uint32 bpfIn  = ma_get_bytes_per_frame(pConverter->channelConverter.format, pConverter->channelConverter.channelsIn);
--        ma_uint32 bpfMid = ma_get_bytes_per_frame(pConverter->channelConverter.format, pConverter->channelConverter.channelsOut);
--        ma_uint32 bpfOut = ma_get_bytes_per_frame(pConverter->resampler.format, pConverter->resampler.channels);
-+        ma_uint64 bpfIn  = ma_get_bytes_per_frame(pConverter->channelConverter.format, pConverter->channelConverter.channelsIn);
-+        ma_uint64 bpfMid = ma_get_bytes_per_frame(pConverter->channelConverter.format, pConverter->channelConverter.channelsOut);
-+        ma_uint64 bpfOut = ma_get_bytes_per_frame(pConverter->resampler.format, pConverter->resampler.channels);
-         if (bpfIn == 0 || bpfMid == 0 || bpfOut == 0) {
-             return MA_INVALID_OPERATION;
-         }
-@@ -54365,10 +54697,27 @@
- 
- MA_API ma_result ma_data_converter_process_pcm_frames(ma_data_converter* pConverter, const void* pFramesIn, ma_uint64* pFrameCountIn, void* pFramesOut, ma_uint64* pFrameCountOut)
- {
-+    ma_uint64 sizeInBytes;
-+    ma_result result;
-+
-     if (pConverter == NULL) {
-         return MA_INVALID_ARGS;
-     }
- 
-+    /* Validate the caller-provided frame ranges before internal pointer offsets are calculated. */
-+    if (pFramesIn != NULL && pFrameCountIn != NULL) {
-+        result = ma_get_pcm_frame_range_size(pConverter->formatIn, pConverter->channelsIn, *pFrameCountIn, &sizeInBytes);
-+        if (result != MA_SUCCESS) {
-+            return result;
-+        }
-+    }
-+    if (pFramesOut != NULL && pFrameCountOut != NULL) {
-+        result = ma_get_pcm_frame_range_size(pConverter->formatOut, pConverter->channelsOut, *pFrameCountOut, &sizeInBytes);
-+        if (result != MA_SUCCESS) {
-+            return result;
-+        }
-+    }
-+
-     switch (pConverter->executionPath)
-     {
-         case ma_data_converter_execution_path_passthrough:    return ma_data_converter_process_pcm_frames__passthrough(pConverter, pFramesIn, pFrameCountIn, pFramesOut, pFrameCountOut);
-@@ -56766,7 +57186,7 @@
-         }
- 
-         {
--            ma_uint32 bpf = ma_get_bytes_per_frame(format, channels);
-+            ma_uint64 bpf = ma_get_bytes_per_frame(format, channels);
-             if (bpf == 0) {
-                 return MA_INVALID_ARGS;
-             }
-@@ -57889,7 +58309,7 @@
-         ma_uint64 allocationSizeInBytes;
-         void* pData;
- 
--        ma_uint32 bpf = ma_get_bytes_per_frame(pConfig->format, pConfig->channels);
-+        ma_uint64 bpf = ma_get_bytes_per_frame(pConfig->format, pConfig->channels);
-         if (bpf == 0) {
-             return MA_INVALID_ARGS;
-         }
-@@ -57968,7 +58388,7 @@
-     ma_allocation_callbacks_init_copy(&innerConfig.allocationCallbacks, &pConfig->allocationCallbacks);
- 
-     {
--        ma_uint32 bpf = ma_get_bytes_per_frame(pConfig->format, pConfig->channels);
-+        ma_uint64 bpf = ma_get_bytes_per_frame(pConfig->format, pConfig->channels);
-         size_t headerSize = sizeof(*pAudioBuffer) - sizeof(pAudioBuffer->_pExtraData);
-         if (pConfig->sizeInFrames == 0 || bpf == 0) {
-             return MA_INVALID_ARGS;
-@@ -58192,7 +58612,7 @@
-     }
- 
-     {
--        ma_uint32 bpf = ma_get_bytes_per_frame(pData->format, pData->channels);
-+        ma_uint64 bpf = ma_get_bytes_per_frame(pData->format, pData->channels);
-         if (bpf == 0) {
-             return MA_INVALID_ARGS;
-         }
-@@ -60633,7 +61053,7 @@
-             a heap-allocated cache.
-             */
-             ma_uint64 inputCacheCapSizeInBytes;
--            ma_uint32 bpf = ma_get_bytes_per_frame(internalFormat, internalChannels);
-+            ma_uint64 bpf = ma_get_bytes_per_frame(internalFormat, internalChannels);
-             if (bpf == 0) {
-                 ma_data_converter_uninit(&pDecoder->converter, &pDecoder->allocationCallbacks);
-                 return MA_INVALID_ARGS;
-@@ -65175,7 +65595,7 @@
-                 /* We have a way of determining the required number of input frames so just use the stack. */
-                 while (totalFramesReadOut < frameCount) {
-                     ma_uint8 pIntermediaryBuffer[MA_DATA_CONVERTER_STACK_BUFFER_SIZE];  /* In internal format. */
--                    ma_uint32 internalBPF = ma_get_bytes_per_frame(internalFormat, internalChannels);
-+                    ma_uint64 internalBPF = ma_get_bytes_per_frame(internalFormat, internalChannels);
-                     ma_uint64 intermediaryBufferCap;
-                     if (internalBPF == 0) {
-                         result = MA_INVALID_ARGS;
-@@ -66161,7 +66581,7 @@
-     ma_uint64 iFrame;
-     ma_uint64 iChannel;
-     ma_uint32 bps = ma_get_bytes_per_sample(pWaveform->config.format);
--    ma_uint32 bpf = bps * pWaveform->config.channels;
-+    ma_uint64 bpf = (ma_uint64)bps * (ma_uint64)pWaveform->config.channels;
- 
-     MA_ASSERT(pWaveform  != NULL);
-     MA_ASSERT(pFramesOut != NULL);
-@@ -66203,7 +66623,7 @@
-     ma_uint64 iFrame;
-     ma_uint64 iChannel;
-     ma_uint32 bps = ma_get_bytes_per_sample(pWaveform->config.format);
--    ma_uint32 bpf = bps * pWaveform->config.channels;
-+    ma_uint64 bpf = (ma_uint64)bps * (ma_uint64)pWaveform->config.channels;
- 
-     MA_ASSERT(pWaveform  != NULL);
-     MA_ASSERT(pFramesOut != NULL);
-@@ -66245,7 +66665,7 @@
-     ma_uint64 iFrame;
-     ma_uint64 iChannel;
-     ma_uint32 bps = ma_get_bytes_per_sample(pWaveform->config.format);
--    ma_uint32 bpf = bps * pWaveform->config.channels;
-+    ma_uint64 bpf = (ma_uint64)bps * (ma_uint64)pWaveform->config.channels;
- 
-     MA_ASSERT(pWaveform  != NULL);
-     MA_ASSERT(pFramesOut != NULL);
-@@ -66287,7 +66707,7 @@
-     ma_uint64 iFrame;
-     ma_uint64 iChannel;
-     ma_uint32 bps = ma_get_bytes_per_sample(pWaveform->config.format);
--    ma_uint32 bpf = bps * pWaveform->config.channels;
-+    ma_uint64 bpf = (ma_uint64)bps * (ma_uint64)pWaveform->config.channels;
- 
-     MA_ASSERT(pWaveform  != NULL);
-     MA_ASSERT(pFramesOut != NULL);
-@@ -66339,6 +66759,12 @@
-     }
- 
-     if (pFramesOut != NULL) {
-+        ma_uint64 outputSizeInBytes;
-+        ma_result sizeResult = ma_get_pcm_frame_range_size(pWaveform->config.format, pWaveform->config.channels, frameCount, &outputSizeInBytes);
-+        if (sizeResult != MA_SUCCESS) {
-+            return sizeResult;
-+        }
-+
-         switch (pWaveform->config.type)
-         {
-             case ma_waveform_type_sine:
-@@ -66458,6 +66884,11 @@
-     }
- 
-     if (pFramesOut != NULL) {
-+        ma_uint64 outputSizeInBytes;
-+        ma_result sizeResult = ma_get_pcm_frame_range_size(pWaveform->waveform.config.format, pWaveform->waveform.config.channels, frameCount, &outputSizeInBytes);
-+        if (sizeResult != MA_SUCCESS) {
-+            return sizeResult;
-+        }
-         ma_waveform_read_pcm_frames__square(&pWaveform->waveform, pWaveform->config.dutyCycle, pFramesOut, frameCount);
-     } else {
-         pWaveform->waveform.time += pWaveform->waveform.advance * (ma_int64)frameCount; /* Cast to int64 required for VC6. Won't affect anything in practice. */
-@@ -66882,7 +67313,7 @@
-         }
-     } else {
-         const ma_uint32 bps = ma_get_bytes_per_sample(pNoise->config.format);
--        const ma_uint32 bpf = bps * channels;
-+        const ma_uint64 bpf = (ma_uint64)bps * (ma_uint64)channels;
- 
-         if (pNoise->config.duplicateChannels) {
-             for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
-@@ -67001,7 +67432,7 @@
-         }
-     } else {
-         const ma_uint32 bps = ma_get_bytes_per_sample(pNoise->config.format);
--        const ma_uint32 bpf = bps * channels;
-+        const ma_uint64 bpf = (ma_uint64)bps * (ma_uint64)channels;
- 
-         if (pNoise->config.duplicateChannels) {
-             for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
-@@ -67083,7 +67514,7 @@
-         }
-     } else {
-         const ma_uint32 bps = ma_get_bytes_per_sample(pNoise->config.format);
--        const ma_uint32 bpf = bps * channels;
-+        const ma_uint64 bpf = (ma_uint64)bps * (ma_uint64)channels;
- 
-         if (pNoise->config.duplicateChannels) {
-             for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
-@@ -67125,6 +67556,12 @@
-     if (pFramesOut == NULL) {
-         framesRead = frameCount;
-     } else {
-+        ma_uint64 outputSizeInBytes;
-+        ma_result sizeResult = ma_get_pcm_frame_range_size(pNoise->config.format, pNoise->config.channels, frameCount, &outputSizeInBytes);
-+        if (sizeResult != MA_SUCCESS) {
-+            return sizeResult;
-+        }
-+
-         switch (pNoise->config.type) {
-             case ma_noise_type_white:    framesRead = ma_noise_read_pcm_frames__white   (pNoise, pFramesOut, frameCount); break;
-             case ma_noise_type_pink:
-@@ -50619,42 +50619,55 @@
++}
+@@ -50619,42 +50619,54 @@
 -MA_API ma_result ma_delay_process_pcm_frames(ma_delay* pDelay, void* pFramesOut, const void* pFramesIn, ma_uint32 frameCount)
 -{
 -    ma_uint32 iFrame;
@@ -702,7 +186,6 @@
 +    if (pDelay->pBuffer == NULL || pDelay->bufferSizeInFrames == 0 || pDelay->config.channels == 0) {
 +        return MA_INVALID_ARGS;
 +    }
-+
 +    if (frameCount > 0) {
 +        result = ma_get_pcm_frame_range_size(ma_format_f32, pDelay->config.channels, frameCount, &sizeInBytes);
 +        if (result != MA_SUCCESS) {
@@ -741,182 +224,600 @@
 +
 +    return MA_SUCCESS;
 +}
-@@ -58843,6 +58843,6 @@
--static MA_INLINE ma_uint32 ma_pcm_rb_get_bpf(ma_pcm_rb* pRB)
+@@ -51420,25 +51420,33 @@
+-MA_API ma_result ma_panner_process_pcm_frames(ma_panner* pPanner, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
 -{
--    MA_ASSERT(pRB != NULL);
+-    if (pPanner == NULL || pFramesOut == NULL || pFramesIn == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
 -
--    return ma_get_bytes_per_frame(pRB->format, pRB->channels);
+-    if (pPanner->channels == 2) {
+-        /* Stereo case. For now assume channel 0 is left and channel right is 1, but should probably add support for a channel map. */
+-        if (pPanner->mode == ma_pan_mode_balance) {
+-            ma_stereo_balance_pcm_frames(pFramesOut, pFramesIn, frameCount, pPanner->format, pPanner->pan);
+-        } else {
+-            ma_stereo_pan_pcm_frames(pFramesOut, pFramesIn, frameCount, pPanner->format, pPanner->pan);
+-        }
+-    } else {
+-        if (pPanner->channels == 1) {
+-            /* Panning has no effect on mono streams. */
+-            ma_copy_pcm_frames(pFramesOut, pFramesIn, frameCount, pPanner->format, pPanner->channels);
+-        } else {
+-            /* For now we're not going to support non-stereo set ups. Not sure how I want to handle this case just yet. */
+-            ma_copy_pcm_frames(pFramesOut, pFramesIn, frameCount, pPanner->format, pPanner->channels);
+-        }
+-    }
+-
+-    return MA_SUCCESS;
 -}
-+static MA_INLINE ma_uint64 ma_pcm_rb_get_bpf(ma_pcm_rb* pRB)
++MA_API ma_result ma_panner_process_pcm_frames(ma_panner* pPanner, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
 +{
-+    MA_ASSERT(pRB != NULL);
-+
-+    return ma_get_bytes_per_frame(pRB->format, pRB->channels);
-+}
-@@ -58914,5 +58914,5 @@
--MA_API ma_result ma_pcm_rb_acquire_read(ma_pcm_rb* pRB, ma_uint32* pSizeInFrames, void** ppBufferOut)
--{
--    size_t sizeInBytes;
--    ma_uint32 bpf;
--    ma_result result;
-+MA_API ma_result ma_pcm_rb_acquire_read(ma_pcm_rb* pRB, ma_uint32* pSizeInFrames, void** ppBufferOut)
-+{
-+    size_t sizeInBytes;
-+    ma_uint64 bpf;
++    ma_uint64 sizeInBytes;
 +    ma_result result;
-@@ -58943,5 +58943,5 @@
--MA_API ma_result ma_pcm_rb_acquire_write(ma_pcm_rb* pRB, ma_uint32* pSizeInFrames, void** ppBufferOut)
++
++    if (pPanner == NULL || pFramesOut == NULL || pFramesIn == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    result = ma_get_pcm_frame_range_size(pPanner->format, pPanner->channels, frameCount, &sizeInBytes);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    if (pPanner->channels == 2) {
++        /* Stereo case. For now assume channel 0 is left and channel right is 1, but should probably add support for a channel map. */
++        if (pPanner->mode == ma_pan_mode_balance) {
++            ma_stereo_balance_pcm_frames(pFramesOut, pFramesIn, frameCount, pPanner->format, pPanner->pan);
++        } else {
++            ma_stereo_pan_pcm_frames(pFramesOut, pFramesIn, frameCount, pPanner->format, pPanner->pan);
++        }
++    } else {
++        if (pPanner->channels == 1) {
++            /* Panning has no effect on mono streams. */
++            ma_copy_pcm_frames(pFramesOut, pFramesIn, frameCount, pPanner->format, pPanner->channels);
++        } else {
++            /* For now we're not going to support non-stereo set ups. Not sure how I want to handle this case just yet. */
++            ma_copy_pcm_frames(pFramesOut, pFramesIn, frameCount, pPanner->format, pPanner->channels);
++        }
++    }
++
++    return MA_SUCCESS;
++}
+@@ -51524,73 +51524,83 @@
+-MA_API ma_result ma_fader_process_pcm_frames(ma_fader* pFader, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
 -{
--    size_t sizeInBytes;
--    ma_uint32 bpf;
--    ma_result result;
-+MA_API ma_result ma_pcm_rb_acquire_write(ma_pcm_rb* pRB, ma_uint32* pSizeInFrames, void** ppBufferOut)
+-    if (pFader == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    /* If the cursor is still negative we need to just copy the absolute number of those frames, but no more than frameCount. */
+-    if (pFader->cursorInFrames < 0) {
+-        ma_uint64 absCursorInFrames = (ma_uint64)0 - pFader->cursorInFrames;
+-        if (absCursorInFrames > frameCount) {
+-            absCursorInFrames = frameCount;
+-        }
+-
+-        ma_copy_pcm_frames(pFramesOut, pFramesIn, absCursorInFrames, pFader->config.format, pFader->config.channels);
+-
+-        pFader->cursorInFrames += absCursorInFrames;
+-        frameCount -= absCursorInFrames;
+-        pFramesOut  = ma_offset_ptr(pFramesOut, ma_get_bytes_per_frame(pFader->config.format, pFader->config.channels)*absCursorInFrames);
+-        pFramesIn   = ma_offset_ptr(pFramesIn,  ma_get_bytes_per_frame(pFader->config.format, pFader->config.channels)*absCursorInFrames);
+-    }
+-
+-    if (pFader->cursorInFrames >= 0) {
+-        /*
+-        For now we need to clamp frameCount so that the cursor never overflows 32-bits. This is required for
+-        the conversion to a float which we use for the linear interpolation. This might be changed later.
+-        */
+-        if (frameCount + pFader->cursorInFrames > UINT_MAX) {
+-            frameCount = UINT_MAX - pFader->cursorInFrames;
+-        }
+-
+-        /* Optimized path if volumeBeg and volumeEnd are equal. */
+-        if (pFader->volumeBeg == pFader->volumeEnd) {
+-            if (pFader->volumeBeg == 1) {
+-                /* Straight copy. */
+-                ma_copy_pcm_frames(pFramesOut, pFramesIn, frameCount, pFader->config.format, pFader->config.channels);
+-            } else {
+-                /* Copy with volume. */
+-                ma_copy_and_apply_volume_and_clip_pcm_frames(pFramesOut, pFramesIn, frameCount, pFader->config.format, pFader->config.channels, pFader->volumeBeg);
+-            }
+-        } else {
+-            /* Slower path. Volumes are different, so may need to do an interpolation. */
+-            if ((ma_uint64)pFader->cursorInFrames >= pFader->lengthInFrames) {
+-                /* Fast path. We've gone past the end of the fade period so just apply the end volume to all samples. */
+-                ma_copy_and_apply_volume_and_clip_pcm_frames(pFramesOut, pFramesIn, frameCount, pFader->config.format, pFader->config.channels, pFader->volumeEnd);
+-            } else {
+-                /* Slow path. This is where we do the actual fading. */
+-                ma_uint64 iFrame;
+-                ma_uint32 iChannel;
+-
+-                /* For now we only support f32. Support for other formats might be added later. */
+-                if (pFader->config.format == ma_format_f32) {
+-                    const float* pFramesInF32  = (const float*)pFramesIn;
+-                    /* */ float* pFramesOutF32 = (      float*)pFramesOut;
+-
+-                    for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
+-                        float a = (ma_uint32)ma_min(pFader->cursorInFrames + iFrame, pFader->lengthInFrames) / (float)((ma_uint32)pFader->lengthInFrames);   /* Safe cast due to the frameCount clamp at the top of this function. */
+-                        float volume = ma_mix_f32_fast(pFader->volumeBeg, pFader->volumeEnd, a);
+-
+-                        for (iChannel = 0; iChannel < pFader->config.channels; iChannel += 1) {
+-                            pFramesOutF32[iFrame*pFader->config.channels + iChannel] = pFramesInF32[iFrame*pFader->config.channels + iChannel] * volume;
+-                        }
+-                    }
+-                } else {
+-                    return MA_NOT_IMPLEMENTED;
+-                }
+-            }
+-        }
+-    }
+-
+-    pFader->cursorInFrames += frameCount;
+-
+-    return MA_SUCCESS;
+-}
++MA_API ma_result ma_fader_process_pcm_frames(ma_fader* pFader, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
 +{
-+    size_t sizeInBytes;
-+    ma_uint64 bpf;
++    ma_uint64 sizeInBytes;
 +    ma_result result;
-@@ -58990,8 +58990,15 @@
--MA_API ma_int32 ma_pcm_rb_pointer_distance(ma_pcm_rb* pRB)
--{
--    if (pRB == NULL) {
--        return 0;
--    }
--
--    return ma_rb_pointer_distance(&pRB->rb) / ma_pcm_rb_get_bpf(pRB);
--}
-+MA_API ma_int32 ma_pcm_rb_pointer_distance(ma_pcm_rb* pRB)
-+{
-+    ma_uint64 bpf;
 +
-+    if (pRB == NULL) {
-+        return 0;
++    if (pFader == NULL) {
++        return MA_INVALID_ARGS;
 +    }
 +
-+    bpf = ma_pcm_rb_get_bpf(pRB);
-+    if (bpf == 0 || bpf > 0x7FFFFFFFULL) {
-+        return 0;
++    if (frameCount > 0) {
++        result = ma_get_pcm_frame_range_size(pFader->config.format, pFader->config.channels, frameCount, &sizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
 +    }
 +
-+    return (ma_int32)ma_rb_pointer_distance(&pRB->rb) / (ma_int32)bpf;
++    /* If the cursor is still negative we need to just copy the absolute number of those frames, but no more than frameCount. */
++    if (pFader->cursorInFrames < 0) {
++        ma_uint64 absCursorInFrames = (ma_uint64)0 - pFader->cursorInFrames;
++        if (absCursorInFrames > frameCount) {
++            absCursorInFrames = frameCount;
++        }
++
++        ma_copy_pcm_frames(pFramesOut, pFramesIn, absCursorInFrames, pFader->config.format, pFader->config.channels);
++
++        pFader->cursorInFrames += absCursorInFrames;
++        frameCount -= absCursorInFrames;
++        pFramesOut  = ma_offset_ptr(pFramesOut, ma_get_bytes_per_frame(pFader->config.format, pFader->config.channels)*absCursorInFrames);
++        pFramesIn   = ma_offset_ptr(pFramesIn,  ma_get_bytes_per_frame(pFader->config.format, pFader->config.channels)*absCursorInFrames);
++    }
++
++    if (pFader->cursorInFrames >= 0) {
++        /*
++        For now we need to clamp frameCount so that the cursor never overflows 32-bits. This is required for
++        the conversion to a float which we use for the linear interpolation. This might be changed later.
++        */
++        if (frameCount + pFader->cursorInFrames > UINT_MAX) {
++            frameCount = UINT_MAX - pFader->cursorInFrames;
++        }
++
++        /* Optimized path if volumeBeg and volumeEnd are equal. */
++        if (pFader->volumeBeg == pFader->volumeEnd) {
++            if (pFader->volumeBeg == 1) {
++                /* Straight copy. */
++                ma_copy_pcm_frames(pFramesOut, pFramesIn, frameCount, pFader->config.format, pFader->config.channels);
++            } else {
++                /* Copy with volume. */
++                ma_copy_and_apply_volume_and_clip_pcm_frames(pFramesOut, pFramesIn, frameCount, pFader->config.format, pFader->config.channels, pFader->volumeBeg);
++            }
++        } else {
++            /* Slower path. Volumes are different, so may need to do an interpolation. */
++            if ((ma_uint64)pFader->cursorInFrames >= pFader->lengthInFrames) {
++                /* Fast path. We've gone past the end of the fade period so just apply the end volume to all samples. */
++                ma_copy_and_apply_volume_and_clip_pcm_frames(pFramesOut, pFramesIn, frameCount, pFader->config.format, pFader->config.channels, pFader->volumeEnd);
++            } else {
++                /* Slow path. This is where we do the actual fading. */
++                ma_uint64 iFrame;
++                ma_uint32 iChannel;
++
++                /* For now we only support f32. Support for other formats might be added later. */
++                if (pFader->config.format == ma_format_f32) {
++                    const float* pFramesInF32  = (const float*)pFramesIn;
++                    /* */ float* pFramesOutF32 = (      float*)pFramesOut;
++
++                    for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
++                        float a = (ma_uint32)ma_min(pFader->cursorInFrames + iFrame, pFader->lengthInFrames) / (float)((ma_uint32)pFader->lengthInFrames);   /* Safe cast due to the frameCount clamp at the top of this function. */
++                        float volume = ma_mix_f32_fast(pFader->volumeBeg, pFader->volumeEnd, a);
++
++                        for (iChannel = 0; iChannel < pFader->config.channels; iChannel += 1) {
++                            pFramesOutF32[iFrame*pFader->config.channels + iChannel] = pFramesInF32[iFrame*pFader->config.channels + iChannel] * volume;
++                        }
++                    }
++                } else {
++                    return MA_NOT_IMPLEMENTED;
++                }
++            }
++        }
++    }
++
++    pFader->cursorInFrames += frameCount;
++
++    return MA_SUCCESS;
 +}
-@@ -58999,8 +58999,15 @@
--MA_API ma_uint32 ma_pcm_rb_available_read(ma_pcm_rb* pRB)
+@@ -56047,28 +56047,42 @@
+-MA_API ma_result ma_channel_converter_process_pcm_frames(ma_channel_converter* pConverter, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
 -{
--    if (pRB == NULL) {
--        return 0;
+-    if (pConverter == NULL) {
+-        return MA_INVALID_ARGS;
 -    }
 -
--    return ma_rb_available_read(&pRB->rb) / ma_pcm_rb_get_bpf(pRB);
+-    if (pFramesOut == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pFramesIn == NULL) {
+-        ma_zero_memory_64(pFramesOut, frameCount * ma_get_bytes_per_frame(pConverter->format, pConverter->channelsOut));
+-        return MA_SUCCESS;
+-    }
+-
+-    switch (pConverter->conversionPath)
+-    {
+-        case ma_channel_conversion_path_passthrough: return ma_channel_converter_process_pcm_frames__passthrough(pConverter, pFramesOut, pFramesIn, frameCount);
+-        case ma_channel_conversion_path_mono_out:    return ma_channel_converter_process_pcm_frames__mono_out(pConverter, pFramesOut, pFramesIn, frameCount);
+-        case ma_channel_conversion_path_mono_in:     return ma_channel_converter_process_pcm_frames__mono_in(pConverter, pFramesOut, pFramesIn, frameCount);
+-        case ma_channel_conversion_path_shuffle:     return ma_channel_converter_process_pcm_frames__shuffle(pConverter, pFramesOut, pFramesIn, frameCount);
+-        case ma_channel_conversion_path_weights:
+-        default:
+-        {
+-            return ma_channel_converter_process_pcm_frames__weights(pConverter, pFramesOut, pFramesIn, frameCount);
+-        }
+-    }
 -}
-+MA_API ma_uint32 ma_pcm_rb_available_read(ma_pcm_rb* pRB)
++MA_API ma_result ma_channel_converter_process_pcm_frames(ma_channel_converter* pConverter, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
 +{
-+    ma_uint64 bpf;
++    ma_uint64 sizeInBytes;
++    ma_result result;
 +
-+    if (pRB == NULL) {
-+        return 0;
++    if (pConverter == NULL) {
++        return MA_INVALID_ARGS;
 +    }
 +
-+    bpf = ma_pcm_rb_get_bpf(pRB);
-+    if (bpf == 0) {
-+        return 0;
++    if (pFramesOut == NULL) {
++        return MA_INVALID_ARGS;
 +    }
 +
-+    return (ma_uint32)((ma_uint64)ma_rb_available_read(&pRB->rb) / bpf);
++    result = ma_get_pcm_frame_range_size(pConverter->format, pConverter->channelsOut, frameCount, &sizeInBytes);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++    if (pFramesIn != NULL) {
++        result = ma_get_pcm_frame_range_size(pConverter->format, pConverter->channelsIn, frameCount, &sizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++    }
++
++    if (pFramesIn == NULL) {
++        ma_zero_memory_64(pFramesOut, frameCount * ma_get_bytes_per_frame(pConverter->format, pConverter->channelsOut));
++        return MA_SUCCESS;
++    }
++
++    switch (pConverter->conversionPath)
++    {
++        case ma_channel_conversion_path_passthrough: return ma_channel_converter_process_pcm_frames__passthrough(pConverter, pFramesOut, pFramesIn, frameCount);
++        case ma_channel_conversion_path_mono_out:    return ma_channel_converter_process_pcm_frames__mono_out(pConverter, pFramesOut, pFramesIn, frameCount);
++        case ma_channel_conversion_path_mono_in:     return ma_channel_converter_process_pcm_frames__mono_in(pConverter, pFramesOut, pFramesIn, frameCount);
++        case ma_channel_conversion_path_shuffle:     return ma_channel_converter_process_pcm_frames__shuffle(pConverter, pFramesOut, pFramesIn, frameCount);
++        case ma_channel_conversion_path_weights:
++        default:
++        {
++            return ma_channel_converter_process_pcm_frames__weights(pConverter, pFramesOut, pFramesIn, frameCount);
++        }
++    }
 +}
-@@ -59008,8 +59008,15 @@
--MA_API ma_uint32 ma_pcm_rb_available_write(ma_pcm_rb* pRB)
+@@ -57116,17 +57116,33 @@
+-MA_API ma_result ma_data_converter_process_pcm_frames(ma_data_converter* pConverter, const void* pFramesIn, ma_uint64* pFrameCountIn, void* pFramesOut, ma_uint64* pFrameCountOut)
 -{
--    if (pRB == NULL) {
--        return 0;
+-    if (pConverter == NULL) {
+-        return MA_INVALID_ARGS;
 -    }
 -
--    return ma_rb_available_write(&pRB->rb) / ma_pcm_rb_get_bpf(pRB);
+-    switch (pConverter->executionPath)
+-    {
+-        case ma_data_converter_execution_path_passthrough:    return ma_data_converter_process_pcm_frames__passthrough(pConverter, pFramesIn, pFrameCountIn, pFramesOut, pFrameCountOut);
+-        case ma_data_converter_execution_path_format_only:    return ma_data_converter_process_pcm_frames__format_only(pConverter, pFramesIn, pFrameCountIn, pFramesOut, pFrameCountOut);
+-        case ma_data_converter_execution_path_channels_only:  return ma_data_converter_process_pcm_frames__channels_only(pConverter, pFramesIn, pFrameCountIn, pFramesOut, pFrameCountOut);
+-        case ma_data_converter_execution_path_resample_only:  return ma_data_converter_process_pcm_frames__resample_only(pConverter, pFramesIn, pFrameCountIn, pFramesOut, pFrameCountOut);
+-        case ma_data_converter_execution_path_resample_first: return ma_data_converter_process_pcm_frames__resample_first(pConverter, pFramesIn, pFrameCountIn, pFramesOut, pFrameCountOut);
+-        case ma_data_converter_execution_path_channels_first: return ma_data_converter_process_pcm_frames__channels_first(pConverter, pFramesIn, pFrameCountIn, pFramesOut, pFrameCountOut);
+-        default: return MA_INVALID_OPERATION;   /* Should never hit this. */
+-    }
 -}
-+MA_API ma_uint32 ma_pcm_rb_available_write(ma_pcm_rb* pRB)
++MA_API ma_result ma_data_converter_process_pcm_frames(ma_data_converter* pConverter, const void* pFramesIn, ma_uint64* pFrameCountIn, void* pFramesOut, ma_uint64* pFrameCountOut)
 +{
-+    ma_uint64 bpf;
++    ma_uint64 sizeInBytes;
++    ma_result result;
 +
-+    if (pRB == NULL) {
-+        return 0;
++    if (pConverter == NULL) {
++        return MA_INVALID_ARGS;
 +    }
 +
-+    bpf = ma_pcm_rb_get_bpf(pRB);
-+    if (bpf == 0) {
-+        return 0;
++    if (pFramesIn != NULL && pFrameCountIn != NULL) {
++        result = ma_get_pcm_frame_range_size(pConverter->formatIn, pConverter->channelsIn, *pFrameCountIn, &sizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++    }
++    if (pFramesOut != NULL && pFrameCountOut != NULL) {
++        result = ma_get_pcm_frame_range_size(pConverter->formatOut, pConverter->channelsOut, *pFrameCountOut, &sizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
 +    }
 +
-+    return (ma_uint32)((ma_uint64)ma_rb_available_write(&pRB->rb) / bpf);
++    switch (pConverter->executionPath)
++    {
++        case ma_data_converter_execution_path_passthrough:    return ma_data_converter_process_pcm_frames__passthrough(pConverter, pFramesIn, pFrameCountIn, pFramesOut, pFrameCountOut);
++        case ma_data_converter_execution_path_format_only:    return ma_data_converter_process_pcm_frames__format_only(pConverter, pFramesIn, pFrameCountIn, pFramesOut, pFrameCountOut);
++        case ma_data_converter_execution_path_channels_only:  return ma_data_converter_process_pcm_frames__channels_only(pConverter, pFramesIn, pFrameCountIn, pFramesOut, pFrameCountOut);
++        case ma_data_converter_execution_path_resample_only:  return ma_data_converter_process_pcm_frames__resample_only(pConverter, pFramesIn, pFrameCountIn, pFramesOut, pFrameCountOut);
++        case ma_data_converter_execution_path_resample_first: return ma_data_converter_process_pcm_frames__resample_first(pConverter, pFramesIn, pFrameCountIn, pFramesOut, pFrameCountOut);
++        case ma_data_converter_execution_path_channels_first: return ma_data_converter_process_pcm_frames__channels_first(pConverter, pFramesIn, pFrameCountIn, pFramesOut, pFrameCountOut);
++        default: return MA_INVALID_OPERATION;   /* Should never hit this. */
++    }
 +}
-@@ -59017,8 +59017,15 @@
--MA_API ma_uint32 ma_pcm_rb_get_subbuffer_size(ma_pcm_rb* pRB)
+@@ -68578,1 +68578,1 @@
+-    ma_uint32 bpf = bps * pWaveform->config.channels;
++    ma_uint64 bpf = (ma_uint64)bps * (ma_uint64)pWaveform->config.channels;
+@@ -68620,1 +68620,1 @@
+-    ma_uint32 bpf = bps * pWaveform->config.channels;
++    ma_uint64 bpf = (ma_uint64)bps * (ma_uint64)pWaveform->config.channels;
+@@ -68662,1 +68662,1 @@
+-    ma_uint32 bpf = bps * pWaveform->config.channels;
++    ma_uint64 bpf = (ma_uint64)bps * (ma_uint64)pWaveform->config.channels;
+@@ -68704,1 +68704,1 @@
+-    ma_uint32 bpf = bps * pWaveform->config.channels;
++    ma_uint64 bpf = (ma_uint64)bps * (ma_uint64)pWaveform->config.channels;
+@@ -68741,49 +68741,55 @@
+-MA_API ma_result ma_waveform_read_pcm_frames(ma_waveform* pWaveform, void* pFramesOut, ma_uint64 frameCount, ma_uint64* pFramesRead)
 -{
--    if (pRB == NULL) {
--        return 0;
+-    if (pFramesRead != NULL) {
+-        *pFramesRead = 0;
 -    }
 -
--    return (ma_uint32)(ma_rb_get_subbuffer_size(&pRB->rb) / ma_pcm_rb_get_bpf(pRB));
+-    if (frameCount == 0) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pWaveform == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pFramesOut != NULL) {
+-        switch (pWaveform->config.type)
+-        {
+-            case ma_waveform_type_sine:
+-            {
+-                ma_waveform_read_pcm_frames__sine(pWaveform, pFramesOut, frameCount);
+-            } break;
+-
+-            case ma_waveform_type_square:
+-            {
+-                ma_waveform_read_pcm_frames__square(pWaveform, 0.5, pFramesOut, frameCount);
+-            } break;
+-
+-            case ma_waveform_type_triangle:
+-            {
+-                ma_waveform_read_pcm_frames__triangle(pWaveform, pFramesOut, frameCount);
+-            } break;
+-
+-            case ma_waveform_type_sawtooth:
+-            {
+-                ma_waveform_read_pcm_frames__sawtooth(pWaveform, pFramesOut, frameCount);
+-            } break;
+-
+-            default: return MA_INVALID_OPERATION;   /* Unknown waveform type. */
+-        }
+-    } else {
+-        pWaveform->time += pWaveform->advance * (ma_int64)frameCount; /* Cast to int64 required for VC6. Won't affect anything in practice. */
+-    }
+-
+-    if (pFramesRead != NULL) {
+-        *pFramesRead = frameCount;
+-    }
+-
+-    return MA_SUCCESS;
 -}
-+MA_API ma_uint32 ma_pcm_rb_get_subbuffer_size(ma_pcm_rb* pRB)
++MA_API ma_result ma_waveform_read_pcm_frames(ma_waveform* pWaveform, void* pFramesOut, ma_uint64 frameCount, ma_uint64* pFramesRead)
 +{
-+    ma_uint64 bpf;
-+
-+    if (pRB == NULL) {
-+        return 0;
++    if (pFramesRead != NULL) {
++        *pFramesRead = 0;
 +    }
 +
-+    bpf = ma_pcm_rb_get_bpf(pRB);
-+    if (bpf == 0) {
-+        return 0;
++    if (frameCount == 0) {
++        return MA_INVALID_ARGS;
 +    }
 +
-+    return (ma_uint32)((ma_uint64)ma_rb_get_subbuffer_size(&pRB->rb) / bpf);
++    if (pWaveform == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pFramesOut != NULL) {
++        ma_uint64 outputSizeInBytes;
++        ma_result sizeResult = ma_get_pcm_frame_range_size(pWaveform->config.format, pWaveform->config.channels, frameCount, &outputSizeInBytes);
++        if (sizeResult != MA_SUCCESS) {
++            return sizeResult;
++        }
++
++        switch (pWaveform->config.type)
++        {
++            case ma_waveform_type_sine:
++            {
++                ma_waveform_read_pcm_frames__sine(pWaveform, pFramesOut, frameCount);
++            } break;
++
++            case ma_waveform_type_square:
++            {
++                ma_waveform_read_pcm_frames__square(pWaveform, 0.5, pFramesOut, frameCount);
++            } break;
++
++            case ma_waveform_type_triangle:
++            {
++                ma_waveform_read_pcm_frames__triangle(pWaveform, pFramesOut, frameCount);
++            } break;
++
++            case ma_waveform_type_sawtooth:
++            {
++                ma_waveform_read_pcm_frames__sawtooth(pWaveform, pFramesOut, frameCount);
++            } break;
++
++            default: return MA_INVALID_OPERATION;   /* Unknown waveform type. */
++        }
++    } else {
++        pWaveform->time += pWaveform->advance * (ma_int64)frameCount; /* Cast to int64 required for VC6. Won't affect anything in practice. */
++    }
++
++    if (pFramesRead != NULL) {
++        *pFramesRead = frameCount;
++    }
++
++    return MA_SUCCESS;
 +}
-@@ -59026,8 +59026,15 @@
--MA_API ma_uint32 ma_pcm_rb_get_subbuffer_stride(ma_pcm_rb* pRB)
+@@ -68852,26 +68852,32 @@
+-MA_API ma_result ma_pulsewave_read_pcm_frames(ma_pulsewave* pWaveform, void* pFramesOut, ma_uint64 frameCount, ma_uint64* pFramesRead)
 -{
--    if (pRB == NULL) {
--        return 0;
+-    if (pFramesRead != NULL) {
+-        *pFramesRead = 0;
 -    }
 -
--    return (ma_uint32)(ma_rb_get_subbuffer_stride(&pRB->rb) / ma_pcm_rb_get_bpf(pRB));
+-    if (frameCount == 0) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pWaveform == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pFramesOut != NULL) {
+-        ma_waveform_read_pcm_frames__square(&pWaveform->waveform, pWaveform->config.dutyCycle, pFramesOut, frameCount);
+-    } else {
+-        pWaveform->waveform.time += pWaveform->waveform.advance * (ma_int64)frameCount; /* Cast to int64 required for VC6. Won't affect anything in practice. */
+-    }
+-
+-    if (pFramesRead != NULL) {
+-        *pFramesRead = frameCount;
+-    }
+-
+-    return MA_SUCCESS;
 -}
-+MA_API ma_uint32 ma_pcm_rb_get_subbuffer_stride(ma_pcm_rb* pRB)
++MA_API ma_result ma_pulsewave_read_pcm_frames(ma_pulsewave* pWaveform, void* pFramesOut, ma_uint64 frameCount, ma_uint64* pFramesRead)
 +{
-+    ma_uint64 bpf;
-+
-+    if (pRB == NULL) {
-+        return 0;
++    if (pFramesRead != NULL) {
++        *pFramesRead = 0;
 +    }
 +
-+    bpf = ma_pcm_rb_get_bpf(pRB);
-+    if (bpf == 0) {
-+        return 0;
++    if (frameCount == 0) {
++        return MA_INVALID_ARGS;
 +    }
 +
-+    return (ma_uint32)((ma_uint64)ma_rb_get_subbuffer_stride(&pRB->rb) / bpf);
++    if (pWaveform == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pFramesOut != NULL) {
++        ma_uint64 outputSizeInBytes;
++        ma_result sizeResult = ma_get_pcm_frame_range_size(pWaveform->waveform.config.format, pWaveform->waveform.config.channels, frameCount, &outputSizeInBytes);
++        if (sizeResult != MA_SUCCESS) {
++            return sizeResult;
++        }
++
++        ma_waveform_read_pcm_frames__square(&pWaveform->waveform, pWaveform->config.dutyCycle, pFramesOut, frameCount);
++    } else {
++        pWaveform->waveform.time += pWaveform->waveform.advance * (ma_int64)frameCount; /* Cast to int64 required for VC6. Won't affect anything in practice. */
++    }
++
++    if (pFramesRead != NULL) {
++        *pFramesRead = frameCount;
++    }
++
++    return MA_SUCCESS;
 +}
-@@ -59035,8 +59035,15 @@
--MA_API ma_uint32 ma_pcm_rb_get_subbuffer_offset(ma_pcm_rb* pRB, ma_uint32 subbufferIndex)
+@@ -69267,1 +69267,1 @@
+-        const ma_uint32 bpf = bps * channels;
++        const ma_uint64 bpf = (ma_uint64)bps * (ma_uint64)channels;
+@@ -69386,1 +69386,1 @@
+-        const ma_uint32 bpf = bps * channels;
++        const ma_uint64 bpf = (ma_uint64)bps * (ma_uint64)channels;
+@@ -69468,1 +69468,1 @@
+-        const ma_uint32 bpf = bps * channels;
++        const ma_uint64 bpf = (ma_uint64)bps * (ma_uint64)channels;
+@@ -69490,34 +69490,39 @@
+-MA_API ma_result ma_noise_read_pcm_frames(ma_noise* pNoise, void* pFramesOut, ma_uint64 frameCount, ma_uint64* pFramesRead)
 -{
--    if (pRB == NULL) {
--        return 0;
+-    ma_uint64 framesRead = 0;
+-
+-    if (pFramesRead != NULL) {
+-        *pFramesRead = 0;
 -    }
 -
--    return (ma_uint32)(ma_rb_get_subbuffer_offset(&pRB->rb, subbufferIndex) / ma_pcm_rb_get_bpf(pRB));
+-    if (frameCount == 0) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pNoise == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    /* The output buffer is allowed to be NULL. Since we aren't tracking cursors or anything we can just do nothing and pretend to be successful. */
+-    if (pFramesOut == NULL) {
+-        framesRead = frameCount;
+-    } else {
+-        switch (pNoise->config.type) {
+-            case ma_noise_type_white:    framesRead = ma_noise_read_pcm_frames__white   (pNoise, pFramesOut, frameCount); break;
+-            case ma_noise_type_pink:     framesRead = ma_noise_read_pcm_frames__pink    (pNoise, pFramesOut, frameCount); break;
+-            case ma_noise_type_brownian: framesRead = ma_noise_read_pcm_frames__brownian(pNoise, pFramesOut, frameCount); break;
+-            default: return MA_INVALID_OPERATION;   /* Unknown noise type. */
+-        }
+-    }
+-
+-    if (pFramesRead != NULL) {
+-        *pFramesRead = framesRead;
+-    }
+-
+-    return MA_SUCCESS;
 -}
-+MA_API ma_uint32 ma_pcm_rb_get_subbuffer_offset(ma_pcm_rb* pRB, ma_uint32 subbufferIndex)
++MA_API ma_result ma_noise_read_pcm_frames(ma_noise* pNoise, void* pFramesOut, ma_uint64 frameCount, ma_uint64* pFramesRead)
 +{
-+    ma_uint64 bpf;
++    ma_uint64 framesRead = 0;
 +
-+    if (pRB == NULL) {
-+        return 0;
++    if (pFramesRead != NULL) {
++        *pFramesRead = 0;
 +    }
 +
-+    bpf = ma_pcm_rb_get_bpf(pRB);
-+    if (bpf == 0) {
-+        return 0;
++    if (frameCount == 0) {
++        return MA_INVALID_ARGS;
 +    }
 +
-+    return (ma_uint32)((ma_uint64)ma_rb_get_subbuffer_offset(&pRB->rb, subbufferIndex) / bpf);
++    if (pNoise == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    /* The output buffer is allowed to be NULL. Since we aren't tracking cursors or anything we can just do nothing and pretend to be successful. */
++    if (pFramesOut == NULL) {
++        framesRead = frameCount;
++    } else {
++        ma_uint64 outputSizeInBytes;
++        ma_result sizeResult = ma_get_pcm_frame_range_size(pNoise->config.format, pNoise->config.channels, frameCount, &outputSizeInBytes);
++        if (sizeResult != MA_SUCCESS) {
++            return sizeResult;
++        }
++        switch (pNoise->config.type) {
++            case ma_noise_type_white:    framesRead = ma_noise_read_pcm_frames__white   (pNoise, pFramesOut, frameCount); break;
++            case ma_noise_type_pink:     framesRead = ma_noise_read_pcm_frames__pink    (pNoise, pFramesOut, frameCount); break;
++            case ma_noise_type_brownian: framesRead = ma_noise_read_pcm_frames__brownian(pNoise, pFramesOut, frameCount); break;
++            default: return MA_INVALID_OPERATION;   /* Unknown noise type. */
++        }
++    }
++
++    if (pFramesRead != NULL) {
++        *pFramesRead = framesRead;
++    }
++
++    return MA_SUCCESS;
 +}
