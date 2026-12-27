@@ -1,6 +1,6 @@
 --- a/miniaudio.h
 +++ b/miniaudio.h
-@@ -6470,6 +6470,29 @@
+@@ -6470,7 +6470,27 @@
      *pOffsetInBytes = (size_t)offsetInBytes64;
      return MA_SUCCESS;
  }
@@ -28,7 +28,7 @@
  /*
  Converts a log level to a string.
  */
-@@ -29642,16 +29665,29 @@
+@@ -29642,12 +29665,26 @@
      if (pollDescriptorCount <= 0) {
          ((ma_snd_pcm_close_proc)pDevice->pContext->alsa.snd_pcm_close)(pPCM);
          ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[ALSA] Failed to retrieve poll descriptors count.");
@@ -56,7 +56,7 @@
          ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[ALSA] Failed to allocate memory for poll descriptors.");
          return MA_OUT_OF_MEMORY;
      }
-@@ -42013,6 +42049,8 @@
+@@ -42013,7 +42049,9 @@
      EmscriptenAudioWorkletNodeCreateOptions audioWorkletOptions;
      int channels = 0;
      size_t intermediaryBufferSizeInFrames;
@@ -66,7 +66,7 @@
  
      if (success == EM_FALSE) {
          pParameters->pDevice->webaudio.initResult = MA_ERROR;
-@@ -42058,13 +42096,26 @@
+@@ -42058,9 +42096,22 @@
      }
      #endif
  
@@ -99,7 +99,7 @@
  
          /* The channel count will depend on the device type. If it's a capture, use its, otherwise use the playback side. */
          if (pConfig->deviceType == ma_device_type_capture) {
-@@ -42308,8 +42361,17 @@
+@@ -42308,7 +42361,16 @@
          }
  
          /* We need an intermediary buffer for doing interleaving and deinterleaving. */
@@ -117,7 +117,7 @@
          if (pDevice->webaudio.pIntermediaryBuffer == NULL) {
              return MA_OUT_OF_MEMORY;
          }
-@@ -42827,17 +42889,23 @@
+@@ -42827,16 +42889,23 @@
              void* pNewInputCache;
              ma_uint64 newInputCacheCap;
              ma_uint64 newInputCacheSizeInBytes;
@@ -144,7 +144,7 @@
  
              pNewInputCache = ma_realloc(pDevice->playback.pInputCache, (size_t)newInputCacheSizeInBytes, &pDevice->pContext->allocationCallbacks);
              if (pNewInputCache == NULL) {
-@@ -44061,7 +44139,7 @@
+@@ -44061,14 +44139,22 @@
  
          if (pConfig->deviceType == ma_device_type_capture || pConfig->deviceType == ma_device_type_duplex || pConfig->deviceType == ma_device_type_loopback) {
 -            ma_uint32 intermediaryBufferSizeInBytes;
@@ -169,7 +169,7 @@
  
              pDevice->capture.pIntermediaryBuffer = ma_malloc((size_t)intermediaryBufferSizeInBytes, &pContext->allocationCallbacks);
              if (pDevice->capture.pIntermediaryBuffer == NULL) {
-@@ -44091,10 +44169,17 @@
+@@ -44091,7 +44169,15 @@
                  }
              }
  
