@@ -17006,3 +17006,20 @@ Fresh full-stack CI:
 ======================================================================
 END OF PATCH 0020 PATCH-HEADER / SOURCE-CONTEXT FINAL RECONCILIATION
 ======================================================================
+
+======================================================================
+PATCH 0020 LOCAL TEST MATRIX — FINAL ASAN / UBSAN CONFIRMATION
+======================================================================
+
+After the preceding note about the local MA_NO_STDINT command exceeding a combined tool time limit, the two configurations were rerun separately:
+- Default: COREAUDIO_TRACKING_SIZE_GUARDS_RESULT=PASS checks=29 under ASan, UBSan and float-cast-overflow.
+- MA_NO_STDINT: COREAUDIO_TRACKING_SIZE_GUARDS_RESULT=PASS checks=29 under ASan, UBSan and float-cast-overflow.
+- An additional unsanitized MA_NO_STDINT run also passed the same 29 checks.
+- This resolves the earlier timeout note; it was a command time-budget issue, not a test failure.
+- These are local Linux helper/allocator tests and still do not execute the Apple Desktop CoreAudio backend or represent macOS SDK/device validation.
+
+Full-stack GitHub Actions run #52126926370 was still in progress at the time of this entry; its final status and logs remain the acceptance gate.
+
+======================================================================
+END OF PATCH 0020 LOCAL TEST MATRIX CONFIRMATION
+======================================================================
