@@ -16434,3 +16434,51 @@ OPENSL ES SIZE AUDIT — SOURCE REVIEW 2026-12-27
 ======================================================================
 END OF OPENSL ES SIZE AUDIT — 2026-12-27
 ======================================================================
+
+
+======================================================================
+OPENSL ES IMPLEMENTATION FOLLOW-UP — 2026-12-27
+======================================================================
+
+Branch:
+- reconcile/fixed-v17-s1-s45
+
+Files added:
+- miniaudoi-fork_fixes/ma-fork/patches/0017-opensl-buffer-size-overflow-guards.patch
+- miniaudoi-fork_fixes/ma-fork/tests/opensl_size_guards.c
+
+Patch implementation:
+- Added shared ma_get_opensl_buffer_sizes() beside the existing checked PCM helpers (outside device-I/O backend guards, so it can be tested without SLES headers).
+- Validates a nonzero frame count and period count.
+- Validates the single-period PCM byte range against UINT32_MAX, the maximum byte count accepted by Android Simple Buffer Queue Enqueue's SLuint32 parameter.
+- Computes periodSizeInFrames * periodCount through ma_uint64_mul_checked and rejects a total frame count that cannot fit ma_uint32 before the client-read API receives it.
+- Computes and validates the aggregate PCM allocation against MA_SIZE_MAX/size_t, and checks that period-bytes * period-count agrees with the aggregate PCM byte-range result.
+- Added ma_get_opensl_buffer_offset() to validate the period index, checked offset multiplication, and full-period containment inside the aggregate buffer. Outputs stay unchanged when validation fails.
+- Updated capture/playback callbacks to use checked period sizes and offsets before pointer arithmetic and Enqueue.
+- Updated device init allocation paths to use the checked aggregate size and reject zero queue period counts before object creation where possible.
+- Updated device start to validate both capture and playback geometry before starting either side of a duplex device; playback preload now uses the checked total frame count and duplex silence uses the checked total byte count.
+- No public ma_device structure fields or public API layouts were changed.
+- The independent sampleRate * 1000 conversion noted in the earlier OpenSL audit remains a separate review item and was not included in patch 0017.
+
+Focused test:
+- MA_NO_DEVICE_IO / no SLES dependency.
+- Covers normal sizing, per-Enqueue uint32 overflow, aggregate ma_uint32 frame-count overflow, 4 GiB aggregate behavior under 64-bit versus size_t limits, invalid zero values, null outputs, valid offsets, out-of-range indices and truncated aggregate allocations.
+- Make target added: make opensl-size-guards, default and MA_NO_STDINT builds.
+- Added opensl-size-guards to make check and the full-header GitHub Actions workflow.
+
+Commits:
+- patch 0017: 884c2859d232b8fa7331b39919945d20e39df2de
+- focused test: 020369fa15deb9790dd0f002f3959e4402548675
+- Makefile target: 4ebac8c20642806974798da120bd929bc803ea36
+- workflow target: 1d48424834b3bdd95d23f93875366ca6d73702eb
+
+Validation status at this journal entry:
+- GitHub Actions run #65 targets commit 1d48424834b3bdd95d23f93875366ca6d73702eb.
+- Upstream checksum verification has passed and the job has reached "Apply patches verbosely and run full-header regression".
+- The run has not yet reported a final conclusion. Do not mark patch 0017 accepted until that run completes successfully.
+- The Linux helper test does not compile the MA_ANDROID OpenSL backend branch because this workflow does not supply Android NDK/SLES headers. Android NDK compilation and physical Android device runtime remain separate required validation steps.
+- This patch and test do not change main or upstream/miniaudio.h.
+
+======================================================================
+END OF OPENSL ES IMPLEMENTATION FOLLOW-UP — 2026-12-27
+======================================================================
