@@ -498,3 +498,30 @@ Acceptance boundary:
 - No 32-bit runtime, native Windows/macOS/Android backend runtime, BSD device runtime, ARM/NEON test or physical audio-device test is implied.
 - REPAIR-004 remains open for the other allocation paths listed in the audit above and native platform/backend validation. REPAIR-005 remains deferred.
 - Neither `main` nor `upstream/miniaudio.h` was modified.
+
+
+## Patch 0020 acceptance and next REPAIR-004 audit — 2026-12-27
+
+- Patch 0020 (`patches/0020-coreaudio-global-device-tracking-size-and-ownership-guards.patch`) is accepted for the verified Ubuntu 24.04 x86_64/GCC full-header CI matrix.
+- GitHub Actions run: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52126926370 — success.
+- Immutable upstream snapshot verification passed. Patches 0001-0020 applied in order. Patch 0020's six hunks all succeeded at 6460, 36551, 36595, 37357, 37392 and 37423 with no fuzz; no reject file was generated.
+- New regression `tests/coreaudio_tracking_size_guards.c`: `COREAUDIO_TRACKING_SIZE_GUARDS_RESULT=PASS checks=29` in default and `MA_NO_STDINT` configurations under ASan/UBSan/float-cast-overflow.
+- Smoke passed; C89/C11/C++17 library and extension compile checks passed; MinGW compile-only passed. One known non-fatal C89 `-Wlong-long` warning remains tracked. LeakSanitizer was disabled in the focused CI targets.
+- Generated header SHA-256: `e0fd89c6ae315206df4b32fac754fae3007124ebbc2bea41eaa519a887f86dff`.
+- Acceptance is limited to the Linux full-header/helper matrix. The workflow defines `MA_NO_COREAUDIO` for the focused test and does not compile or execute the Apple Desktop backend. Native Apple SDK compile and macOS default-device/AudioUnit cleanup testing are still required.
+
+### Resource Manager stream page-buffer audit — candidate, no patch yet
+
+- Immutable source reviewed: `upstream/miniaudio.h`, blob `b8f61372d97c88b54b97227a5d1d60902726b8e4`.
+- Default page duration macro is `MA_RESOURCE_MANAGER_PAGE_SIZE_IN_MILLISECONDS = 1000` at source line 69530.
+- `ma_resource_manager_data_stream_get_page_size_in_frames()` and `ma_resource_manager_data_stream_get_page_data_pointer()` are at lines 72295 and 72303. The latter calculates `(pageSize * pageIndex + relativeCursor) * bytesPerFrame` without widening the frame offset before the first multiply/add.
+- `ma_job_process__resource_manager__load_data_stream()` starts at line 73450. It declares `pageBufferSizeInBytes` as `ma_uint32` at 73454, computes `pageSizeInFrames * 2 * ma_get_bytes_per_frame(...)` at 73503, then passes the narrowed value to `ma_malloc()` at 73505.
+- Patch 0011 widened `ma_get_bytes_per_frame()` to `ma_uint64`, but this local byte-size variable remains `ma_uint32`. The first `pageSizeInFrames * 2` operation can also overflow in 32-bit arithmetic before the widened bytes-per-frame operand participates. This can produce a smaller allocation than the two pages require; the subsequent page fill/offset path can then address beyond the allocation for sufficiently large decoder metadata. The arithmetic defect is confirmed statically; an end-to-end malicious-file overwrite has not yet been reproduced.
+- The page-size calculation is configurable and ultimately stored as `ma_uint32`; it should be validated in a wider type and reject zero/unrepresentable values before use. The default 1000-ms setting avoids the frame-count overflow for ordinary 32-bit sample rates, but does not protect the byte-size product.
+- Two adjacent initialization-lifecycle defects were found in the same load job: (1) if `ma_decoder_init_vfs[_w]()` succeeds but `ma_decoder_get_length_in_pcm_frames()` fails at line 73488, the function jumps to `done` before setting `isDecoderInitialized`; the free job at 73559 therefore skips `ma_decoder_uninit()`, leaving the decoder/VFS/backend resources live. (2) after page-buffer allocation failure, line 73507 explicitly calls `ma_decoder_uninit()` but leaves `isDecoderInitialized=MA_TRUE`; a later free job calls it again at line 73560. `ma_decoder_uninit()` at lines 67563-67584 tears down the backend/converter and frees `pInputCache` without resetting the relevant state, so this second call is not safely idempotent.
+- Patch 0001 does not fix the page-buffer size or these load-data-stream cleanup transitions; its nearby Resource Manager data-source vtable change is separate. Patch 0011 widens the BPF helper but does not widen this local allocation variable or the page-offset frame arithmetic.
+- Recommended candidate patch 0021: add a platform-independent checked page-frame/page-byte sizing helper using wide intermediate arithmetic and `ma_get_array_size_in_bytes()`; store the allocation size in `size_t`; widen page-offset arithmetic before multiply/add; and make decoder ownership/cleanup transitions single-owner and idempotent by setting the initialization flag only after successful page-buffer allocation, cleaning up explicitly on length-query/size/allocation failures, and preventing duplicate teardown.
+- Focused tests should cover normal 44.1/48-kHz layouts, zero/very-low and extreme sample rates, configurable page-size overflow, multi-channel/format BPF boundaries, `MA_SIZE_MAX` overflow, 32-bit count boundaries, page-one offset arithmetic, allocator-injected page-buffer OOM, a custom decoder whose length query fails, and exactly-once backend uninitialization. Run default and `MA_NO_STDINT` under sanitizers plus full patch-stack CI.
+- This is a static audit only. No Resource Manager code has been changed and no patch 0021 has been created.
+
+- REPAIR-004 remains OPEN for Resource Manager, Node Graph/Engine processing caches, Decoder full-decode growth, and native platform validation. REPAIR-005 remains DEFERRED.
