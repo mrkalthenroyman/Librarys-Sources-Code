@@ -16706,3 +16706,59 @@ Decision:
 ======================================================================
 END OF DEVICE ENUMERATION CAPACITY / ERROR-PROPAGATION AUDIT
 ======================================================================
+
+
+======================================================================
+DEVICE ENUMERATION PATCH 0019 — IMPLEMENTATION / LOCAL REGRESSION — 2026-12-27
+======================================================================
+
+Implementation commit:
+- Commit: e3da5d5363b557c8ba9ea14adf7054e0bf7570b0
+- URL: https://github.com/mrkalthenroyman/Librarys-Sources-Code/commit/e3da5d5363b557c8ba9ea14adf7054e0bf7570b0
+- Patch: miniaudoi-fork_fixes/ma-fork/patches/0019-device-enumeration-capacity-and-error-propagation.patch
+- Patch blob: e8bff87fc3adb8bad7d4a57c889d099c74b87512
+- Focused test: miniaudoi-fork_fixes/ma-fork/tests/device_enum_capacity.c
+- Test blob: 5a1b54007f43a7d0cc2738931e6b06ac06dbd943
+- Makefile blob: f105804d1e6f029b3f9ab14ef4837d0ca409e33d
+- Workflow blob: 2499535c8671f10f1bbab5d1089000016f27169a
+
+Code changes:
+- Added private ma_context_get_devices__get_new_buffer_capacity() to calculate the next capacity in ma_uint64, preserve the normal two-entry growth policy, ensure capacity is strictly greater than the next index, clamp only within the ma_uint32 representability limit, and check the allocation byte count through the existing ma_get_array_size_in_bytes() helper.
+- The combined playback+capture count is now computed in ma_uint64 before comparisons/indexing. A new insertion is rejected with MA_TOO_BIG when the resulting total cannot fit the ma_uint32 count/capacity model.
+- Playback and capture per-type counts are explicitly checked before increment.
+- The allocation byte size is checked before ma_realloc(); no raw sizeof(element) * capacity expression remains in this callback.
+- The new buffer pointer and capacity are committed only after realloc succeeds.
+- A private stack status object is passed through the backend enumeration pUserData to the internal callback. The callback records MA_TOO_BIG/MA_INVALID_ARGS/MA_OUT_OF_MEMORY and returns MA_FALSE. ma_context_get_devices() then overrides a backend's MA_SUCCESS with the recorded internal failure and publishes no partial output pointers/counts.
+- The callback short-circuits on any previously recorded internal error in case a backend calls it again after MA_FALSE.
+- No public ma_context fields/layout or API signatures changed.
+
+Focused test coverage:
+- The test uses the Null context backend and a deterministic fake enumeration callback; other native backends are disabled in this test translation unit so no platform audio SDK is required.
+- Exercises Playback/Capture interleaving and preserves Playback-first storage order.
+- Exercises initial two-entry capacity growth and reuse of the retained array on a later enumeration.
+- Exercises the capacity-planning boundary near UINT32_MAX and platform-dependent MA_SIZE_MAX rejection without attempting a giant allocation.
+- Injects a combined-count overflow state and verifies MA_TOO_BIG reaches the caller while outputs remain NULL/zero.
+- Injects realloc failure after an initial successful allocation; the fake backend deliberately ignores callback termination and continues calling the callback, then returns MA_SUCCESS. The public function must return MA_OUT_OF_MEMORY, preserve the previous allocation/capacity, avoid further realloc attempts, and leave caller outputs NULL/zero.
+- Result marker: DEVICE_ENUM_CAPACITY_RESULT=PASS checks=24.
+- Local sanitizer runs passed in default and MA_NO_STDINT configurations.
+- Additional local C89 and C11 focused-test builds/runs passed. Full generated-header C89/C11/C++17 compilation also passed; C89 still reports the previously tracked non-fatal -Wlong-long warning in ma_pcm_rb_pointer_distance(), outside patch 0019.
+
+Build integration:
+- Added make device-enum-capacity with default and MA_NO_STDINT runs.
+- Included the target in make check and .github/workflows/ma-fork-size-max.yml.
+- Patch was generated against the exact CI #70 artifact's post-0018 generated header. A local --dry-run and apply completed with all four patch hunks succeeding without fuzz; applying the patch recreated the modified generated header byte-for-byte (SHA-256 7e23911e6c8ffbd5025f86b1f3b23c33a439d707de8611cbe44e938e928439cb).
+
+CI validation pending:
+- GitHub Actions run #71: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52108911444
+- Tested commit: e3da5d5363b557c8ba9ea14adf7054e0bf7570b0.
+- At the time of this journal append the run is in progress; dependency installation has not yet been reported complete and job logs are not downloadable. Do not mark patch 0019 accepted until CI #71 completes successfully and its patch-application/test results are inspected.
+- Neither main nor upstream/miniaudio.h was modified.
+
+Decision:
+- Patch 0019 is IMPLEMENTED / LOCAL TESTS PASS / FULL-HEADER CI PENDING.
+- Keep REPAIR-004 open until CI #71 is reviewed and the separate CoreAudio tracked-device growth, Resource Manager, Node Graph, Engine and Decoder allocation audits are complete.
+- Keep REPAIR-005 deferred.
+
+======================================================================
+END OF DEVICE ENUMERATION PATCH 0019 — IMPLEMENTATION / LOCAL REGRESSION
+======================================================================
