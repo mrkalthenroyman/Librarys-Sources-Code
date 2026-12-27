@@ -16366,3 +16366,71 @@ END OF FOLLOW-UP REVIEW — 2026-12-27
 تأكيد حالة التوثيق — 2026-12-27:
 - تم استعادة السجل الكامل من النسخة السابقة قبل التحديث الجزئي، مع الحفاظ على جميع الملاحظات التاريخية.
 - يظل قرار اعتماد OSS محصوراً بنتيجة GitHub Actions run #56 وبحدودها المذكورة أعلاه.
+
+
+======================================================================
+OPENSL ES SIZE AUDIT — SOURCE REVIEW 2026-12-27
+======================================================================
+
+مرجع المصدر:
+- تمت مراجعة النسخة المثبتة وغير المعدلة:
+  miniaudoi-fork_fixes/ma-fork/upstream/miniaudio.h
+- Upstream blob SHA:
+  b8f61372d97c88b54b97227a5d1d60902726b8e4
+- لم يتم تعديل OpenSL source في هذه المراجعة؛ هذه نتائج audit أولي لتحديد نطاق REPAIR-004 التالي.
+
+1. Android buffer-queue callbacks
+- Capture callback في المصدر قرب lines 40395–40420، وplayback callback قرب 40420–40450.
+- يحسب كل callback:
+  periodSizeInBytes = internalPeriodSizeInFrames * ma_get_bytes_per_frame(...)
+- ثم يحسب عنوان الفترة:
+  currentBufferIndex * periodSizeInBytes
+- ثم يمرر periodSizeInBytes إلى Android Simple Buffer Queue Enqueue.
+- في Android NDK، وسيط حجم Enqueue هو SLuint32، بينما المتغير المحلي size_t. لذلك يلزم إثبات أن حجم الفترة لا يتجاوز UINT32_MAX قبل التحويل الضمني.
+- يجب أيضاً إثبات سلامة إزاحة currentBufferIndex داخل المخزن الإجمالي، لا حجم الفترة وحده.
+
+2. Device initialization allocations
+- ma_device_init__opensl يبدأ قرب line 41060.
+- مخزن capture يحسب periodSizeInFrames * BPF * periodCount ثم يخزن الناتج في size_t قبل ma_calloc وMA_ZERO_MEMORY.
+- مخزن playback يستخدم الصيغة نفسها.
+- لا يوجد في هذه المواضع checked multiplication ظاهر قبل تكوين الحجم أو قبل narrowing إلى size_t.
+- نتيجة ma_get_bytes_per_frame واسعة بعد patch 0011، لكن اتساع نوع BPF لا يجعل ضرب period frames وBPF وperiod count آمناً تلقائياً؛ يجب فحص كل ضرب على حدة.
+
+3. Device start path
+- ma_device_start__opensl يبدأ قرب line 41334.
+- يعاد حساب single-period byte size قبل كل مجموعة Enqueue من frames * BPF، ثم يمرر الحجم إلى Enqueue الذي يأخذ SLuint32.
+- مسار duplex ينفذ MA_ZERO_MEMORY بمقدار:
+  internalPeriodSizeInFrames * internalPeriods * BPF
+  والضرب الأول يجمع قيمتين ma_uint32؛ لذلك يمكن أن يحدث overflow في 32-bit arithmetic قبل ترقية النتيجة عند ضرب BPF.
+- استدعاء ma_device__read_frames_from_client يأخذ كذلك frame count ناتجاً عن periodSizeInFrames * periods؛ يلزم فحص أن مجموع الإطارات قابل للتمثيل في ma_uint32 قبل تمريره.
+- pointer offsets بين الفترات يجب أن تعتمد على فترة ومجموع تم التحقق منهما، حتى لا يحدث offset wrap أو تجاوز للمخزن المخصص.
+
+4. الإصلاح المقترح قبل التنفيذ
+- إنشاء helper حسابي مشترك لا يعتمد على SLES headers ويمكن اختباره مع MA_NO_DEVICE_IO.
+- التحقق من format/channels/frameCount/periodCount قبل أي تخصيص.
+- حساب period byte size باستخدام checked PCM range helper مع حد SLuint32 (UINT32_MAX) وحد MA_SIZE_MAX.
+- حساب totalFrameCount باستخدام ma_uint64_mul_checked، ثم رفضه إن تجاوز UINT32_MAX لأن واجهة ma_device__read_frames_from_client تستقبل ma_uint32.
+- حساب aggregate allocation size من totalFrameCount وBPF باستخدام ma_get_pcm_frame_range_size، بحيث يكون الناتج قابلاً للعنونة عبر size_t.
+- تنفيذ helper بطريقة transactional: لا تتغير أي مخرجات عند فشل التحقق.
+- إعادة استخدام helper في init وstart وcallbacks؛ تجنب إضافة حقول إلى ma_device public structure قبل إثبات أن تغيير layout مقبول. يمكن إعادة الحساب من الحقول المحققة لتفادي تغيير ABI.
+
+5. الاختبارات المطلوبة
+- الحالة العادية: single-period bytes، total bytes، وtotal frame count صحيحة.
+- رفض single-period size أكبر من UINT32_MAX.
+- رفض periodCount=0 أو periodSizeInFrames=0 إذا كان ذلك غير صالح في عقد helper.
+- رفض total frame count الذي يتجاوز UINT32_MAX.
+- اختبار aggregate allocation الذي يتجاوز MA_SIZE_MAX (مع اختبار مشروط بالمنصة حتى لا يرفض 64-bit حالة صحيحة بلا سبب).
+- التأكد من بقاء مخرجات helper دون تغيير في جميع حالات الفشل.
+- تشغيل test مستقل في default وMA_NO_STDINT، ثم إدخاله في full-header CI.
+- لا تُعد هذه الاختبارات بديلاً عن Android NDK compile أو تشغيل OpenSL على جهاز Android فعلي؛ يجب تسجيلهما كحدود تحقق منفصلة.
+
+ملاحظة منفصلة:
+- في ma_SLDataFormat_PCM_init__opensl يوجد sampleRate * 1000 عند تحويل المعدل إلى millihertz. هذا مسار arithmetic مستقل عن buffer sizing ويحتاج audit منفصلاً قبل اعتماده، ولا ينبغي خلطه مع patch حجم المخازن دون دراسة contract الخاص بمعدلات العينة.
+
+الحالة:
+- OPENSL REPAIR: REVIEWED / IMPLEMENTATION NOT STARTED.
+- next step: بناء helper والاختبارات الحسابية أولاً، ثم تطبيق الحماية على init/start/callbacks بطريقة لا تغير public struct layout دون ضرورة.
+
+======================================================================
+END OF OPENSL ES SIZE AUDIT — 2026-12-27
+======================================================================
