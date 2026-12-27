@@ -382,3 +382,37 @@ Decision:
 - Patch 0015 is accepted for the CI matrix above only.
 - REPAIR-004 remains open: OSS, OpenSL ES and remaining device cache/intermediary allocations still require review. REPAIR-005 remains deferred.
 - Neither `main` nor `upstream/miniaudio.h` was modified.
+
+
+## REPAIR-004 — patch 0016 (OSS) — follow-up review, 2026-12-27
+
+- Patch: `patches/0016-oss-fragment-and-buffer-size-guards.patch`.
+- Latest patch blob at this review: `a7a97fcc90525be984c938c250f0dd4fcf99d711`.
+- Test: `tests/oss_size_guards.c`; latest blob: `ea12e31f1ff3d8a8d7238f2ea6bf91977b5b22e1`.
+- Make target: `make oss-size-guards`.
+
+### Follow-up corrections
+
+The OSS Programmer's Guide states that SETFRAGMENT should be submitted immediately after opening the device, that nonzero fragment counts must be at least two, and that the actual fragment configuration must be queried after setting final sampling parameters.
+
+Accordingly, this follow-up:
+- Moves SNDCTL_DSP_SETFRAGMENT directly after a successful OSS device open, before SNDCTL_DSP_SETFMT / CHANNELS / SPEED.
+- Keeps GETISPACE / GETOSPACE after the device parameters are finalized to obtain the actual fragment size and count.
+- Rejects nonzero periodCount values below 2; zero remains the driver's-choice request.
+- Bounds the requested fragment size to INT_MAX before rounding and rejects rounded sizes that cannot fit in the signed int request field.
+- Keeps checked PCM read/write byte ranges limited to MA_SSIZE_MAX and derives returned frames from the byte count.
+
+### Regression and current status
+
+- The focused OSS test uses MA_NO_DEVICE_IO and exercises the fragment-request arithmetic and shared PCM byte/frame helpers. It does not open OSS or exercise a native device.
+- The test covers a 2^30-byte fragment request, rejection of a one-fragment request, and rejection when the nearest power-of-two would exceed the signed request bound.
+- Previous run #52 passed before these follow-up changes; it is not evidence for the corrected patch.
+- Full-header CI run #56 targets commit `2c5270372c9a64faa88d24fb02d078e0cece72ef`. At the time of this entry it is still in progress. Patch 0016 is therefore **PENDING CI**, not accepted yet.
+- Even after a passing run, acceptance is limited to the Ubuntu 24.04 x86_64/GCC full-header and focused regression matrix. No BSD native headers/device, 32-bit runtime, or physical OSS device is covered.
+
+Decision:
+- Keep REPAIR-004 open.
+- After run #56 is complete, update this record with its actual conclusion and generated-header checksum.
+- Next source review: OpenSL ES buffer sizes and Android Simple Buffer Queue's SLuint32 Enqueue byte-count boundary, followed by remaining device cache/intermediary sizing paths.
+- Neither main nor upstream/miniaudio.h was modified.
+
