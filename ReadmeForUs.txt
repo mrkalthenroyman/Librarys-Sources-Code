@@ -16902,3 +16902,43 @@ Decision:
 ======================================================================
 END OF COREAUDIO TRACKING AUDIT — FAILURE CLEANUP / ALLOCATOR POLICY FOLLOW-UP
 ======================================================================
+
+
+======================================================================
+PATCH 0020 IMPLEMENTATION — COREAUDIO GLOBAL DEFAULT-DEVICE TRACKING
+======================================================================
+
+Implementation scope:
+- Added a platform-independent capacity planner beside ma_get_array_size_in_bytes(). It widens the ma_uint32 capacity before doubling, bounds the new capacity to the ma_uint32 count model, and validates array bytes with ma_get_array_size_in_bytes().
+- Added a shared reserve helper used directly by the Apple Desktop CoreAudio tracker. It uses ma_realloc(..., NULL), and only commits the new pointer/capacity after allocation succeeds. On failure, the old pointer and capacity remain unchanged.
+- The process-global tracking array is now grown and freed through the library-default allocator (ma_realloc(..., NULL) / ma_free(..., NULL)); it no longer uses whichever ma_context happens to trigger a growth or final untrack.
+- The tracker now propagates size/allocation errors rather than silently ignoring them. Default capture and default playback registration failures call ma_device_uninit__coreaudio() to release already-created AudioUnits and the capture AudioBufferList before returning to the common init path.
+- Duplex playback internal-init failure now uses ma_device_uninit__coreaudio() instead of manually disposing only capture resources. This also removes a default capture device that might already have been inserted into the global tracking list, avoiding a stale device pointer.
+- The single-registration rule for duplex default/default is unchanged: the capture side registers once; playback does not register the same device a second time.
+- The separate g_DeviceTrackingInitCounter_CoreAudio increment overflow candidate was not included; it remains a separate review item.
+
+Patch and test files:
+- Patch: miniaudoi-fork_fixes/ma-fork/patches/0020-coreaudio-global-device-tracking-size-and-ownership-guards.patch
+- Regression: miniaudoi-fork_fixes/ma-fork/tests/coreaudio_tracking_size_guards.c
+- Added make coreaudio-tracking-size-guards and included it in make check and the full-header GitHub Actions workflow.
+- README now documents patch 0019 and patch 0020, the new test target, and the native CoreAudio validation boundary.
+
+Local implementation validation:
+- Applied patch 0020 to the generated post-0019 header artifact. All six patch hunks applied at their expected locations with no fuzz; no .rej or .orig file was created.
+- Generated post-0020 header SHA-256: e0fd89c6ae315206df4b32fac754fae3007124ebbc2bea41eaa519a887f86dff.
+- The CoreAudio helper/allocator regression passed 28 checks in the default configuration and 28 checks with MA_NO_STDINT.
+- Both configurations passed ASan, UBSan and float-cast-overflow instrumentation locally.
+- The test exercises the platform-independent capacity and reserve helpers, uint32/size_t boundaries, injected initial-allocation and growth failures, pointer/capacity transactionality, and separate context allocator callback states.
+
+Validation boundary / status:
+- The test intentionally defines MA_NO_COREAUDIO. It does not compile the MA_APPLE_DESKTOP backend, AudioUnit cleanup, property-listener callbacks or default-device switching.
+- Native Apple SDK compilation and macOS runtime validation remain required, including actual default capture/playback failures, duplex cleanup, cross-context allocator behavior and device-change notifications.
+- A full-stack CI run for patch 0020 has not yet been observed. The connected GitHub workflow-run lookup returned no run for the branch update; therefore patch 0020 is IMPLEMENTED BUT NOT ACCEPTED. Do not supersede this status without a successful full-header CI run and inspection of its patch.log/test markers.
+- CI #71 and patch 0019 acceptance remain valid for the previously verified 0001–0019 stack only.
+- REPAIR-004 remains OPEN; the Resource Manager page buffer, Node Graph cache, Engine per-sound cache and Decoder full-decode growth reviews remain pending.
+- REPAIR-005 remains DEFERRED.
+- Neither main nor upstream/miniaudio.h was modified.
+
+======================================================================
+END OF PATCH 0020 IMPLEMENTATION — COREAUDIO GLOBAL TRACKING
+======================================================================
