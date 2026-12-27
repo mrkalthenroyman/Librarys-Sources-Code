@@ -16626,3 +16626,83 @@ Decision:
 ======================================================================
 END OF DEVICE CACHE / INTERMEDIARY BUFFER — CI #69 CLEAN PATCH ACCEPTANCE
 ======================================================================
+
+
+======================================================================
+DEVICE ENUMERATION CAPACITY / ERROR-PROPAGATION AUDIT — 2026-12-27
+======================================================================
+
+Scope and immutable source:
+- Audited ma_context_get_devices__enum_callback() in:
+  miniaudoi-fork_fixes/ma-fork/upstream/miniaudio.h
+- Immutable upstream blob: b8f61372d97c88b54b97227a5d1d60902726b8e4
+- Source lines below refer to that exact unmodified upstream snapshot.
+- No patch has been written in this audit step. Keep upstream/miniaudio.h and main untouched.
+
+Relevant structure and lifecycle:
+- ma_context stores deviceInfoCapacity, playbackDeviceInfoCount and captureDeviceInfoCount as ma_uint32, followed by pDeviceInfos (source lines 7384-7387).
+- ma_context_init() zeroes the complete context with MA_ZERO_OBJECT(pContext), so the initial capacity/counts and pointer begin as zero/null.
+- ma_context_get_devices() resets the playback and capture counts before each enumeration, but retains the existing allocation/capacity for reuse.
+- ma_context_uninit() frees pDeviceInfos.
+- Playback entries are maintained before capture entries. Adding playback shifts the existing capture suffix one slot to the right; capture entries append at the end.
+- The returned lists point into the context-owned allocation and are not application-owned memory.
+
+Confirmed arithmetic findings in ma_context_get_devices__enum_callback():
+1. Combined device count:
+   - Source line 43650 computes playbackDeviceInfoCount + captureDeviceInfoCount directly in ma_uint32.
+   - Unsigned wrap can make the apparent total smaller than the actual combined count. This value controls capacity checking and indexing, so wrapping can bypass the growth guard and direct writes/shifts to the wrong array positions.
+2. Capacity growth:
+   - Source line 43653 computes deviceInfoCapacity + 2 directly in ma_uint32.
+   - Near UINT32_MAX, this can wrap to a small capacity. A subsequent allocation can be too small for the index that is about to be written.
+3. Allocation byte count:
+   - Source line 43654 computes sizeof(*pDeviceInfos) * newCapacity directly in the allocation call.
+   - On 32-bit size_t, the multiplication can wrap before ma_realloc receives the byte count, potentially producing an undersized allocation.
+   - The checked ma_get_array_size_in_bytes() helper introduced by patch 0018 already provides the required ma_uint64 multiplication and MA_SIZE_MAX/size_t representability check; reuse it rather than introducing a duplicate helper.
+4. Per-type counters:
+   - Source lines 43675 and 43679 increment the relevant ma_uint32 count without an explicit bound check.
+   - The callback must reject a new entry before either counter could wrap. Keep the public ma_context layout and field types unchanged.
+
+Additional confirmed error-propagation finding:
+- The callback returns MA_FALSE when ma_realloc() fails at source line 43656.
+- The public enumeration callback contract says MA_FALSE stops enumeration (source line 8383); it is not itself an error code.
+- The NULL backend checks the callback result to stop further enumeration but still returns MA_SUCCESS (source lines 21142-21156).
+- WinMM returns MA_SUCCESS explicitly when a callback returns MA_FALSE (source lines 27510-27513 and 27539-27542).
+- The internal ma_context_get_devices__enum_callback() currently ignores pUserData (source line 43682), and ma_context_get_devices() passes NULL as pUserData (see the implementation following line 43686).
+- Consequently, an allocation failure can stop the backend enumeration normally and still cause ma_context_get_devices() to return MA_SUCCESS with a partial device list. This is separate from arithmetic overflow and must be fixed in the same focused change or a clearly linked follow-up.
+- A compatible direction is to pass a small stack-owned status value through pUserData from ma_context_get_devices(). The internal callback records MA_TOO_BIG for unrepresentable counts/sizes and MA_OUT_OF_MEMORY when ma_realloc() fails, then returns MA_FALSE to stop. After the backend returns, ma_context_get_devices() must prefer the recorded internal failure and must not publish partial output pointers/counts. This does not require changing ma_context's public structure or the callback API.
+- The callback should short-circuit with MA_FALSE if a prior internal error is already recorded, in case a backend continues attempting callbacks after the first stop request. Confirm this behavior remains safe for supported backend implementations.
+
+Proposed implementation constraints for the next patch:
+- Compute the combined count in ma_uint64 before comparison, indexing or narrowing.
+- Reject an additional device when the total cannot be represented by the ma_uint32 count/capacity model; do not permit either per-type count to wrap.
+- Compute growth in ma_uint64. Preserve the existing small fixed-increment policy where possible, but saturate at UINT32_MAX or otherwise choose a capacity that is strictly greater than the current total. Reject if a representable next capacity cannot be produced.
+- Use ma_get_array_size_in_bytes() before ma_realloc(); do not multiply sizeof(element) by count in the allocation expression.
+- Keep the playback-before-capture ordering and the existing reuse of the context-owned array.
+- Keep failure transactional: do not update pDeviceInfos/deviceInfoCapacity until realloc succeeds; do not increment counters or publish partial output on failure.
+- Do not change ma_context field types/layout or public API signatures.
+- Use the status channel described above to distinguish internal allocation/size failure from the documented normal callback-stop signal.
+
+Focused regression design for a proposed patch 0019:
+- Test ordinary interleaved backend enumeration and verify playback-before-capture ordering.
+- Test capacity growth from zero and repeated enumeration while retaining the allocation.
+- Exercise near-UINT32_MAX count/capacity calculations through a pure checked planning helper or equivalent, without attempting giant allocations.
+- Exercise checked array byte sizing at the MA_SIZE_MAX boundary and rejection immediately above it.
+- Inject a realloc failure and use a fake backend that returns MA_SUCCESS after callback returns MA_FALSE; verify ma_context_get_devices() returns MA_OUT_OF_MEMORY rather than MA_SUCCESS and leaves caller outputs at their initialized NULL/zero values.
+- Test overflow/too-big reporting separately from out-of-memory reporting.
+- Run focused tests in default and MA_NO_STDINT modes, then the complete ordered patch stack/full-header CI. Native backend/device runtime remains outside this helper-test claim.
+
+CI follow-up:
+- Documentation commit for patch 0018: f2bd16ac0cc4d329c020280b58649f2e48a25e3a.
+- Full-header CI run #70: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52104437279
+- Run #70 completed successfully for commit f2bd16ac0cc4d329c020280b58649f2e48a25e3a on 2026-12-27. The later root journal-only note does not alter ma-fork code or its CI-tested README/reconciliation files.
+
+Decision:
+- Device enumeration growth is a CONFIRMED arithmetic audit finding.
+- OOM/error propagation through the internal enumeration callback is a CONFIRMED behavioral finding.
+- No patch has been started or accepted for these findings yet. Keep the next code change isolated as patch 0019 after reviewing the design and tests.
+- REPAIR-004 remains OPEN. The separate CoreAudio tracked-device capacity audit and later Resource Manager, Node Graph, Engine and Decoder allocation audits remain pending.
+- REPAIR-005 remains DEFERRED.
+
+======================================================================
+END OF DEVICE ENUMERATION CAPACITY / ERROR-PROPAGATION AUDIT
+======================================================================
