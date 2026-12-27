@@ -1,0 +1,1120 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -6346,30 +6346,127 @@
+-static MA_INLINE ma_result ma_get_pcm_frame_count_from_byte_count(
+-    ma_format format,
+-    ma_uint32 channels,
+-    ma_uint64 byteCount,
+-    ma_uint32* pFrameCount)
+-{
+-    ma_uint64 bytesPerFrame;
+-    ma_uint64 frameCount;
+-
+-    if (pFrameCount == NULL || (ma_uint32)format >= (ma_uint32)ma_format_count || channels == 0) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    bytesPerFrame = ma_get_bytes_per_frame(format, channels);
+-    if (bytesPerFrame == 0) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    frameCount = byteCount / bytesPerFrame;
+-    if (frameCount > 0xFFFFFFFFU) {
+-        return MA_TOO_BIG;
+-    }
+-
+-    *pFrameCount = (ma_uint32)frameCount;
+-    return MA_SUCCESS;
+-}
+-
+-/*
+-Converts a log level to a string.
+-*/
++static MA_INLINE ma_result ma_get_pcm_frame_count_from_byte_count(
++    ma_format format,
++    ma_uint32 channels,
++    ma_uint64 byteCount,
++    ma_uint32* pFrameCount)
++{
++    ma_uint64 bytesPerFrame;
++    ma_uint64 frameCount;
++
++    if (pFrameCount == NULL || (ma_uint32)format >= (ma_uint32)ma_format_count || channels == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    bytesPerFrame = ma_get_bytes_per_frame(format, channels);
++    if (bytesPerFrame == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    frameCount = byteCount / bytesPerFrame;
++    if (frameCount > 0xFFFFFFFFU) {
++        return MA_TOO_BIG;
++    }
++
++    *pFrameCount = (ma_uint32)frameCount;
++    return MA_SUCCESS;
++}
++
++/*
++Calculates OpenSL|ES buffer-queue sizes.
++
++The individual period must fit the SLuint32 byte-count accepted by
++SLAndroidSimpleBufferQueue::Enqueue. The aggregate buffer must fit size_t,
++and the aggregate frame count must fit the ma_uint32 frame-count APIs.
++All outputs are committed only after every check succeeds.
++*/
++static MA_INLINE ma_result ma_get_opensl_buffer_sizes(
++    ma_format format,
++    ma_uint32 channels,
++    ma_uint32 periodSizeInFrames,
++    ma_uint32 periodCount,
++    ma_uint32* pPeriodSizeInBytes,
++    ma_uint32* pTotalFrameCount,
++    size_t* pTotalBufferSizeInBytes)
++{
++    ma_result result;
++    ma_uint64 periodSizeInBytes64;
++    ma_uint64 totalFrameCount64;
++    ma_uint64 totalBufferSizeInBytes64;
++    ma_uint64 expectedTotalBufferSizeInBytes64;
++
++    if (pPeriodSizeInBytes == NULL || pTotalFrameCount == NULL || pTotalBufferSizeInBytes == NULL) {
++        return MA_INVALID_ARGS;
++    }
++    if (periodSizeInFrames == 0 || periodCount == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    result = ma_get_pcm_frame_range_size_with_limits(
++        format,
++        channels,
++        periodSizeInFrames,
++        0,
++        (ma_uint64)0xFFFFFFFFU,
++        &periodSizeInBytes64);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    if (!ma_uint64_mul_checked((ma_uint64)periodSizeInFrames, (ma_uint64)periodCount, &totalFrameCount64) ||
++        totalFrameCount64 > (ma_uint64)0xFFFFFFFFU) {
++        return MA_TOO_BIG;
++    }
++
++    result = ma_get_pcm_frame_range_size(format, channels, totalFrameCount64, &totalBufferSizeInBytes64);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    if (!ma_uint64_mul_checked(periodSizeInBytes64, (ma_uint64)periodCount, &expectedTotalBufferSizeInBytes64)) {
++        return MA_TOO_BIG;
++    }
++    if (expectedTotalBufferSizeInBytes64 != totalBufferSizeInBytes64) {
++        return MA_INVALID_DATA;
++    }
++    if (totalBufferSizeInBytes64 > (ma_uint64)MA_SIZE_MAX) {
++        return MA_TOO_BIG;
++    }
++
++    *pPeriodSizeInBytes = (ma_uint32)periodSizeInBytes64;
++    *pTotalFrameCount = (ma_uint32)totalFrameCount64;
++    *pTotalBufferSizeInBytes = (size_t)totalBufferSizeInBytes64;
++    return MA_SUCCESS;
++}
++
++/*
++Calculates a period's byte offset within a previously validated OpenSL buffer.
++The complete period must fit inside the aggregate allocation.
++*/
++static MA_INLINE ma_result ma_get_opensl_buffer_offset(
++    ma_uint32 periodSizeInBytes,
++    ma_uint32 periodCount,
++    ma_uint32 periodIndex,
++    size_t totalBufferSizeInBytes,
++    size_t* pOffsetInBytes)
++{
++    ma_uint64 offsetInBytes64;
++
++    if (pOffsetInBytes == NULL || periodSizeInBytes == 0 || periodCount == 0 || periodIndex >= periodCount) {
++        return MA_INVALID_ARGS;
++    }
++    if (!ma_uint64_mul_checked((ma_uint64)periodSizeInBytes, (ma_uint64)periodIndex, &offsetInBytes64)) {
++        return MA_TOO_BIG;
++    }
++    if (offsetInBytes64 > (ma_uint64)MA_SIZE_MAX || offsetInBytes64 > (ma_uint64)totalBufferSizeInBytes) {
++        return MA_TOO_BIG;
++    }
++    if ((ma_uint64)periodSizeInBytes > (ma_uint64)totalBufferSizeInBytes - offsetInBytes64) {
++        return MA_INVALID_DATA;
++    }
++
++    *pOffsetInBytes = (size_t)offsetInBytes64;
++    return MA_SUCCESS;
++}
++
++/*
++Converts a log level to a string.
++*/
+@@ -40850,75 +40947,125 @@
+-static void ma_buffer_queue_callback_capture__opensl_android(SLAndroidSimpleBufferQueueItf pBufferQueue, void* pUserData)
+-{
+-    ma_device* pDevice = (ma_device*)pUserData;
+-    size_t periodSizeInBytes;
+-    ma_uint8* pBuffer;
+-    SLresult resultSL;
+-
+-    MA_ASSERT(pDevice != NULL);
+-
+-    (void)pBufferQueue;
+-
+-    /*
+-    For now, don't do anything unless the buffer was fully processed. From what I can tell, it looks like
+-    OpenSL|ES 1.1 improves on buffer queues to the point that we could much more intelligently handle this,
+-    but unfortunately it looks like Android is only supporting OpenSL|ES 1.0.1 for now :(
+-    */
+-
+-    /* Don't do anything if the device is not started. */
+-    if (ma_device_get_state(pDevice) != ma_device_state_started) {
+-        return;
+-    }
+-
+-    /* Don't do anything if the device is being drained. */
+-    if (pDevice->opensl.isDrainingCapture) {
+-        return;
+-    }
+-
+-    periodSizeInBytes = pDevice->capture.internalPeriodSizeInFrames * ma_get_bytes_per_frame(pDevice->capture.internalFormat, pDevice->capture.internalChannels);
+-    pBuffer = pDevice->opensl.pBufferCapture + (pDevice->opensl.currentBufferIndexCapture * periodSizeInBytes);
+-
+-    ma_device_handle_backend_data_callback(pDevice, NULL, pBuffer, pDevice->capture.internalPeriodSizeInFrames);
+-
+-    resultSL = MA_OPENSL_BUFFERQUEUE(pDevice->opensl.pBufferQueueCapture)->Enqueue((SLAndroidSimpleBufferQueueItf)pDevice->opensl.pBufferQueueCapture, pBuffer, periodSizeInBytes);
+-    if (resultSL != SL_RESULT_SUCCESS) {
+-        return;
+-    }
+-
+-    pDevice->opensl.currentBufferIndexCapture = (pDevice->opensl.currentBufferIndexCapture + 1) % pDevice->capture.internalPeriods;
+-}
+-
+-static void ma_buffer_queue_callback_playback__opensl_android(SLAndroidSimpleBufferQueueItf pBufferQueue, void* pUserData)
+-{
+-    ma_device* pDevice = (ma_device*)pUserData;
+-    size_t periodSizeInBytes;
+-    ma_uint8* pBuffer;
+-    SLresult resultSL;
+-
+-    MA_ASSERT(pDevice != NULL);
+-
+-    (void)pBufferQueue;
+-
+-    /* Don't do anything if the device is not started. */
+-    if (ma_device_get_state(pDevice) != ma_device_state_started) {
+-        return;
+-    }
+-
+-    /* Don't do anything if the device is being drained. */
+-    if (pDevice->opensl.isDrainingPlayback) {
+-        return;
+-    }
+-
+-    periodSizeInBytes = pDevice->playback.internalPeriodSizeInFrames * ma_get_bytes_per_frame(pDevice->playback.internalFormat, pDevice->playback.internalChannels);
+-    pBuffer = pDevice->opensl.pBufferPlayback + (pDevice->opensl.currentBufferIndexPlayback * periodSizeInBytes);
+-
+-    ma_device_handle_backend_data_callback(pDevice, pBuffer, NULL, pDevice->playback.internalPeriodSizeInFrames);
+-
+-    resultSL = MA_OPENSL_BUFFERQUEUE(pDevice->opensl.pBufferQueuePlayback)->Enqueue((SLAndroidSimpleBufferQueueItf)pDevice->opensl.pBufferQueuePlayback, pBuffer, periodSizeInBytes);
+-    if (resultSL != SL_RESULT_SUCCESS) {
+-        return;
+-    }
+-
+-    pDevice->opensl.currentBufferIndexPlayback = (pDevice->opensl.currentBufferIndexPlayback + 1) % pDevice->playback.internalPeriods;
+-}
+-#endif
+-
++static void ma_buffer_queue_callback_capture__opensl_android(SLAndroidSimpleBufferQueueItf pBufferQueue, void* pUserData)
++{
++    ma_device* pDevice = (ma_device*)pUserData;
++    ma_uint32 periodSizeInBytes;
++    ma_uint32 totalFrameCount;
++    size_t totalBufferSizeInBytes;
++    size_t bufferOffsetInBytes;
++    ma_uint8* pBuffer;
++    ma_result sizeResult;
++    SLresult resultSL;
++
++    MA_ASSERT(pDevice != NULL);
++
++    (void)pBufferQueue;
++
++    /*
++    For now, don't do anything unless the buffer was fully processed. From what I can tell, it looks like
++    OpenSL|ES 1.1 improves on buffer queues to the point that we could much more intelligently handle this,
++    but unfortunately it looks like Android is only supporting OpenSL|ES 1.0.1 for now :(
++    */
++
++    /* Don't do anything if the device is not started. */
++    if (ma_device_get_state(pDevice) != ma_device_state_started) {
++        return;
++    }
++
++    /* Don't do anything if the device is being drained. */
++    if (pDevice->opensl.isDrainingCapture) {
++        return;
++    }
++
++    sizeResult = ma_get_opensl_buffer_sizes(
++        pDevice->capture.internalFormat,
++        pDevice->capture.internalChannels,
++        pDevice->capture.internalPeriodSizeInFrames,
++        pDevice->capture.internalPeriods,
++        &periodSizeInBytes,
++        &totalFrameCount,
++        &totalBufferSizeInBytes);
++    if (sizeResult != MA_SUCCESS) {
++        return;
++    }
++
++    sizeResult = ma_get_opensl_buffer_offset(
++        periodSizeInBytes,
++        pDevice->capture.internalPeriods,
++        pDevice->opensl.currentBufferIndexCapture,
++        totalBufferSizeInBytes,
++        &bufferOffsetInBytes);
++    if (sizeResult != MA_SUCCESS) {
++        return;
++    }
++
++    pBuffer = pDevice->opensl.pBufferCapture + bufferOffsetInBytes;
++
++    ma_device_handle_backend_data_callback(pDevice, NULL, pBuffer, pDevice->capture.internalPeriodSizeInFrames);
++
++    resultSL = MA_OPENSL_BUFFERQUEUE(pDevice->opensl.pBufferQueueCapture)->Enqueue((SLAndroidSimpleBufferQueueItf)pDevice->opensl.pBufferQueueCapture, pBuffer, (SLuint32)periodSizeInBytes);
++    if (resultSL != SL_RESULT_SUCCESS) {
++        return;
++    }
++
++    pDevice->opensl.currentBufferIndexCapture = (pDevice->opensl.currentBufferIndexCapture + 1) % pDevice->capture.internalPeriods;
++}
++
++static void ma_buffer_queue_callback_playback__opensl_android(SLAndroidSimpleBufferQueueItf pBufferQueue, void* pUserData)
++{
++    ma_device* pDevice = (ma_device*)pUserData;
++    ma_uint32 periodSizeInBytes;
++    ma_uint32 totalFrameCount;
++    size_t totalBufferSizeInBytes;
++    size_t bufferOffsetInBytes;
++    ma_uint8* pBuffer;
++    ma_result sizeResult;
++    SLresult resultSL;
++
++    MA_ASSERT(pDevice != NULL);
++
++    (void)pBufferQueue;
++
++    /* Don't do anything if the device is not started. */
++    if (ma_device_get_state(pDevice) != ma_device_state_started) {
++        return;
++    }
++
++    /* Don't do anything if the device is being drained. */
++    if (pDevice->opensl.isDrainingPlayback) {
++        return;
++    }
++
++    sizeResult = ma_get_opensl_buffer_sizes(
++        pDevice->playback.internalFormat,
++        pDevice->playback.internalChannels,
++        pDevice->playback.internalPeriodSizeInFrames,
++        pDevice->playback.internalPeriods,
++        &periodSizeInBytes,
++        &totalFrameCount,
++        &totalBufferSizeInBytes);
++    if (sizeResult != MA_SUCCESS) {
++        return;
++    }
++
++    sizeResult = ma_get_opensl_buffer_offset(
++        periodSizeInBytes,
++        pDevice->playback.internalPeriods,
++        pDevice->opensl.currentBufferIndexPlayback,
++        totalBufferSizeInBytes,
++        &bufferOffsetInBytes);
++    if (sizeResult != MA_SUCCESS) {
++        return;
++    }
++
++    pBuffer = pDevice->opensl.pBufferPlayback + bufferOffsetInBytes;
++
++    ma_device_handle_backend_data_callback(pDevice, pBuffer, NULL, pDevice->playback.internalPeriodSizeInFrames);
++
++    resultSL = MA_OPENSL_BUFFERQUEUE(pDevice->opensl.pBufferQueuePlayback)->Enqueue((SLAndroidSimpleBufferQueueItf)pDevice->opensl.pBufferQueuePlayback, pBuffer, (SLuint32)periodSizeInBytes);
++    if (resultSL != SL_RESULT_SUCCESS) {
++        return;
++    }
++
++    pDevice->opensl.currentBufferIndexPlayback = (pDevice->opensl.currentBufferIndexPlayback + 1) % pDevice->playback.internalPeriods;
++}
++#endif
++
+@@ -41061,270 +41208,304 @@
+-static ma_result ma_device_init__opensl(ma_device* pDevice, const ma_device_config* pConfig, ma_device_descriptor* pDescriptorPlayback, ma_device_descriptor* pDescriptorCapture)
+-{
+-#ifdef MA_ANDROID
+-    SLDataLocator_AndroidSimpleBufferQueue queue;
+-    SLresult resultSL;
+-    size_t bufferSizeInBytes;
+-    SLInterfaceID itfIDs[2];
+-    const SLboolean itfIDsRequired[] = {
+-        SL_BOOLEAN_TRUE,    /* SL_IID_ANDROIDSIMPLEBUFFERQUEUE */
+-        SL_BOOLEAN_FALSE    /* SL_IID_ANDROIDCONFIGURATION */
+-    };
+-#endif
+-
+-    MA_ASSERT(g_maOpenSLInitCounter > 0); /* <-- If you trigger this it means you've either not initialized the context, or you've uninitialized it and then attempted to initialize a new device. */
+-    if (g_maOpenSLInitCounter == 0) {
+-        return MA_INVALID_OPERATION;
+-    }
+-
+-    if (pConfig->deviceType == ma_device_type_loopback) {
+-        return MA_DEVICE_TYPE_NOT_SUPPORTED;
+-    }
+-
+-    /*
+-    For now, only supporting Android implementations of OpenSL|ES since that's the only one I've
+-    been able to test with and I currently depend on Android-specific extensions (simple buffer
+-    queues).
+-    */
+-#ifdef MA_ANDROID
+-    itfIDs[0] = (SLInterfaceID)pDevice->pContext->opensl.SL_IID_ANDROIDSIMPLEBUFFERQUEUE;
+-    itfIDs[1] = (SLInterfaceID)pDevice->pContext->opensl.SL_IID_ANDROIDCONFIGURATION;
+-
+-    /* No exclusive mode with OpenSL|ES. */
+-    if (((pConfig->deviceType == ma_device_type_playback || pConfig->deviceType == ma_device_type_duplex) && pDescriptorPlayback->shareMode == ma_share_mode_exclusive) ||
+-        ((pConfig->deviceType == ma_device_type_capture  || pConfig->deviceType == ma_device_type_duplex) && pDescriptorCapture->shareMode  == ma_share_mode_exclusive)) {
+-        return MA_SHARE_MODE_NOT_SUPPORTED;
+-    }
+-
+-    /* Now we can start initializing the device properly. */
+-    MA_ASSERT(pDevice != NULL);
+-    MA_ZERO_OBJECT(&pDevice->opensl);
+-
+-    queue.locatorType = SL_DATALOCATOR_ANDROIDSIMPLEBUFFERQUEUE;
+-
+-    if (pConfig->deviceType == ma_device_type_capture || pConfig->deviceType == ma_device_type_duplex) {
+-        ma_SLDataFormat_PCM pcm;
+-        SLDataLocator_IODevice locatorDevice;
+-        SLDataSource source;
+-        SLDataSink sink;
+-        SLAndroidConfigurationItf pRecorderConfig;
+-
+-        ma_SLDataFormat_PCM_init__opensl(pDescriptorCapture->format, pDescriptorCapture->channels, pDescriptorCapture->sampleRate, pDescriptorCapture->channelMap, &pcm);
+-
+-        locatorDevice.locatorType = SL_DATALOCATOR_IODEVICE;
+-        locatorDevice.deviceType  = SL_IODEVICE_AUDIOINPUT;
+-        locatorDevice.deviceID    = SL_DEFAULTDEVICEID_AUDIOINPUT;  /* Must always use the default device with Android. */
+-        locatorDevice.device      = NULL;
+-
+-        source.pLocator = &locatorDevice;
+-        source.pFormat  = NULL;
+-
+-        queue.numBuffers = pDescriptorCapture->periodCount;
+-
+-        sink.pLocator = &queue;
+-        sink.pFormat  = (SLDataFormat_PCM*)&pcm;
+-
+-        resultSL = (*g_maEngineSL)->CreateAudioRecorder(g_maEngineSL, (SLObjectItf*)&pDevice->opensl.pAudioRecorderObj, &source, &sink, ma_countof(itfIDs), itfIDs, itfIDsRequired);
+-        if (resultSL == SL_RESULT_CONTENT_UNSUPPORTED || resultSL == SL_RESULT_PARAMETER_INVALID) {
+-            /* Unsupported format. Fall back to something safer and try again. If this fails, just abort. */
+-            pcm.formatType    = SL_DATAFORMAT_PCM;
+-            pcm.numChannels   = 1;
+-            ((SLDataFormat_PCM*)&pcm)->samplesPerSec = SL_SAMPLINGRATE_16;  /* The name of the sample rate variable is different between SLAndroidDataFormat_PCM_EX and SLDataFormat_PCM. */
+-            pcm.bitsPerSample = 16;
+-            pcm.containerSize = pcm.bitsPerSample;  /* Always tightly packed for now. */
+-            pcm.channelMask   = 0;
+-            resultSL = (*g_maEngineSL)->CreateAudioRecorder(g_maEngineSL, (SLObjectItf*)&pDevice->opensl.pAudioRecorderObj, &source, &sink, ma_countof(itfIDs), itfIDs, itfIDsRequired);
+-        }
+-
+-        if (resultSL != SL_RESULT_SUCCESS) {
+-            ma_device_uninit__opensl(pDevice);
+-            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to create audio recorder.");
+-            return ma_result_from_OpenSL(resultSL);
+-        }
+-
+-
+-        /* Set the recording preset before realizing the player. */
+-        if (pConfig->opensl.recordingPreset != ma_opensl_recording_preset_default) {
+-            resultSL = MA_OPENSL_OBJ(pDevice->opensl.pAudioRecorderObj)->GetInterface((SLObjectItf)pDevice->opensl.pAudioRecorderObj, (SLInterfaceID)pDevice->pContext->opensl.SL_IID_ANDROIDCONFIGURATION, &pRecorderConfig);
+-            if (resultSL == SL_RESULT_SUCCESS) {
+-                SLint32 recordingPreset = ma_to_recording_preset__opensl(pConfig->opensl.recordingPreset);
+-                resultSL = (*pRecorderConfig)->SetConfiguration(pRecorderConfig, SL_ANDROID_KEY_RECORDING_PRESET, &recordingPreset, sizeof(SLint32));
+-                if (resultSL != SL_RESULT_SUCCESS) {
+-                    /* Failed to set the configuration. Just keep going. */
+-                }
+-            }
+-        }
+-
+-        resultSL = MA_OPENSL_OBJ(pDevice->opensl.pAudioRecorderObj)->Realize((SLObjectItf)pDevice->opensl.pAudioRecorderObj, SL_BOOLEAN_FALSE);
+-        if (resultSL != SL_RESULT_SUCCESS) {
+-            ma_device_uninit__opensl(pDevice);
+-            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to realize audio recorder.");
+-            return ma_result_from_OpenSL(resultSL);
+-        }
+-
+-        resultSL = MA_OPENSL_OBJ(pDevice->opensl.pAudioRecorderObj)->GetInterface((SLObjectItf)pDevice->opensl.pAudioRecorderObj, (SLInterfaceID)pDevice->pContext->opensl.SL_IID_RECORD, &pDevice->opensl.pAudioRecorder);
+-        if (resultSL != SL_RESULT_SUCCESS) {
+-            ma_device_uninit__opensl(pDevice);
+-            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to retrieve SL_IID_RECORD interface.");
+-            return ma_result_from_OpenSL(resultSL);
+-        }
+-
+-        resultSL = MA_OPENSL_OBJ(pDevice->opensl.pAudioRecorderObj)->GetInterface((SLObjectItf)pDevice->opensl.pAudioRecorderObj, (SLInterfaceID)pDevice->pContext->opensl.SL_IID_ANDROIDSIMPLEBUFFERQUEUE, &pDevice->opensl.pBufferQueueCapture);
+-        if (resultSL != SL_RESULT_SUCCESS) {
+-            ma_device_uninit__opensl(pDevice);
+-            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to retrieve SL_IID_ANDROIDSIMPLEBUFFERQUEUE interface.");
+-            return ma_result_from_OpenSL(resultSL);
+-        }
+-
+-        resultSL = MA_OPENSL_BUFFERQUEUE(pDevice->opensl.pBufferQueueCapture)->RegisterCallback((SLAndroidSimpleBufferQueueItf)pDevice->opensl.pBufferQueueCapture, ma_buffer_queue_callback_capture__opensl_android, pDevice);
+-        if (resultSL != SL_RESULT_SUCCESS) {
+-            ma_device_uninit__opensl(pDevice);
+-            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to register buffer queue callback.");
+-            return ma_result_from_OpenSL(resultSL);
+-        }
+-
+-        /* The internal format is determined by the "pcm" object. */
+-        ma_deconstruct_SLDataFormat_PCM__opensl(&pcm, &pDescriptorCapture->format, &pDescriptorCapture->channels, &pDescriptorCapture->sampleRate, pDescriptorCapture->channelMap, ma_countof(pDescriptorCapture->channelMap));
+-
+-        /* Buffer. */
+-        pDescriptorCapture->periodSizeInFrames = ma_calculate_buffer_size_in_frames_from_descriptor(pDescriptorCapture, pDescriptorCapture->sampleRate, pConfig->performanceProfile);
+-        pDevice->opensl.currentBufferIndexCapture = 0;
+-
+-        bufferSizeInBytes = pDescriptorCapture->periodSizeInFrames * ma_get_bytes_per_frame(pDescriptorCapture->format, pDescriptorCapture->channels) * pDescriptorCapture->periodCount;
+-        pDevice->opensl.pBufferCapture = (ma_uint8*)ma_calloc(bufferSizeInBytes, &pDevice->pContext->allocationCallbacks);
+-        if (pDevice->opensl.pBufferCapture == NULL) {
+-            ma_device_uninit__opensl(pDevice);
+-            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to allocate memory for data buffer.");
+-            return MA_OUT_OF_MEMORY;
+-        }
+-        MA_ZERO_MEMORY(pDevice->opensl.pBufferCapture, bufferSizeInBytes);
+-    }
+-
+-    if (pConfig->deviceType == ma_device_type_playback || pConfig->deviceType == ma_device_type_duplex) {
+-        ma_SLDataFormat_PCM pcm;
+-        SLDataSource source;
+-        SLDataLocator_OutputMix outmixLocator;
+-        SLDataSink sink;
+-        SLAndroidConfigurationItf pPlayerConfig;
+-
+-        ma_SLDataFormat_PCM_init__opensl(pDescriptorPlayback->format, pDescriptorPlayback->channels, pDescriptorPlayback->sampleRate, pDescriptorPlayback->channelMap, &pcm);
+-
+-        resultSL = (*g_maEngineSL)->CreateOutputMix(g_maEngineSL, (SLObjectItf*)&pDevice->opensl.pOutputMixObj, 0, NULL, NULL);
+-        if (resultSL != SL_RESULT_SUCCESS) {
+-            ma_device_uninit__opensl(pDevice);
+-            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to create output mix.");
+-            return ma_result_from_OpenSL(resultSL);
+-        }
+-
+-        resultSL = MA_OPENSL_OBJ(pDevice->opensl.pOutputMixObj)->Realize((SLObjectItf)pDevice->opensl.pOutputMixObj, SL_BOOLEAN_FALSE);
+-        if (resultSL != SL_RESULT_SUCCESS) {
+-            ma_device_uninit__opensl(pDevice);
+-            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to realize output mix object.");
+-            return ma_result_from_OpenSL(resultSL);
+-        }
+-
+-        resultSL = MA_OPENSL_OBJ(pDevice->opensl.pOutputMixObj)->GetInterface((SLObjectItf)pDevice->opensl.pOutputMixObj, (SLInterfaceID)pDevice->pContext->opensl.SL_IID_OUTPUTMIX, &pDevice->opensl.pOutputMix);
+-        if (resultSL != SL_RESULT_SUCCESS) {
+-            ma_device_uninit__opensl(pDevice);
+-            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to retrieve SL_IID_OUTPUTMIX interface.");
+-            return ma_result_from_OpenSL(resultSL);
+-        }
+-
+-        /* Set the output device. */
+-        if (pDescriptorPlayback->pDeviceID != NULL) {
+-            SLuint32 deviceID_OpenSL = pDescriptorPlayback->pDeviceID->opensl;
+-            MA_OPENSL_OUTPUTMIX(pDevice->opensl.pOutputMix)->ReRoute((SLOutputMixItf)pDevice->opensl.pOutputMix, 1, &deviceID_OpenSL);
+-        }
+-
+-        queue.numBuffers = pDescriptorPlayback->periodCount;
+-
+-        source.pLocator = &queue;
+-        source.pFormat  = (SLDataFormat_PCM*)&pcm;
+-
+-        outmixLocator.locatorType = SL_DATALOCATOR_OUTPUTMIX;
+-        outmixLocator.outputMix   = (SLObjectItf)pDevice->opensl.pOutputMixObj;
+-
+-        sink.pLocator = &outmixLocator;
+-        sink.pFormat  = NULL;
+-
+-        resultSL = (*g_maEngineSL)->CreateAudioPlayer(g_maEngineSL, (SLObjectItf*)&pDevice->opensl.pAudioPlayerObj, &source, &sink, ma_countof(itfIDs), itfIDs, itfIDsRequired);
+-        if (resultSL == SL_RESULT_CONTENT_UNSUPPORTED || resultSL == SL_RESULT_PARAMETER_INVALID) {
+-            /* Unsupported format. Fall back to something safer and try again. If this fails, just abort. */
+-            pcm.formatType = SL_DATAFORMAT_PCM;
+-            pcm.numChannels = 2;
+-            ((SLDataFormat_PCM*)&pcm)->samplesPerSec = SL_SAMPLINGRATE_16;
+-            pcm.bitsPerSample = 16;
+-            pcm.containerSize = pcm.bitsPerSample;  /* Always tightly packed for now. */
+-            pcm.channelMask = SL_SPEAKER_FRONT_LEFT | SL_SPEAKER_FRONT_RIGHT;
+-            resultSL = (*g_maEngineSL)->CreateAudioPlayer(g_maEngineSL, (SLObjectItf*)&pDevice->opensl.pAudioPlayerObj, &source, &sink, ma_countof(itfIDs), itfIDs, itfIDsRequired);
+-        }
+-
+-        if (resultSL != SL_RESULT_SUCCESS) {
+-            ma_device_uninit__opensl(pDevice);
+-            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to create audio player.");
+-            return ma_result_from_OpenSL(resultSL);
+-        }
+-
+-
+-        /* Set the stream type before realizing the player. */
+-        if (pConfig->opensl.streamType != ma_opensl_stream_type_default) {
+-            resultSL = MA_OPENSL_OBJ(pDevice->opensl.pAudioPlayerObj)->GetInterface((SLObjectItf)pDevice->opensl.pAudioPlayerObj, (SLInterfaceID)pDevice->pContext->opensl.SL_IID_ANDROIDCONFIGURATION, &pPlayerConfig);
+-            if (resultSL == SL_RESULT_SUCCESS) {
+-                SLint32 streamType = ma_to_stream_type__opensl(pConfig->opensl.streamType);
+-                resultSL = (*pPlayerConfig)->SetConfiguration(pPlayerConfig, SL_ANDROID_KEY_STREAM_TYPE, &streamType, sizeof(SLint32));
+-                if (resultSL != SL_RESULT_SUCCESS) {
+-                    /* Failed to set the configuration. Just keep going. */
+-                }
+-            }
+-        }
+-
+-        resultSL = MA_OPENSL_OBJ(pDevice->opensl.pAudioPlayerObj)->Realize((SLObjectItf)pDevice->opensl.pAudioPlayerObj, SL_BOOLEAN_FALSE);
+-        if (resultSL != SL_RESULT_SUCCESS) {
+-            ma_device_uninit__opensl(pDevice);
+-            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to realize audio player.");
+-            return ma_result_from_OpenSL(resultSL);
+-        }
+-
+-        resultSL = MA_OPENSL_OBJ(pDevice->opensl.pAudioPlayerObj)->GetInterface((SLObjectItf)pDevice->opensl.pAudioPlayerObj, (SLInterfaceID)pDevice->pContext->opensl.SL_IID_PLAY, &pDevice->opensl.pAudioPlayer);
+-        if (resultSL != SL_RESULT_SUCCESS) {
+-            ma_device_uninit__opensl(pDevice);
+-            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to retrieve SL_IID_PLAY interface.");
+-            return ma_result_from_OpenSL(resultSL);
+-        }
+-
+-        resultSL = MA_OPENSL_OBJ(pDevice->opensl.pAudioPlayerObj)->GetInterface((SLObjectItf)pDevice->opensl.pAudioPlayerObj, (SLInterfaceID)pDevice->pContext->opensl.SL_IID_ANDROIDSIMPLEBUFFERQUEUE, &pDevice->opensl.pBufferQueuePlayback);
+-        if (resultSL != SL_RESULT_SUCCESS) {
+-            ma_device_uninit__opensl(pDevice);
+-            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to retrieve SL_IID_ANDROIDSIMPLEBUFFERQUEUE interface.");
+-            return ma_result_from_OpenSL(resultSL);
+-        }
+-
+-        resultSL = MA_OPENSL_BUFFERQUEUE(pDevice->opensl.pBufferQueuePlayback)->RegisterCallback((SLAndroidSimpleBufferQueueItf)pDevice->opensl.pBufferQueuePlayback, ma_buffer_queue_callback_playback__opensl_android, pDevice);
+-        if (resultSL != SL_RESULT_SUCCESS) {
+-            ma_device_uninit__opensl(pDevice);
+-            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to register buffer queue callback.");
+-            return ma_result_from_OpenSL(resultSL);
+-        }
+-
+-        /* The internal format is determined by the "pcm" object. */
+-        ma_deconstruct_SLDataFormat_PCM__opensl(&pcm, &pDescriptorPlayback->format, &pDescriptorPlayback->channels, &pDescriptorPlayback->sampleRate, pDescriptorPlayback->channelMap, ma_countof(pDescriptorPlayback->channelMap));
+-
+-        /* Buffer. */
+-        pDescriptorPlayback->periodSizeInFrames = ma_calculate_buffer_size_in_frames_from_descriptor(pDescriptorPlayback, pDescriptorPlayback->sampleRate, pConfig->performanceProfile);
+-        pDevice->opensl.currentBufferIndexPlayback   = 0;
+-
+-        bufferSizeInBytes = pDescriptorPlayback->periodSizeInFrames * ma_get_bytes_per_frame(pDescriptorPlayback->format, pDescriptorPlayback->channels) * pDescriptorPlayback->periodCount;
+-        pDevice->opensl.pBufferPlayback = (ma_uint8*)ma_calloc(bufferSizeInBytes, &pDevice->pContext->allocationCallbacks);
+-        if (pDevice->opensl.pBufferPlayback == NULL) {
+-            ma_device_uninit__opensl(pDevice);
+-            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to allocate memory for data buffer.");
+-            return MA_OUT_OF_MEMORY;
+-        }
+-        MA_ZERO_MEMORY(pDevice->opensl.pBufferPlayback, bufferSizeInBytes);
+-    }
+-
+-    return MA_SUCCESS;
+-#else
+-    return MA_NO_BACKEND;   /* Non-Android implementations are not supported. */
+-#endif
+-}
+-
++static ma_result ma_device_init__opensl(ma_device* pDevice, const ma_device_config* pConfig, ma_device_descriptor* pDescriptorPlayback, ma_device_descriptor* pDescriptorCapture)
++{
++#ifdef MA_ANDROID
++    SLDataLocator_AndroidSimpleBufferQueue queue;
++    SLresult resultSL;
++    size_t bufferSizeInBytes;
++    ma_uint32 periodSizeInBytes;
++    ma_uint32 totalFrameCount;
++    ma_result sizeResult;
++    SLInterfaceID itfIDs[2];
++    const SLboolean itfIDsRequired[] = {
++        SL_BOOLEAN_TRUE,    /* SL_IID_ANDROIDSIMPLEBUFFERQUEUE */
++        SL_BOOLEAN_FALSE    /* SL_IID_ANDROIDCONFIGURATION */
++    };
++#endif
++
++    MA_ASSERT(g_maOpenSLInitCounter > 0); /* <-- If you trigger this it means you've either not initialized the context, or you've uninitialized it and then attempted to initialize a new device. */
++    if (g_maOpenSLInitCounter == 0) {
++        return MA_INVALID_OPERATION;
++    }
++
++    if (pConfig->deviceType == ma_device_type_loopback) {
++        return MA_DEVICE_TYPE_NOT_SUPPORTED;
++    }
++
++    /*
++    For now, only supporting Android implementations of OpenSL|ES since that's the only one I've
++    been able to test with and I currently depend on Android-specific extensions (simple buffer
++    queues).
++    */
++#ifdef MA_ANDROID
++    itfIDs[0] = (SLInterfaceID)pDevice->pContext->opensl.SL_IID_ANDROIDSIMPLEBUFFERQUEUE;
++    itfIDs[1] = (SLInterfaceID)pDevice->pContext->opensl.SL_IID_ANDROIDCONFIGURATION;
++
++    /* No exclusive mode with OpenSL|ES. */
++    if (((pConfig->deviceType == ma_device_type_playback || pConfig->deviceType == ma_device_type_duplex) && pDescriptorPlayback->shareMode == ma_share_mode_exclusive) ||
++        ((pConfig->deviceType == ma_device_type_capture  || pConfig->deviceType == ma_device_type_duplex) && pDescriptorCapture->shareMode  == ma_share_mode_exclusive)) {
++        return MA_SHARE_MODE_NOT_SUPPORTED;
++    }
++
++    /* Now we can start initializing the device properly. */
++    MA_ASSERT(pDevice != NULL);
++    MA_ZERO_OBJECT(&pDevice->opensl);
++
++    queue.locatorType = SL_DATALOCATOR_ANDROIDSIMPLEBUFFERQUEUE;
++
++    if (pConfig->deviceType == ma_device_type_capture || pConfig->deviceType == ma_device_type_duplex) {
++        ma_SLDataFormat_PCM pcm;
++        SLDataLocator_IODevice locatorDevice;
++        SLDataSource source;
++        SLDataSink sink;
++        SLAndroidConfigurationItf pRecorderConfig;
++
++        ma_SLDataFormat_PCM_init__opensl(pDescriptorCapture->format, pDescriptorCapture->channels, pDescriptorCapture->sampleRate, pDescriptorCapture->channelMap, &pcm);
++
++        locatorDevice.locatorType = SL_DATALOCATOR_IODEVICE;
++        locatorDevice.deviceType  = SL_IODEVICE_AUDIOINPUT;
++        locatorDevice.deviceID    = SL_DEFAULTDEVICEID_AUDIOINPUT;  /* Must always use the default device with Android. */
++        locatorDevice.device      = NULL;
++
++        source.pLocator = &locatorDevice;
++        source.pFormat  = NULL;
++
++        if (pDescriptorCapture->periodCount == 0) {
++            return MA_INVALID_ARGS;
++        }
++        queue.numBuffers = pDescriptorCapture->periodCount;
++
++        sink.pLocator = &queue;
++        sink.pFormat  = (SLDataFormat_PCM*)&pcm;
++
++        resultSL = (*g_maEngineSL)->CreateAudioRecorder(g_maEngineSL, (SLObjectItf*)&pDevice->opensl.pAudioRecorderObj, &source, &sink, ma_countof(itfIDs), itfIDs, itfIDsRequired);
++        if (resultSL == SL_RESULT_CONTENT_UNSUPPORTED || resultSL == SL_RESULT_PARAMETER_INVALID) {
++            /* Unsupported format. Fall back to something safer and try again. If this fails, just abort. */
++            pcm.formatType    = SL_DATAFORMAT_PCM;
++            pcm.numChannels   = 1;
++            ((SLDataFormat_PCM*)&pcm)->samplesPerSec = SL_SAMPLINGRATE_16;  /* The name of the sample rate variable is different between SLAndroidDataFormat_PCM_EX and SLDataFormat_PCM. */
++            pcm.bitsPerSample = 16;
++            pcm.containerSize = pcm.bitsPerSample;  /* Always tightly packed for now. */
++            pcm.channelMask   = 0;
++            resultSL = (*g_maEngineSL)->CreateAudioRecorder(g_maEngineSL, (SLObjectItf*)&pDevice->opensl.pAudioRecorderObj, &source, &sink, ma_countof(itfIDs), itfIDs, itfIDsRequired);
++        }
++
++        if (resultSL != SL_RESULT_SUCCESS) {
++            ma_device_uninit__opensl(pDevice);
++            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to create audio recorder.");
++            return ma_result_from_OpenSL(resultSL);
++        }
++
++
++        /* Set the recording preset before realizing the player. */
++        if (pConfig->opensl.recordingPreset != ma_opensl_recording_preset_default) {
++            resultSL = MA_OPENSL_OBJ(pDevice->opensl.pAudioRecorderObj)->GetInterface((SLObjectItf)pDevice->opensl.pAudioRecorderObj, (SLInterfaceID)pDevice->pContext->opensl.SL_IID_ANDROIDCONFIGURATION, &pRecorderConfig);
++            if (resultSL == SL_RESULT_SUCCESS) {
++                SLint32 recordingPreset = ma_to_recording_preset__opensl(pConfig->opensl.recordingPreset);
++                resultSL = (*pRecorderConfig)->SetConfiguration(pRecorderConfig, SL_ANDROID_KEY_RECORDING_PRESET, &recordingPreset, sizeof(SLint32));
++                if (resultSL != SL_RESULT_SUCCESS) {
++                    /* Failed to set the configuration. Just keep going. */
++                }
++            }
++        }
++
++        resultSL = MA_OPENSL_OBJ(pDevice->opensl.pAudioRecorderObj)->Realize((SLObjectItf)pDevice->opensl.pAudioRecorderObj, SL_BOOLEAN_FALSE);
++        if (resultSL != SL_RESULT_SUCCESS) {
++            ma_device_uninit__opensl(pDevice);
++            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to realize audio recorder.");
++            return ma_result_from_OpenSL(resultSL);
++        }
++
++        resultSL = MA_OPENSL_OBJ(pDevice->opensl.pAudioRecorderObj)->GetInterface((SLObjectItf)pDevice->opensl.pAudioRecorderObj, (SLInterfaceID)pDevice->pContext->opensl.SL_IID_RECORD, &pDevice->opensl.pAudioRecorder);
++        if (resultSL != SL_RESULT_SUCCESS) {
++            ma_device_uninit__opensl(pDevice);
++            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to retrieve SL_IID_RECORD interface.");
++            return ma_result_from_OpenSL(resultSL);
++        }
++
++        resultSL = MA_OPENSL_OBJ(pDevice->opensl.pAudioRecorderObj)->GetInterface((SLObjectItf)pDevice->opensl.pAudioRecorderObj, (SLInterfaceID)pDevice->pContext->opensl.SL_IID_ANDROIDSIMPLEBUFFERQUEUE, &pDevice->opensl.pBufferQueueCapture);
++        if (resultSL != SL_RESULT_SUCCESS) {
++            ma_device_uninit__opensl(pDevice);
++            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to retrieve SL_IID_ANDROIDSIMPLEBUFFERQUEUE interface.");
++            return ma_result_from_OpenSL(resultSL);
++        }
++
++        resultSL = MA_OPENSL_BUFFERQUEUE(pDevice->opensl.pBufferQueueCapture)->RegisterCallback((SLAndroidSimpleBufferQueueItf)pDevice->opensl.pBufferQueueCapture, ma_buffer_queue_callback_capture__opensl_android, pDevice);
++        if (resultSL != SL_RESULT_SUCCESS) {
++            ma_device_uninit__opensl(pDevice);
++            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to register buffer queue callback.");
++            return ma_result_from_OpenSL(resultSL);
++        }
++
++        /* The internal format is determined by the "pcm" object. */
++        ma_deconstruct_SLDataFormat_PCM__opensl(&pcm, &pDescriptorCapture->format, &pDescriptorCapture->channels, &pDescriptorCapture->sampleRate, pDescriptorCapture->channelMap, ma_countof(pDescriptorCapture->channelMap));
++
++        /* Buffer. */
++        pDescriptorCapture->periodSizeInFrames = ma_calculate_buffer_size_in_frames_from_descriptor(pDescriptorCapture, pDescriptorCapture->sampleRate, pConfig->performanceProfile);
++        pDevice->opensl.currentBufferIndexCapture = 0;
++
++        sizeResult = ma_get_opensl_buffer_sizes(
++            pDescriptorCapture->format,
++            pDescriptorCapture->channels,
++            pDescriptorCapture->periodSizeInFrames,
++            pDescriptorCapture->periodCount,
++            &periodSizeInBytes,
++            &totalFrameCount,
++            &bufferSizeInBytes);
++        if (sizeResult != MA_SUCCESS) {
++            ma_device_uninit__opensl(pDevice);
++            return sizeResult;
++        }
++
++        pDevice->opensl.pBufferCapture = (ma_uint8*)ma_calloc(bufferSizeInBytes, &pDevice->pContext->allocationCallbacks);
++        if (pDevice->opensl.pBufferCapture == NULL) {
++            ma_device_uninit__opensl(pDevice);
++            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to allocate memory for data buffer.");
++            return MA_OUT_OF_MEMORY;
++        }
++        MA_ZERO_MEMORY(pDevice->opensl.pBufferCapture, bufferSizeInBytes);
++    }
++
++    if (pConfig->deviceType == ma_device_type_playback || pConfig->deviceType == ma_device_type_duplex) {
++        ma_SLDataFormat_PCM pcm;
++        SLDataSource source;
++        SLDataLocator_OutputMix outmixLocator;
++        SLDataSink sink;
++        SLAndroidConfigurationItf pPlayerConfig;
++
++        ma_SLDataFormat_PCM_init__opensl(pDescriptorPlayback->format, pDescriptorPlayback->channels, pDescriptorPlayback->sampleRate, pDescriptorPlayback->channelMap, &pcm);
++
++        resultSL = (*g_maEngineSL)->CreateOutputMix(g_maEngineSL, (SLObjectItf*)&pDevice->opensl.pOutputMixObj, 0, NULL, NULL);
++        if (resultSL != SL_RESULT_SUCCESS) {
++            ma_device_uninit__opensl(pDevice);
++            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to create output mix.");
++            return ma_result_from_OpenSL(resultSL);
++        }
++
++        resultSL = MA_OPENSL_OBJ(pDevice->opensl.pOutputMixObj)->Realize((SLObjectItf)pDevice->opensl.pOutputMixObj, SL_BOOLEAN_FALSE);
++        if (resultSL != SL_RESULT_SUCCESS) {
++            ma_device_uninit__opensl(pDevice);
++            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to realize output mix object.");
++            return ma_result_from_OpenSL(resultSL);
++        }
++
++        resultSL = MA_OPENSL_OBJ(pDevice->opensl.pOutputMixObj)->GetInterface((SLObjectItf)pDevice->opensl.pOutputMixObj, (SLInterfaceID)pDevice->pContext->opensl.SL_IID_OUTPUTMIX, &pDevice->opensl.pOutputMix);
++        if (resultSL != SL_RESULT_SUCCESS) {
++            ma_device_uninit__opensl(pDevice);
++            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to retrieve SL_IID_OUTPUTMIX interface.");
++            return ma_result_from_OpenSL(resultSL);
++        }
++
++        /* Set the output device. */
++        if (pDescriptorPlayback->pDeviceID != NULL) {
++            SLuint32 deviceID_OpenSL = pDescriptorPlayback->pDeviceID->opensl;
++            MA_OPENSL_OUTPUTMIX(pDevice->opensl.pOutputMix)->ReRoute((SLOutputMixItf)pDevice->opensl.pOutputMix, 1, &deviceID_OpenSL);
++        }
++
++        if (pDescriptorPlayback->periodCount == 0) {
++            ma_device_uninit__opensl(pDevice);
++            return MA_INVALID_ARGS;
++        }
++        queue.numBuffers = pDescriptorPlayback->periodCount;
++
++        source.pLocator = &queue;
++        source.pFormat  = (SLDataFormat_PCM*)&pcm;
++
++        outmixLocator.locatorType = SL_DATALOCATOR_OUTPUTMIX;
++        outmixLocator.outputMix   = (SLObjectItf)pDevice->opensl.pOutputMixObj;
++
++        sink.pLocator = &outmixLocator;
++        sink.pFormat  = NULL;
++
++        resultSL = (*g_maEngineSL)->CreateAudioPlayer(g_maEngineSL, (SLObjectItf*)&pDevice->opensl.pAudioPlayerObj, &source, &sink, ma_countof(itfIDs), itfIDs, itfIDsRequired);
++        if (resultSL == SL_RESULT_CONTENT_UNSUPPORTED || resultSL == SL_RESULT_PARAMETER_INVALID) {
++            /* Unsupported format. Fall back to something safer and try again. If this fails, just abort. */
++            pcm.formatType = SL_DATAFORMAT_PCM;
++            pcm.numChannels = 2;
++            ((SLDataFormat_PCM*)&pcm)->samplesPerSec = SL_SAMPLINGRATE_16;
++            pcm.bitsPerSample = 16;
++            pcm.containerSize = pcm.bitsPerSample;  /* Always tightly packed for now. */
++            pcm.channelMask = SL_SPEAKER_FRONT_LEFT | SL_SPEAKER_FRONT_RIGHT;
++            resultSL = (*g_maEngineSL)->CreateAudioPlayer(g_maEngineSL, (SLObjectItf*)&pDevice->opensl.pAudioPlayerObj, &source, &sink, ma_countof(itfIDs), itfIDs, itfIDsRequired);
++        }
++
++        if (resultSL != SL_RESULT_SUCCESS) {
++            ma_device_uninit__opensl(pDevice);
++            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to create audio player.");
++            return ma_result_from_OpenSL(resultSL);
++        }
++
++
++        /* Set the stream type before realizing the player. */
++        if (pConfig->opensl.streamType != ma_opensl_stream_type_default) {
++            resultSL = MA_OPENSL_OBJ(pDevice->opensl.pAudioPlayerObj)->GetInterface((SLObjectItf)pDevice->opensl.pAudioPlayerObj, (SLInterfaceID)pDevice->pContext->opensl.SL_IID_ANDROIDCONFIGURATION, &pPlayerConfig);
++            if (resultSL == SL_RESULT_SUCCESS) {
++                SLint32 streamType = ma_to_stream_type__opensl(pConfig->opensl.streamType);
++                resultSL = (*pPlayerConfig)->SetConfiguration(pPlayerConfig, SL_ANDROID_KEY_STREAM_TYPE, &streamType, sizeof(SLint32));
++                if (resultSL != SL_RESULT_SUCCESS) {
++                    /* Failed to set the configuration. Just keep going. */
++                }
++            }
++        }
++
++        resultSL = MA_OPENSL_OBJ(pDevice->opensl.pAudioPlayerObj)->Realize((SLObjectItf)pDevice->opensl.pAudioPlayerObj, SL_BOOLEAN_FALSE);
++        if (resultSL != SL_RESULT_SUCCESS) {
++            ma_device_uninit__opensl(pDevice);
++            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to realize audio player.");
++            return ma_result_from_OpenSL(resultSL);
++        }
++
++        resultSL = MA_OPENSL_OBJ(pDevice->opensl.pAudioPlayerObj)->GetInterface((SLObjectItf)pDevice->opensl.pAudioPlayerObj, (SLInterfaceID)pDevice->pContext->opensl.SL_IID_PLAY, &pDevice->opensl.pAudioPlayer);
++        if (resultSL != SL_RESULT_SUCCESS) {
++            ma_device_uninit__opensl(pDevice);
++            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to retrieve SL_IID_PLAY interface.");
++            return ma_result_from_OpenSL(resultSL);
++        }
++
++        resultSL = MA_OPENSL_OBJ(pDevice->opensl.pAudioPlayerObj)->GetInterface((SLObjectItf)pDevice->opensl.pAudioPlayerObj, (SLInterfaceID)pDevice->pContext->opensl.SL_IID_ANDROIDSIMPLEBUFFERQUEUE, &pDevice->opensl.pBufferQueuePlayback);
++        if (resultSL != SL_RESULT_SUCCESS) {
++            ma_device_uninit__opensl(pDevice);
++            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to retrieve SL_IID_ANDROIDSIMPLEBUFFERQUEUE interface.");
++            return ma_result_from_OpenSL(resultSL);
++        }
++
++        resultSL = MA_OPENSL_BUFFERQUEUE(pDevice->opensl.pBufferQueuePlayback)->RegisterCallback((SLAndroidSimpleBufferQueueItf)pDevice->opensl.pBufferQueuePlayback, ma_buffer_queue_callback_playback__opensl_android, pDevice);
++        if (resultSL != SL_RESULT_SUCCESS) {
++            ma_device_uninit__opensl(pDevice);
++            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to register buffer queue callback.");
++            return ma_result_from_OpenSL(resultSL);
++        }
++
++        /* The internal format is determined by the "pcm" object. */
++        ma_deconstruct_SLDataFormat_PCM__opensl(&pcm, &pDescriptorPlayback->format, &pDescriptorPlayback->channels, &pDescriptorPlayback->sampleRate, pDescriptorPlayback->channelMap, ma_countof(pDescriptorPlayback->channelMap));
++
++        /* Buffer. */
++        pDescriptorPlayback->periodSizeInFrames = ma_calculate_buffer_size_in_frames_from_descriptor(pDescriptorPlayback, pDescriptorPlayback->sampleRate, pConfig->performanceProfile);
++        pDevice->opensl.currentBufferIndexPlayback   = 0;
++
++        sizeResult = ma_get_opensl_buffer_sizes(
++            pDescriptorPlayback->format,
++            pDescriptorPlayback->channels,
++            pDescriptorPlayback->periodSizeInFrames,
++            pDescriptorPlayback->periodCount,
++            &periodSizeInBytes,
++            &totalFrameCount,
++            &bufferSizeInBytes);
++        if (sizeResult != MA_SUCCESS) {
++            ma_device_uninit__opensl(pDevice);
++            return sizeResult;
++        }
++
++        pDevice->opensl.pBufferPlayback = (ma_uint8*)ma_calloc(bufferSizeInBytes, &pDevice->pContext->allocationCallbacks);
++        if (pDevice->opensl.pBufferPlayback == NULL) {
++            ma_device_uninit__opensl(pDevice);
++            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to allocate memory for data buffer.");
++            return MA_OUT_OF_MEMORY;
++        }
++        MA_ZERO_MEMORY(pDevice->opensl.pBufferPlayback, bufferSizeInBytes);
++    }
++
++    return MA_SUCCESS;
++#else
++    return MA_NO_BACKEND;   /* Non-Android implementations are not supported. */
++#endif
++}
++
+@@ -41331,59 +41512,124 @@
+-static ma_result ma_device_start__opensl(ma_device* pDevice)
+-{
+-    SLresult resultSL;
+-    size_t periodSizeInBytes;
+-    ma_uint32 iPeriod;
+-
+-    MA_ASSERT(pDevice != NULL);
+-
+-    MA_ASSERT(g_maOpenSLInitCounter > 0); /* <-- If you trigger this it means you've either not initialized the context, or you've uninitialized it and then attempted to start the device. */
+-    if (g_maOpenSLInitCounter == 0) {
+-        return MA_INVALID_OPERATION;
+-    }
+-
+-    if (pDevice->type == ma_device_type_capture || pDevice->type == ma_device_type_duplex) {
+-        resultSL = MA_OPENSL_RECORD(pDevice->opensl.pAudioRecorder)->SetRecordState((SLRecordItf)pDevice->opensl.pAudioRecorder, SL_RECORDSTATE_RECORDING);
+-        if (resultSL != SL_RESULT_SUCCESS) {
+-            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to start internal capture device.");
+-            return ma_result_from_OpenSL(resultSL);
+-        }
+-
+-        periodSizeInBytes = pDevice->capture.internalPeriodSizeInFrames * ma_get_bytes_per_frame(pDevice->capture.internalFormat, pDevice->capture.internalChannels);
+-        for (iPeriod = 0; iPeriod < pDevice->capture.internalPeriods; ++iPeriod) {
+-            resultSL = MA_OPENSL_BUFFERQUEUE(pDevice->opensl.pBufferQueueCapture)->Enqueue((SLAndroidSimpleBufferQueueItf)pDevice->opensl.pBufferQueueCapture, pDevice->opensl.pBufferCapture + (periodSizeInBytes * iPeriod), periodSizeInBytes);
+-            if (resultSL != SL_RESULT_SUCCESS) {
+-                MA_OPENSL_RECORD(pDevice->opensl.pAudioRecorder)->SetRecordState((SLRecordItf)pDevice->opensl.pAudioRecorder, SL_RECORDSTATE_STOPPED);
+-                ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to enqueue buffer for capture device.");
+-                return ma_result_from_OpenSL(resultSL);
+-            }
+-        }
+-    }
+-
+-    if (pDevice->type == ma_device_type_playback || pDevice->type == ma_device_type_duplex) {
+-        resultSL = MA_OPENSL_PLAY(pDevice->opensl.pAudioPlayer)->SetPlayState((SLPlayItf)pDevice->opensl.pAudioPlayer, SL_PLAYSTATE_PLAYING);
+-        if (resultSL != SL_RESULT_SUCCESS) {
+-            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to start internal playback device.");
+-            return ma_result_from_OpenSL(resultSL);
+-        }
+-
+-        /* In playback mode (no duplex) we need to load some initial buffers. In duplex mode we need to enqueue silent buffers. */
+-        if (pDevice->type == ma_device_type_duplex) {
+-            MA_ZERO_MEMORY(pDevice->opensl.pBufferPlayback, pDevice->playback.internalPeriodSizeInFrames * pDevice->playback.internalPeriods * ma_get_bytes_per_frame(pDevice->playback.internalFormat, pDevice->playback.internalChannels));
+-        } else {
+-            ma_device__read_frames_from_client(pDevice, pDevice->playback.internalPeriodSizeInFrames * pDevice->playback.internalPeriods, pDevice->opensl.pBufferPlayback);
+-        }
+-
+-        periodSizeInBytes = pDevice->playback.internalPeriodSizeInFrames * ma_get_bytes_per_frame(pDevice->playback.internalFormat, pDevice->playback.internalChannels);
+-        for (iPeriod = 0; iPeriod < pDevice->playback.internalPeriods; ++iPeriod) {
+-            resultSL = MA_OPENSL_BUFFERQUEUE(pDevice->opensl.pBufferQueuePlayback)->Enqueue((SLAndroidSimpleBufferQueueItf)pDevice->opensl.pBufferQueuePlayback, pDevice->opensl.pBufferPlayback + (periodSizeInBytes * iPeriod), periodSizeInBytes);
+-            if (resultSL != SL_RESULT_SUCCESS) {
+-                MA_OPENSL_PLAY(pDevice->opensl.pAudioPlayer)->SetPlayState((SLPlayItf)pDevice->opensl.pAudioPlayer, SL_PLAYSTATE_STOPPED);
+-                ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to enqueue buffer for playback device.");
+-                return ma_result_from_OpenSL(resultSL);
+-            }
+-        }
+-    }
+-
+-    return MA_SUCCESS;
+-}
+-
++static ma_result ma_device_start__opensl(ma_device* pDevice)
++{
++    SLresult resultSL;
++    ma_uint32 capturePeriodSizeInBytes;
++    ma_uint32 captureTotalFrameCount;
++    size_t captureTotalBufferSizeInBytes;
++    ma_uint32 playbackPeriodSizeInBytes;
++    ma_uint32 playbackTotalFrameCount;
++    size_t playbackTotalBufferSizeInBytes;
++    size_t bufferOffsetInBytes;
++    ma_result sizeResult;
++    ma_uint32 iPeriod;
++
++    MA_ASSERT(pDevice != NULL);
++
++    MA_ASSERT(g_maOpenSLInitCounter > 0); /* <-- If you trigger this it means you've either not initialized the context, or you've uninitialized it and then attempted to start a new device. */
++    if (g_maOpenSLInitCounter == 0) {
++        return MA_INVALID_OPERATION;
++    }
++
++    /*
++    Validate both sides before starting either half of a duplex device. This
++    avoids leaving capture running if playback sizing is rejected.
++    */
++    if (pDevice->type == ma_device_type_capture || pDevice->type == ma_device_type_duplex) {
++        sizeResult = ma_get_opensl_buffer_sizes(
++            pDevice->capture.internalFormat,
++            pDevice->capture.internalChannels,
++            pDevice->capture.internalPeriodSizeInFrames,
++            pDevice->capture.internalPeriods,
++            &capturePeriodSizeInBytes,
++            &captureTotalFrameCount,
++            &captureTotalBufferSizeInBytes);
++        if (sizeResult != MA_SUCCESS) {
++            return sizeResult;
++        }
++    }
++
++    if (pDevice->type == ma_device_type_playback || pDevice->type == ma_device_type_duplex) {
++        sizeResult = ma_get_opensl_buffer_sizes(
++            pDevice->playback.internalFormat,
++            pDevice->playback.internalChannels,
++            pDevice->playback.internalPeriodSizeInFrames,
++            pDevice->playback.internalPeriods,
++            &playbackPeriodSizeInBytes,
++            &playbackTotalFrameCount,
++            &playbackTotalBufferSizeInBytes);
++        if (sizeResult != MA_SUCCESS) {
++            return sizeResult;
++        }
++    }
++
++    if (pDevice->type == ma_device_type_capture || pDevice->type == ma_device_type_duplex) {
++        resultSL = MA_OPENSL_RECORD(pDevice->opensl.pAudioRecorder)->SetRecordState((SLRecordItf)pDevice->opensl.pAudioRecorder, SL_RECORDSTATE_RECORDING);
++        if (resultSL != SL_RESULT_SUCCESS) {
++            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to start internal capture device.");
++            return ma_result_from_OpenSL(resultSL);
++        }
++
++        for (iPeriod = 0; iPeriod < pDevice->capture.internalPeriods; ++iPeriod) {
++            sizeResult = ma_get_opensl_buffer_offset(
++                capturePeriodSizeInBytes,
++                pDevice->capture.internalPeriods,
++                iPeriod,
++                captureTotalBufferSizeInBytes,
++                &bufferOffsetInBytes);
++            if (sizeResult != MA_SUCCESS) {
++                MA_OPENSL_RECORD(pDevice->opensl.pAudioRecorder)->SetRecordState((SLRecordItf)pDevice->opensl.pAudioRecorder, SL_RECORDSTATE_STOPPED);
++                return sizeResult;
++            }
++
++            resultSL = MA_OPENSL_BUFFERQUEUE(pDevice->opensl.pBufferQueueCapture)->Enqueue((SLAndroidSimpleBufferQueueItf)pDevice->opensl.pBufferQueueCapture, pDevice->opensl.pBufferCapture + bufferOffsetInBytes, (SLuint32)capturePeriodSizeInBytes);
++            if (resultSL != SL_RESULT_SUCCESS) {
++                MA_OPENSL_RECORD(pDevice->opensl.pAudioRecorder)->SetRecordState((SLRecordItf)pDevice->opensl.pAudioRecorder, SL_RECORDSTATE_STOPPED);
++                ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to enqueue buffer for capture device.");
++                return ma_result_from_OpenSL(resultSL);
++            }
++        }
++    }
++
++    if (pDevice->type == ma_device_type_playback || pDevice->type == ma_device_type_duplex) {
++        resultSL = MA_OPENSL_PLAY(pDevice->opensl.pAudioPlayer)->SetPlayState((SLPlayItf)pDevice->opensl.pAudioPlayer, SL_PLAYSTATE_PLAYING);
++        if (resultSL != SL_RESULT_SUCCESS) {
++            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to start internal playback device.");
++            return ma_result_from_OpenSL(resultSL);
++        }
++
++        /* In playback mode (no duplex) we need to load some initial buffers. In duplex mode we need to enqueue silent buffers. */
++        if (pDevice->type == ma_device_type_duplex) {
++            MA_ZERO_MEMORY(pDevice->opensl.pBufferPlayback, playbackTotalBufferSizeInBytes);
++        } else {
++            ma_device__read_frames_from_client(pDevice, playbackTotalFrameCount, pDevice->opensl.pBufferPlayback);
++        }
++
++        for (iPeriod = 0; iPeriod < pDevice->playback.internalPeriods; ++iPeriod) {
++            sizeResult = ma_get_opensl_buffer_offset(
++                playbackPeriodSizeInBytes,
++                pDevice->playback.internalPeriods,
++                iPeriod,
++                playbackTotalBufferSizeInBytes,
++                &bufferOffsetInBytes);
++            if (sizeResult != MA_SUCCESS) {
++                MA_OPENSL_PLAY(pDevice->opensl.pAudioPlayer)->SetPlayState((SLPlayItf)pDevice->opensl.pAudioPlayer, SL_PLAYSTATE_STOPPED);
++                if (pDevice->type == ma_device_type_duplex) {
++                    MA_OPENSL_RECORD(pDevice->opensl.pAudioRecorder)->SetRecordState((SLRecordItf)pDevice->opensl.pAudioRecorder, SL_RECORDSTATE_STOPPED);
++                }
++                return sizeResult;
++            }
++
++            resultSL = MA_OPENSL_BUFFERQUEUE(pDevice->opensl.pBufferQueuePlayback)->Enqueue((SLAndroidSimpleBufferQueueItf)pDevice->opensl.pBufferQueuePlayback, pDevice->opensl.pBufferPlayback + bufferOffsetInBytes, (SLuint32)playbackPeriodSizeInBytes);
++            if (resultSL != SL_RESULT_SUCCESS) {
++                MA_OPENSL_PLAY(pDevice->opensl.pAudioPlayer)->SetPlayState((SLPlayItf)pDevice->opensl.pAudioPlayer, SL_PLAYSTATE_STOPPED);
++                if (pDevice->type == ma_device_type_duplex) {
++                    MA_OPENSL_RECORD(pDevice->opensl.pAudioRecorder)->SetRecordState((SLRecordItf)pDevice->opensl.pAudioRecorder, SL_RECORDSTATE_STOPPED);
++                }
++                ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OpenSL] Failed to enqueue buffer for playback device.");
++                return ma_result_from_OpenSL(resultSL);
++            }
++        }
++    }
++
++    return MA_SUCCESS;
++}
++
