@@ -46,7 +46,7 @@
 +    }
 +
 +    maxPeriodCount = (ma_uint32)INT_MAX >> 16;
-+    if (periodCount > maxPeriodCount) {
++    if ((periodCount != 0 && periodCount < 2) || periodCount > maxPeriodCount) {
 +        return MA_INVALID_ARGS;
 +    }
 +
@@ -59,7 +59,7 @@
 +    }
 +
 +    maxPowerOfTwo = 1;
-+    while (maxPowerOfTwo <= UINT_MAX / 2) {
++    while (maxPowerOfTwo <= (unsigned int)INT_MAX / 2) {
 +        maxPowerOfTwo <<= 1;
 +    }
 +
@@ -124,7 +124,7 @@
  #define SNDCTL_DSP_HALT SNDCTL_DSP_RESET
  #endif
  
-@@ -38917,122 +38917,168 @@
+@@ -38917,122 +38917,175 @@
      return ma_format_unknown;
  }
  
@@ -244,6 +244,7 @@
 -
 -    return MA_SUCCESS;
 -}
+-
 +static ma_result ma_device_init_fd__oss(ma_device* pDevice, const ma_device_config* pConfig, ma_device_descriptor* pDescriptor, ma_device_type deviceType)
 +{
 +    ma_result result;
@@ -280,6 +281,52 @@
 +    if (result != MA_SUCCESS) {
 +        ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OSS] Failed to open device.");
 +        return result;
++    }
++
++    internalFormat = ma_format_from_oss(ossFormat);
++    if (internalFormat == ma_format_unknown) {
++        close(fd);
++        ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OSS] The device's internal format is not supported by miniaudio.");
++        return MA_FORMAT_NOT_SUPPORTED;
++    }
++
++    /*
++    SNDCTL_DSP_SETFRAGMENT records a request for use after the sampling
++    parameters are finalized. Submit it immediately after opening the
++    device, then query the actual fragment values after format/rate setup.
++    */
++    periodSizeInFrames = ma_calculate_buffer_size_in_frames_from_descriptor(
++        pDescriptor,
++        (ma_uint32)ossSampleRate,
++        pConfig->performanceProfile);
++    if (periodSizeInFrames == 0) {
++        close(fd);
++        return MA_INVALID_DATA;
++    }
++
++    sizeResult = ma_get_pcm_frame_range_size_with_limits(
++        internalFormat,
++        (ma_uint32)ossChannels,
++        periodSizeInFrames,
++        16,
++        (ma_uint64)0x40000000U,
++        &periodSizeInBytes);
++    if (sizeResult != MA_SUCCESS) {
++        close(fd);
++        return sizeResult;
++    }
++
++    sizeResult = ma_get_oss_fragment_request(pConfig->periods, periodSizeInBytes, &ossFragment);
++    if (sizeResult != MA_SUCCESS) {
++        close(fd);
++        return sizeResult;
++    }
++
++    ossResult = ioctl(fd, SNDCTL_DSP_SETFRAGMENT, &ossFragment);
++    if (ossResult == -1) {
++        close(fd);
++        ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OSS] Failed to set fragment size and period count.");
++        return ma_result_from_errno(errno);
 +    }
 +
 +    /*
@@ -325,45 +372,6 @@
 +        return MA_INVALID_DATA;
 +    }
 +
-+    /*
-+    The SETFRAGMENT request specifies a maximum fragment count and a power-of-two
-+    fragment size. Its returned argument is not the actual fragment configuration.
-+    Query the real fragment size and total fragment count after setting the format.
-+    */
-+    periodSizeInFrames = ma_calculate_buffer_size_in_frames_from_descriptor(
-+        pDescriptor,
-+        (ma_uint32)ossSampleRate,
-+        pConfig->performanceProfile);
-+    if (periodSizeInFrames == 0) {
-+        close(fd);
-+        return MA_INVALID_DATA;
-+    }
-+
-+    sizeResult = ma_get_pcm_frame_range_size_with_limits(
-+        internalFormat,
-+        (ma_uint32)ossChannels,
-+        periodSizeInFrames,
-+        16,
-+        (ma_uint64)0x80000000U,
-+        &periodSizeInBytes);
-+    if (sizeResult != MA_SUCCESS) {
-+        close(fd);
-+        return sizeResult;
-+    }
-+
-+    sizeResult = ma_get_oss_fragment_request(pConfig->periods, periodSizeInBytes, &ossFragment);
-+    if (sizeResult != MA_SUCCESS) {
-+        close(fd);
-+        return sizeResult;
-+    }
-+
-+    ossResult = ioctl(fd, SNDCTL_DSP_SETFRAGMENT, &ossFragment);
-+    if (ossResult == -1) {
-+        close(fd);
-+        ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OSS] Failed to set fragment size and period count.");
-+        return ma_result_from_errno(errno);
-+    }
-+
 +    MA_ZERO_MEMORY(&bufferInfo, sizeof(bufferInfo));
 +    ossResult = ioctl(
 +        fd,
@@ -406,7 +414,7 @@
 +
 +    return MA_SUCCESS;
 +}
- 
++
  static ma_result ma_device_init__oss(ma_device* pDevice, const ma_device_config* pConfig, ma_device_descriptor* pDescriptorPlayback, ma_device_descriptor* pDescriptorCapture)
  {
 @@ -39103,33 +39103,53 @@
