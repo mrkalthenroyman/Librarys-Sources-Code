@@ -17023,3 +17023,59 @@ Full-stack GitHub Actions run #52126926370 was still in progress at the time of 
 ======================================================================
 END OF PATCH 0020 LOCAL TEST MATRIX CONFIRMATION
 ======================================================================
+
+
+======================================================================
+PATCH 0020 ACCEPTANCE — FULL-HEADER CI #52126926370
+======================================================================
+
+Final CI decision:
+- GitHub Actions run: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52126926370
+- Job 161184524430 completed with conclusion SUCCESS.
+- Upstream immutable snapshot verification passed. The complete ordered patch stack 0001-0020 applied. Patch 0020's six hunks succeeded at generated-header lines 6460, 36551, 36595, 37357, 37392 and 37423. None of the six 0020 hunk log lines contains a fuzz notice.
+- The CI search for build/*.rej produced no reject-file path. An existing build/miniaudio.h.orig was present from the ordered patch-stack process; it is not evidence of a 0020 reject. The 0020-specific six-hunk log is clean.
+- Generated header SHA-256: e0fd89c6ae315206df4b32fac754fae3007124ebbc2bea41eaa519a887f86dff.
+- Smoke: ALL PASSED.
+- Compile gates: GNU89/C89, C11, C++17 and MinGW cross compile for the library and extension passed. MinGW is compile-only; no Windows runtime claim.
+- One known non-fatal C89 warning remains: `-Wlong-long` for a `ULL` constant in the previously tracked `ma_pcm_rb_pointer_distance()` path. It did not fail CI.
+- New focused target `coreaudio-tracking-size-guards`: COREAUDIO_TRACKING_SIZE_GUARDS_RESULT=PASS checks=29 in default and MA_NO_STDINT, with AddressSanitizer, UndefinedBehaviorSanitizer and float-cast-overflow instrumentation. `ASAN_OPTIONS=detect_leaks=0`, so no LeakSanitizer claim.
+- Existing focused targets and the full workflow command passed, including size-max, PCM RB, dynamic channel, BPF range, backend size/layout, audio4, OSS, OpenSL, device cache and device enumeration. Device enumeration passed 24 checks in both configurations.
+- Decision: Patch 0020 is ACCEPTED for the Ubuntu 24.04 x86_64/GCC full-header/helper-test matrix. Native Apple SDK compilation, MA_APPLE_DESKTOP execution, AudioUnit rollback and real default-device-change testing remain unverified and must not be inferred from Linux CI.
+- README and reconciliation documentation were updated to reflect acceptance. Upstream and main remain unmodified.
+- REPAIR-004 remains OPEN; REPAIR-005 remains DEFERRED.
+
+======================================================================
+RESOURCE MANAGER STREAM PAGE-BUFFER AUDIT — STATIC REVIEW, NO PATCH
+======================================================================
+
+Source identity and exact locations:
+- Immutable source is upstream/miniaudio.h, blob b8f61372d97c88b54b97227a5d1d60902726b8e4.
+- Default MA_RESOURCE_MANAGER_PAGE_SIZE_IN_MILLISECONDS is 1000 (line 69530).
+- ma_resource_manager_data_stream_get_page_size_in_frames() starts at line 72295; ma_resource_manager_data_stream_get_page_data_pointer() starts at line 72303.
+- ma_job_process__resource_manager__load_data_stream() starts at line 73450. `pageBufferSizeInBytes` is ma_uint32 (line 73454), isDecoderInitialized is set true at line 73500, allocation byte arithmetic occurs at line 73503, and ma_malloc() uses that value at line 73505.
+- The free job starts at line 73540 and calls ma_decoder_uninit() only when isDecoderInitialized is true (lines 73559-73560).
+- ma_decoder_uninit() is at line 67563 and invokes backend onUninit, converter uninitialization and pInputCache free (lines 67569-67584) without clearing the decoder's backend/cache ownership fields.
+
+Confirmed findings:
+1. The local page allocation byte count is stored in ma_uint32 even though patch 0011 widened ma_get_bytes_per_frame() to ma_uint64. The computed two-page byte count can exceed UINT32_MAX and be narrowed before ma_malloc(). The left operand multiplication `pageSizeInFrames * 2` also occurs before the widened bytes-per-frame operand and can overflow in the 32-bit type. This can under-allocate the two-page buffer; the page fill/read path later uses offsets based on the intended full page sizes. Static arithmetic defect confirmed; no crafted-file OOB write reproducer has been run yet.
+2. The second-page byte offset expression multiplies/adds pageSizeInFrames, pageIndex and relativeCursor before widening. For page sizes above the signed/unsigned half-range this can wrap the intermediate frame offset even on a 64-bit process. It should widen before multiply/add and then convert to size_t only after the allocation range has been validated.
+3. If decoder initialization succeeds but ma_decoder_get_length_in_pcm_frames() fails (line 73488), load_data_stream jumps to done without setting isDecoderInitialized and without uninitializing the decoder. The later free job sees the flag false and skips cleanup. The length API can propagate a backend length-query error; custom decoders/VFS paths make this a reachable failure class. This leaves backend/VFS/converter resources live until the object/process is abandoned.
+4. If page-buffer ma_malloc() fails, line 73507 explicitly uninitializes the decoder but leaves isDecoderInitialized true. A later data_stream_uninit() queues the free job, which calls ma_decoder_uninit() again. The decoder uninit routine does not reset pBackend/pInputCache ownership state; it invokes backend onUninit and frees pInputCache, so this is not safely idempotent and risks a repeated teardown/double free.
+5. The page-frame computation uses a configurable millisecond constant and returns ma_uint32. It should validate the wide computed frame count, ensure it is nonzero, and ensure it is representable in the downstream page cursor/count fields before allocation/streaming.
+
+Overlap review:
+- Patch 0001 has a nearby change to the Resource Manager data-stream data-source vtable but does not change the page-buffer allocation, page pointer offset calculation or the load/free decoder cleanup transitions described above.
+- Patch 0011 widens ma_get_bytes_per_frame() but leaves `pageBufferSizeInBytes` as ma_uint32 and does not fix the page-offset intermediate arithmetic.
+- The checked array-size helper from patch 0018 is reusable; no identical Resource Manager stream page-buffer guard was found in 0001-0019.
+
+Proposed next patch (candidate 0021; not implemented):
+- Add a pure checked helper for page-size frames and two-page allocation bytes. Widen before every multiply, validate configurable page-frame count, validate BPF representation, and use ma_get_array_size_in_bytes() to return a size_t byte count.
+- Change pageBufferSizeInBytes to size_t and allocate only after the complete checked size succeeds.
+- Widen page-offset frame arithmetic before multiply/add, with a size_t byte offset bounded by the validated allocation size.
+- Make the load job's decoder ownership transitions single-owner: on length-query failure, explicitly uninit the successfully initialized decoder while the accessible flag remains false; do not leave the cleanup flag true after manually uninitializing on page-buffer sizing/allocation failure. Prefer setting isDecoderInitialized only after the decoder and page buffer are both ready for worker/read access.
+- Focused test plan: normal 44.1/48-kHz cases; zero/low and extreme sample rates; custom page-duration overflow; multiple formats/channel counts; 32-bit and MA_SIZE_MAX boundaries; second-page offset at large page sizes; allocator-injected page-buffer failure; custom decoder get-length failure; and exactly-once backend uninit. Run default and MA_NO_STDINT under ASan/UBSan, then the full ordered patch-stack CI.
+- No Resource Manager code was changed and no patch 0021 was created in this audit pass. Treat these as static findings pending a targeted reproducer and implementation review.
+
+======================================================================
+END OF PATCH 0020 ACCEPTANCE / RESOURCE MANAGER STATIC AUDIT
+======================================================================
