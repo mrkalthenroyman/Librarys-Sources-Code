@@ -16762,3 +16762,104 @@ Decision:
 ======================================================================
 END OF DEVICE ENUMERATION PATCH 0019 — IMPLEMENTATION / LOCAL REGRESSION
 ======================================================================
+
+
+======================================================================
+COREAUDIO DEFAULT-DEVICE TRACKING CAPACITY / OWNERSHIP AUDIT — 2026-12-27
+======================================================================
+
+Scope and immutable source:
+- Audited the desktop CoreAudio global tracked-device list in:
+  miniaudoi-fork_fixes/ma-fork/upstream/miniaudio.h
+- Immutable upstream blob: b8f61372d97c88b54b97227a5d1d60902726b8e4
+- Source line references in this entry refer to that exact unmodified upstream snapshot.
+- No CoreAudio patch has been written in this audit step. Keep upstream/miniaudio.h and main untouched.
+
+CoreAudio tracking architecture:
+- Desktop CoreAudio owns a process-global tracking array:
+  g_ppTrackedDevices_CoreAudio, g_TrackedDeviceCap_CoreAudio and g_TrackedDeviceCount_CoreAudio (source lines 35500-35505 vicinity; exact declarations occur immediately before the default-device listener).
+- Device tracking is serialized by g_DeviceTrackingMutex_CoreAudio.
+- Context setup/teardown is reference-counted through g_DeviceTrackingInitCounter_CoreAudio. The first CoreAudio context registers the global default-input/default-output property listeners; the last context removes them (ma_context__init_device_tracking__coreaudio() at line 35586 and ma_context__uninit_device_tracking__coreaudio() at line 35614).
+- The process-global array is shared by devices from all active CoreAudio contexts; the context counter and single global listener setup make this a cross-context data structure, not a per-context array.
+- Only devices using a default capture or playback endpoint are added. The capture and playback branches avoid double-tracking a duplex device whose two sides both use defaults.
+- ma_device_uninit__coreaudio() calls ma_device__untrack__coreaudio() for every desktop device; an untracked/custom-endpoint device is ignored after the linear search.
+
+Confirmed arithmetic findings:
+1. Capacity doubling:
+   - ma_device__track__coreaudio(), source line 35660, computes newCap = g_TrackedDeviceCap_CoreAudio * 2 in ma_uint32.
+   - When the existing capacity is at or above 2^31, doubling can wrap. If it wraps to zero, the following branch resets it to 1, which is not sufficient for the current tracked-device count.
+   - The function can then realloc a one-entry buffer and write at g_TrackedDeviceCount_CoreAudio, producing an out-of-bounds write.
+2. Allocation byte count:
+   - Source line 35665 multiplies sizeof(*g_ppTrackedDevices_CoreAudio) by newCap directly in the ma_realloc() call.
+   - This has no checked ma_uint64 multiplication or MA_SIZE_MAX/size_t bound. The existing ma_get_array_size_in_bytes() helper from patch 0018 should be reused.
+3. Count increment:
+   - Source line 35676 increments g_TrackedDeviceCount_CoreAudio without rejecting UINT32_MAX.
+   - A further registration can wrap the count and break the list invariants. Guard a new insertion before capacity/index operations when count is already at the maximum representable count.
+4. Capacity/count model:
+   - Both fields are ma_uint32. A checked capacity planner should widen before doubling, ensure capacity is strictly greater than the current count before writing, reject a count that cannot be incremented, and ensure the resulting allocation byte size is addressable.
+
+Confirmed allocator-ownership finding (cross-context):
+- The tracking array is static/global, but ma_device__track__coreaudio() passes the current device's pContext->allocationCallbacks to ma_realloc() (source line 35665).
+- ma_device__untrack__coreaudio() passes the pContext->allocationCallbacks of the device that happens to remove the final list entry to ma_free() (source line 35702).
+- Each ma_context owns its own allocationCallbacks. ma_context_init() copies the corresponding ma_context_config allocation callbacks into pContext->allocationCallbacks (source line 43381). Multiple active CoreAudio contexts share the same global tracking list via g_DeviceTrackingInitCounter_CoreAudio.
+- ma_realloc() calls the supplied callback's onRealloc directly when callbacks are supplied (source line 59226); ma_free() likewise calls the supplied onFree directly (source line 59239). There is no fallback or allocator-origin tracking in these functions.
+- Therefore, if contexts use different custom allocators, one context may attempt to realloc a block allocated by another context, and the last device to untrack may free the block through a different allocator. This can cause invalid heap operations/corruption. Even retaining a copy of the first context's callbacks is not automatically safe: the context supplying pUserData may be uninitialized while other contexts still have devices tracked.
+- This is a separate defect from integer overflow and must be resolved deliberately. Candidate designs:
+  A. Use one process-wide allocator independent of individual context callbacks for this static global list (for example the library's consistent default allocation path), with the choice documented.
+  B. Replace the contiguous global array with per-device tracking nodes, each allocated and freed with the owning device/context allocator; keep the global list lock and traversal semantics.
+  Do not simply switch the realloc/free calls to an arbitrary "current" context or store a raw pUserData whose context lifetime is not guaranteed.
+
+Confirmed error-handling finding:
+- ma_device__track__coreaudio() returns MA_OUT_OF_MEMORY when growth fails (source lines 35666-35669).
+- Both call sites ignore that result:
+  - default capture branch at source line 36463;
+  - default playback branch at source line 36527.
+- Device initialization therefore continues successfully although the device was not added to the global default-device tracking list. The actual audio device may work, but automatic reinitialization/reroute on default-device changes is silently unavailable for that device.
+- Decide whether tracking is a required part of successful default-device initialization (propagate failure and let the established backend cleanup path run) or a best-effort feature (log an explicit warning and expose/record degraded routing behavior). Silently discarding the result is not acceptable.
+- ma_device_init() calls the backend onDeviceInit and returns a backend failure after tearing down its synchronization primitives (source lines 43954-43959). Verify the device/backend cleanup sequence before choosing to propagate the tracking failure from either branch, especially the duplex capture-then-playback path.
+- The tracking calls are arranged to avoid duplicate registration for duplex default/default devices: capture default is tracked once; playback tracks only if playback is default and the duplex capture endpoint is explicit.
+
+Additional count/lifecycle candidate:
+- g_DeviceTrackingInitCounter_CoreAudio is also ma_uint32 and increments without a UINT32_MAX check at source line 35607. It is a reference count for active desktop CoreAudio contexts; overflow is extremely remote but should be noted separately from the tracked-device capacity patch.
+- ma_context__uninit_device_tracking__coreaudio() checks for >0 before decrementing, then removes the global listeners at zero and expects the tracked-device list to be empty. No change to this lifecycle policy is proposed until the allocator ownership model is selected.
+
+Patch overlap:
+- Patch 0001 does not modify ma_device__track__coreaudio(), ma_device__untrack__coreaudio() or the global CoreAudio tracking state.
+- Patch 0014's CoreAudio AudioBufferList layout sizing work is a separate memory-layout path; do not duplicate or conflate it with this global device-pointer list.
+- Patch 0018's ma_get_array_size_in_bytes() is reusable for the pointer-array byte count.
+
+Proposed focused patch / regression plan (candidate patch 0020):
+- Add a pure checked capacity-planning helper that can be tested without Apple SDK headers. Cover initial capacity, ordinary doubling, growth near 2^31/UINT32_MAX, count overflow rejection, MA_SIZE_MAX representability, output-unchanged failure behavior.
+- Use the checked array-size helper before realloc and commit pointer/capacity only after successful allocation.
+- Protect the tracked-device count increment.
+- Resolve global allocator ownership before implementing allocation/free; add a deterministic test with two distinct custom allocator states to prove alloc/realloc/free stay with the chosen ownership policy (or each list node is released with its own allocator under a per-node design).
+- Add a failure-injection test for the capacity growth allocation and prove the tracked pointer/count/capacity invariants remain unchanged.
+- Verify both default capture and default playback registration propagate or explicitly report tracking failures according to the chosen policy. Preserve the single-registration rule for duplex default/default.
+- Run helper tests in default and MA_NO_STDINT configurations, then full-header CI. These do not compile the actual MA_APPLE_DESKTOP branch.
+
+Platform validation boundary:
+- Linux CI does not compile MA_APPLE_DESKTOP CoreAudio code and cannot validate CoreAudio property listeners or AudioObject routing.
+- No Apple SDK build, macOS runtime, device-change notification or multi-context CoreAudio hardware test was run in this audit.
+- A native Apple toolchain compile is required before claiming CoreAudio backend compilation; actual default-device switching and custom-allocator multi-context tests on macOS remain necessary where available.
+
+CI and previous patch status:
+- Patch 0019 commit: e3da5d5363b557c8ba9ea14adf7054e0bf7570b0.
+- CI #71: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52108911444
+- CI #71 completed successfully on 2026-12-27. Immutable upstream verification and ordered patch application 0001–0019 passed.
+- Device enumeration suite: DEVICE_ENUM_CAPACITY_RESULT=PASS checks=24 in both default and MA_NO_STDINT.
+- Smoke: ALL PASSED. C89/C11/C++17 compile checks and MinGW compile-only passed.
+- Generated header SHA-256: 7e23911e6c8ffbd5025f86b1f3b23c33a439d707de8611cbe44e938e928439cb.
+- Patch 0019 is accepted for the Ubuntu 24.04 x86_64/GCC full-header and focused helper-test matrix only.
+
+Decision:
+- CoreAudio tracked-device growth contains confirmed arithmetic defects.
+- The process-global allocation callbacks have a confirmed cross-context ownership mismatch risk when custom allocators differ.
+- Ignored OOM results at both default-device registration call sites are a confirmed failure-reporting gap.
+- No CoreAudio patch has been started or accepted yet. Resolve allocator ownership and initialization failure policy before implementing patch 0020.
+- REPAIR-004 remains OPEN; the Resource Manager page buffer, Node Graph cache, Engine per-sound cache and Decoder full-decode growth audits remain pending.
+- REPAIR-005 remains DEFERRED.
+- Neither main nor upstream/miniaudio.h was modified.
+
+======================================================================
+END OF COREAUDIO DEFAULT-DEVICE TRACKING CAPACITY / OWNERSHIP AUDIT
+======================================================================
