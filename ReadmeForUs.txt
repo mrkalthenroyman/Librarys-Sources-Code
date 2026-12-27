@@ -16983,3 +16983,26 @@ Status:
 ======================================================================
 END OF PATCH 0020 CI FAILURE ANALYSIS
 ======================================================================
+
+======================================================================
+PATCH 0020 PATCH-HEADER / SOURCE-CONTEXT FINAL RECONCILIATION
+======================================================================
+
+Correction to the preceding CI hunk-count analysis:
+- The CI run #52126468141 was based on an intermediate malformed patch snapshot. Its first hunk had two separator lines represented as context, although the immutable upstream source has only the original comment opener there; the separator blank and second comment opener must be additions.
+- The correct final first hunk has six old/context lines and 100 new lines: @@ -6460,6 +6460,100 @@.
+- Final first-hunk tail is: added blank line, added `/*`, then the original `Converts a log level to a string.` comment body, its closing delimiter, and the existing MA_API declaration as context.
+- Therefore the previous follow-up's statement that the final hunk has eight old/context lines and should use @@ -6460,8 +6460,100 @@ was incorrect. That header/content pairing did not apply to the actual upstream source and was superseded.
+- Final corrective commit: 2ab1fc31b87c61234c832a2185caf9a41c6b42e5; patch blob: ac1a69cfde1b60b8d61e7f2f62910221b45984a9.
+- Recount of the final uploaded patch reports old=6/new=100, matching the declared hunk header.
+- Local GNU patch --dry-run against the generated post-0019 header reports all six hunks succeeded without fuzz. Actual application produced generated header SHA-256 e0fd89c6ae315206df4b32fac754fae3007124ebbc2bea41eaa519a887f86dff.
+- Local default ASan/UBSan/float-cast-overflow test passed with COREAUDIO_TRACKING_SIZE_GUARDS_RESULT=PASS checks=29. The local MA_NO_STDINT compile attempt exceeded the tool time limit; its CI result remains pending.
+
+Fresh full-stack CI:
+- GitHub Actions run #52126926370 was detected for corrective commit 2ab1fc31b87c61234c832a2185caf9a41c6b42e5.
+- At the time of this entry, upstream verification had passed and the full ordered patch-application/build/test step was running.
+- Do not infer success from the in-progress state; update this entry only after inspecting final job conclusion and logs.
+
+======================================================================
+END OF PATCH 0020 PATCH-HEADER / SOURCE-CONTEXT FINAL RECONCILIATION
+======================================================================
