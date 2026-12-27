@@ -1,10 +1,12 @@
 --- a/miniaudio.h
 +++ b/miniaudio.h
-@@ -6470,7 +6470,27 @@
-     *pOffsetInBytes = (size_t)offsetInBytes64;
-     return MA_SUCCESS;
- }
+@@ -6436,6 +6436,26 @@
+     }
  
+     *pOffsetInBytes = (size_t)offsetInBytes64;
++    return MA_SUCCESS;
++}
++
 +/*
 +Calculates the allocation size of an array while preserving size_t addressability.
 +The output is left unchanged if the count/element-size product is not representable.
@@ -22,16 +24,10 @@
 +    }
 +
 +    *pSizeInBytes = (size_t)sizeInBytes;
-+    return MA_SUCCESS;
-+}
-+
- /*
- Converts a log level to a string.
- */
-@@ -29642,12 +29665,26 @@
-     if (pollDescriptorCount <= 0) {
-         ((ma_snd_pcm_close_proc)pDevice->pContext->alsa.snd_pcm_close)(pPCM);
-         ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[ALSA] Failed to retrieve poll descriptors count.");
+     return MA_SUCCESS;
+ }
+ 
+@@ -30291,7 +30311,21 @@
          return MA_ERROR;
      }
  
@@ -54,10 +50,7 @@
      if (pPollDescriptors == NULL) {
          ((ma_snd_pcm_close_proc)pDevice->pContext->alsa.snd_pcm_close)(pPCM);
          ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[ALSA] Failed to allocate memory for poll descriptors.");
-         return MA_OUT_OF_MEMORY;
-     }
-@@ -42013,7 +42049,9 @@
-     EmscriptenAudioWorkletNodeCreateOptions audioWorkletOptions;
+@@ -43160,6 +43194,8 @@
      int channels = 0;
      size_t intermediaryBufferSizeInFrames;
      int sampleRate;
@@ -66,7 +59,7 @@
  
      if (success == EM_FALSE) {
          pParameters->pDevice->webaudio.initResult = MA_ERROR;
-@@ -42058,9 +42096,22 @@
+@@ -43208,7 +43244,20 @@
      }
      #endif
  
@@ -88,9 +81,7 @@
      if (pParameters->pDevice->webaudio.pIntermediaryBuffer == NULL) {
          pParameters->pDevice->webaudio.initResult = MA_OUT_OF_MEMORY;
          ma_free(pParameters, &pParameters->pDevice->pContext->allocationCallbacks);
-         return;
-     }
-@@ -42280,6 +42331,8 @@
+@@ -43426,6 +43475,8 @@
          ma_uint32 channels;
          ma_uint32 sampleRate;
          ma_uint32 periodSizeInFrames;
@@ -99,7 +90,7 @@
  
          /* The channel count will depend on the device type. If it's a capture, use its, otherwise use the playback side. */
          if (pConfig->deviceType == ma_device_type_capture) {
-@@ -42308,7 +42361,16 @@
+@@ -43452,7 +43503,16 @@
          }
  
          /* We need an intermediary buffer for doing interleaving and deinterleaving. */
@@ -117,10 +108,7 @@
          if (pDevice->webaudio.pIntermediaryBuffer == NULL) {
              return MA_OUT_OF_MEMORY;
          }
-@@ -42827,16 +42889,23 @@
-             void* pNewInputCache;
-             ma_uint64 newInputCacheCap;
-             ma_uint64 newInputCacheSizeInBytes;
+@@ -43974,12 +44034,19 @@
  
              newInputCacheCap = ma_calculate_frame_count_after_resampling(pDevice->playback.internalSampleRate, pDevice->sampleRate, pDevice->playback.internalPeriodSizeInFrames);
  
@@ -143,8 +131,8 @@
              }
  
              pNewInputCache = ma_realloc(pDevice->playback.pInputCache, (size_t)newInputCacheSizeInBytes, &pDevice->pContext->allocationCallbacks);
-             if (pNewInputCache == NULL) {
-@@ -44061,14 +44139,22 @@
+@@ -45203,7 +45270,7 @@
+         }
  
          if (pConfig->deviceType == ma_device_type_capture || pConfig->deviceType == ma_device_type_duplex || pConfig->deviceType == ma_device_type_loopback) {
 -            ma_uint32 intermediaryBufferSizeInBytes;
@@ -152,7 +140,7 @@
  
              pDevice->capture.intermediaryBufferLen = 0;
              pDevice->capture.intermediaryBufferCap = intermediaryBufferCap;
-             if (pDevice->capture.intermediaryBufferCap == 0) {
+@@ -45211,7 +45278,15 @@
                  pDevice->capture.intermediaryBufferCap = pDevice->capture.internalPeriodSizeInFrames;
              }
  
@@ -169,7 +157,7 @@
  
              pDevice->capture.pIntermediaryBuffer = ma_malloc((size_t)intermediaryBufferSizeInBytes, &pContext->allocationCallbacks);
              if (pDevice->capture.pIntermediaryBuffer == NULL) {
-@@ -44091,7 +44169,15 @@
+@@ -45237,7 +45312,15 @@
                  }
              }
  
