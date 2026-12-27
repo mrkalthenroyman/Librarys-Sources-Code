@@ -48,7 +48,7 @@ static int test_oss_fragment_request(void)
     if (result != MA_INVALID_ARGS || request != 0x13572468) return 9;
 
     request = 0x13572468;
-    result = ma_get_oss_fragment_request(2, (ma_uint64)0x40000001U, &request);
+    result = ma_get_oss_fragment_request(2, (ma_uint64)0x60000001U, &request);
     if (result != MA_TOO_BIG || request != 0x13572468) return 10;
 
     request = 0x13572468;
