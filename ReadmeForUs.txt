@@ -16486,3 +16486,69 @@ Validation completed:
 ======================================================================
 END OF OPENSL ES IMPLEMENTATION FOLLOW-UP — 2026-12-27
 ======================================================================
+
+
+======================================================================
+DEVICE CACHE / INTERMEDIARY BUFFER AUDIT — 2026-12-27
+======================================================================
+
+Scope:
+- Continue REPAIR-004 after the OpenSL ES patch 0017.
+- Immutable source reviewed: miniaudoi-fork_fixes/ma-fork/upstream/miniaudio.h
+- Upstream blob: b8f61372d97c88b54b97227a5d1d60902726b8e4
+- Keep upstream/miniaudio.h and main untouched; all implementation changes are numbered patches.
+
+Source findings selected for patch 0018:
+1. Playback input cache, ma_device__post_init_setup(), original source near line 42834:
+   - The frame-count × bytes-per-frame multiplication was performed in ma_uint64 before checking MA_SIZE_MAX.
+   - A ma_uint64 overflow could therefore wrap before the size limit check.
+   - The calculated cache capacity could also be zero.
+   - Patch 0018 uses ma_get_pcm_frame_range_size() before realloc and rejects a zero capacity.
+2. Common fixed-callback capture intermediary buffer, ma_device_init(), original source near line 44071:
+   - The byte count was stored in ma_uint32 after patch 0011 widened ma_get_bytes_per_frame() to ma_uint64.
+   - This could truncate a valid wide product before allocation.
+   - Patch 0018 uses a ma_uint64 temporary and the checked PCM range helper, rejecting zero capacity.
+3. Common fixed-callback playback intermediary buffer, ma_device_init(), original source near line 44097:
+   - The multiplication used ma_uint64 operands but was not checked for ma_uint64 overflow or MA_SIZE_MAX addressability before conversion to size_t.
+   - Patch 0018 uses the same checked PCM range helper and rejects zero capacity.
+4. ALSA poll descriptor array, ma_device_init_by_type__alsa(), original source near line 29654:
+   - pollDescriptorCount is a positive int, but the old expression adds one before widening, so INT_MAX + 1 could overflow in int.
+   - The element-count × element-size allocation was not checked against ma_uint64 or MA_SIZE_MAX.
+   - Patch 0018 adds ma_get_array_size_in_bytes() and widens the descriptor count before adding the wakeup descriptor.
+5. WebAudio AudioWorklet intermediary buffer, ma_audio_worklet_processor_created__webaudio(), original source near line 42068:
+   - The frames × channels × sizeof(float) expression was not guarded against intermediate integer overflow or size_t narrowing.
+   - Patch 0018 uses ma_get_pcm_frame_range_size() and validates nonzero channel/frame counts.
+6. WebAudio ScriptProcessor intermediary buffer, ma_device_init__webaudio(), original source near line 42312:
+   - The frames × channels × sizeof(float) allocation expression was unguarded.
+   - Patch 0018 uses ma_get_pcm_frame_range_size() and validates nonzero channel/frame counts.
+
+Patch 0018 files:
+- miniaudoi-fork_fixes/ma-fork/patches/0018-device-cache-intermediary-size-guards.patch
+- miniaudoi-fork_fixes/ma-fork/tests/device_cache_size_guards.c
+- Makefile target: device-cache-size-guards, included in make check.
+- Workflow command includes device-cache-size-guards.
+- Implementation commit: 0796681928cc98d2556505e888987a816f98f4df
+- The first CI run #67 stopped before compilation because the patch file's hunk length metadata was malformed (line 30); this was a patch-format error, not a compiler or arithmetic-test failure.
+- Corrected patch hunk counts were committed in dc fb880b66ff97efdb576b35c8f4eba86c5d6ee2 (full commit SHA: dcfb880b66ff97efdb576b35c8f4eba86c5d6ee2).
+- CI run #68 targets the corrected commit. At the time of this journal entry, patch application/full-header regression is still in progress and job logs are not yet downloadable. Do not mark patch 0018 accepted until run #68 completes successfully.
+- Focused test design: 10 checks for ordinary array byte sizing, ma_uint64 multiplication overflow, exact MA_SIZE_MAX boundary, over-limit rejection, zero element count, invalid arguments, ordinary PCM frame sizing, and PCM byte-size overflow. Both default and MA_NO_STDINT builds are included in CI.
+- CI limitations: the workflow is Ubuntu 24.04 x86_64/GCC. ALSA headers are installed and the Linux full-header build can compile the ALSA branch, but it does not open a physical ALSA device. The Worklet and ScriptProcessor edits are in Emscripten-only code and are not built by this Linux workflow; Emscripten/browser compilation and runtime remain separate validation requirements. No 32-bit runtime was performed.
+
+Additional source paths identified but deliberately not included in patch 0018:
+- ma_context_get_devices__enum_callback(): the total playback+capture count, capacity expansion, and ma_device_info array allocation need checked addition/multiplication. Original source near line 43650.
+- ma_device__track__coreaudio(): doubling the tracked-device capacity and allocating the pointer array need checked growth arithmetic. Original source near line 35660.
+- Resource Manager stream page buffer: pageSizeInFrames × 2 × bytes-per-frame is currently multiplied before allocation. Original source near line 73503. Review with streaming/decoder changes, likely alongside REPAIR-015.
+- Node Graph processing cache: processingSizeInFrames × channels × sizeof(float) is an unchecked allocation expression. Original source near line 73916. Review with heap/layout and graph configuration validation.
+- Engine per-sound processing cache: processingCacheCap × f32 bytes-per-frame is an unchecked allocation expression. Original source near line 78740. Keep in the Engine/resource-cache audit group.
+- Decoder full-decode growth: newDataCapInFrames × bytes-per-frame is compared against MA_SIZE_MAX after a potentially overflowing ma_uint64 multiplication. Original source near line 67939. Review with REPAIR-015 decoder/cache semantics.
+- These are review candidates, not yet accepted defects or patches. Inspect their invariants and lifetimes before implementing them.
+
+Decision:
+- Keep REPAIR-004 open until the remaining allocations and platform-specific validation paths are reviewed.
+- Keep REPAIR-005 deferred.
+- Do not infer Emscripten/WebAudio backend validation from the common helper test.
+- Do not modify upstream/miniaudio.h or main.
+
+======================================================================
+END OF DEVICE CACHE / INTERMEDIARY BUFFER AUDIT — 2026-12-27
+======================================================================
