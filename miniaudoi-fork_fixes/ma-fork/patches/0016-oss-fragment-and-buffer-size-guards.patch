@@ -63,7 +63,7 @@
 +        maxPowerOfTwo <<= 1;
 +    }
 +
-+    if (periodSizeInBytes > (ma_uint64)maxPowerOfTwo) {
++    if (periodSizeInBytes > (ma_uint64)INT_MAX) {
 +        return MA_TOO_BIG;
 +    }
 +
@@ -309,7 +309,7 @@
 +        (ma_uint32)ossChannels,
 +        periodSizeInFrames,
 +        16,
-+        (ma_uint64)0x40000000U,
++        (ma_uint64)INT_MAX,
 +        &periodSizeInBytes);
 +    if (sizeResult != MA_SUCCESS) {
 +        close(fd);
