@@ -16529,7 +16529,7 @@ Patch 0018 files:
 - Workflow command includes device-cache-size-guards.
 - Implementation commit: 0796681928cc98d2556505e888987a816f98f4df
 - The first CI run #67 stopped before compilation because the patch file's hunk length metadata was malformed (line 30); this was a patch-format error, not a compiler or arithmetic-test failure.
-- Corrected patch hunk counts were committed in dc fb880b66ff97efdb576b35c8f4eba86c5d6ee2 (full commit SHA: dcfb880b66ff97efdb576b35c8f4eba86c5d6ee2).
+- Corrected patch hunk counts were committed in dcfb880b66ff97efdb576b35c8f4eba86c5d6ee2.
 - CI run #68 targets the corrected commit. At the time of this journal entry, patch application/full-header regression is still in progress and job logs are not yet downloadable. Do not mark patch 0018 accepted until run #68 completes successfully.
 - Focused test design: 10 checks for ordinary array byte sizing, ma_uint64 multiplication overflow, exact MA_SIZE_MAX boundary, over-limit rejection, zero element count, invalid arguments, ordinary PCM frame sizing, and PCM byte-size overflow. Both default and MA_NO_STDINT builds are included in CI.
 - CI limitations: the workflow is Ubuntu 24.04 x86_64/GCC. ALSA headers are installed and the Linux full-header build can compile the ALSA branch, but it does not open a physical ALSA device. The Worklet and ScriptProcessor edits are in Emscripten-only code and are not built by this Linux workflow; Emscripten/browser compilation and runtime remain separate validation requirements. No 32-bit runtime was performed.
