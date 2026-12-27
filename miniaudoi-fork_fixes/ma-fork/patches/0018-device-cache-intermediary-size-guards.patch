@@ -1,0 +1,188 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -6470,6 +6470,29 @@
+     *pOffsetInBytes = (size_t)offsetInBytes64;
+     return MA_SUCCESS;
+ }
+ 
++/*
++Calculates the allocation size of an array while preserving size_t addressability.
++The output is left unchanged if the count/element-size product is not representable.
++*/
++static MA_INLINE ma_result ma_get_array_size_in_bytes(ma_uint64 elementCount, size_t elementSize, size_t* pSizeInBytes)
++{
++    ma_uint64 sizeInBytes;
++
++    if (pSizeInBytes == NULL || elementSize == 0) {
++        return MA_INVALID_ARGS;
++    }
++    if (!ma_uint64_mul_checked(elementCount, (ma_uint64)elementSize, &sizeInBytes) ||
++        sizeInBytes > (ma_uint64)MA_SIZE_MAX) {
++        return MA_TOO_BIG;
++    }
++
++    *pSizeInBytes = (size_t)sizeInBytes;
++    return MA_SUCCESS;
++}
++
+ /*
+ Converts a log level to a string.
+ */
+@@ -29642,16 +29665,29 @@
+     if (pollDescriptorCount <= 0) {
+         ((ma_snd_pcm_close_proc)pDevice->pContext->alsa.snd_pcm_close)(pPCM);
+         ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[ALSA] Failed to retrieve poll descriptors count.");
+         return MA_ERROR;
+     }
+ 
+-    pPollDescriptors = (struct pollfd*)ma_malloc(sizeof(*pPollDescriptors) * (pollDescriptorCount + 1), &pDevice->pContext->allocationCallbacks);   /* +1 because we want room for the wakeup descriptor. */
++    {
++        ma_uint64 pollDescriptorCountWithWakeup;
++        size_t pollDescriptorSizeInBytes;
++
++        /* pollDescriptorCount is positive here. Widen before adding the wakeup slot. */
++        pollDescriptorCountWithWakeup = (ma_uint64)pollDescriptorCount + 1;
++        result = ma_get_array_size_in_bytes(pollDescriptorCountWithWakeup, sizeof(*pPollDescriptors), &pollDescriptorSizeInBytes);
++        if (result != MA_SUCCESS) {
++            ((ma_snd_pcm_close_proc)pDevice->pContext->alsa.snd_pcm_close)(pPCM);
++            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[ALSA] Poll descriptor allocation size is not representable.");
++            return result;
++        }
++
++        pPollDescriptors = (struct pollfd*)ma_malloc(pollDescriptorSizeInBytes, &pDevice->pContext->allocationCallbacks);
++    }
+     if (pPollDescriptors == NULL) {
+         ((ma_snd_pcm_close_proc)pDevice->pContext->alsa.snd_pcm_close)(pPCM);
+         ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[ALSA] Failed to allocate memory for poll descriptors.");
+         return MA_OUT_OF_MEMORY;
+     }
+@@ -42013,6 +42049,8 @@
+     EmscriptenAudioWorkletNodeCreateOptions audioWorkletOptions;
+     int channels = 0;
+     size_t intermediaryBufferSizeInFrames;
+     int sampleRate;
++    ma_uint64 intermediaryBufferSizeInBytes;
++    ma_result sizeResult;
+ 
+     if (success == EM_FALSE) {
+         pParameters->pDevice->webaudio.initResult = MA_ERROR;
+@@ -42058,13 +42096,26 @@
+     }
+     #endif
+ 
+-    pParameters->pDevice->webaudio.pIntermediaryBuffer = (float*)ma_malloc(intermediaryBufferSizeInFrames * (ma_uint32)channels * sizeof(float), &pParameters->pDevice->pContext->allocationCallbacks);
++    if (channels <= 0 || intermediaryBufferSizeInFrames == 0) {
++        pParameters->pDevice->webaudio.initResult = MA_INVALID_DATA;
++        ma_free(pParameters, &pParameters->pDevice->pContext->allocationCallbacks);
++        return;
++    }
++
++    sizeResult = ma_get_pcm_frame_range_size(ma_format_f32, (ma_uint32)channels, (ma_uint64)intermediaryBufferSizeInFrames, &intermediaryBufferSizeInBytes);
++    if (sizeResult != MA_SUCCESS) {
++        pParameters->pDevice->webaudio.initResult = sizeResult;
++        ma_free(pParameters, &pParameters->pDevice->pContext->allocationCallbacks);
++        return;
++    }
++
++    pParameters->pDevice->webaudio.pIntermediaryBuffer = (float*)ma_malloc((size_t)intermediaryBufferSizeInBytes, &pParameters->pDevice->pContext->allocationCallbacks);
+     if (pParameters->pDevice->webaudio.pIntermediaryBuffer == NULL) {
+         pParameters->pDevice->webaudio.initResult = MA_OUT_OF_MEMORY;
+         ma_free(pParameters, &pParameters->pDevice->pContext->allocationCallbacks);
+         return;
+     }
+@@ -42280,6 +42331,8 @@
+         ma_uint32 channels;
+         ma_uint32 sampleRate;
+         ma_uint32 periodSizeInFrames;
++        ma_uint64 intermediaryBufferSizeInBytes;
++        ma_result sizeResult;
+ 
+         /* The channel count will depend on the device type. If it's a capture, use its, otherwise use the playback side. */
+         if (pConfig->deviceType == ma_device_type_capture) {
+@@ -42308,8 +42361,17 @@
+         }
+ 
+         /* We need an intermediary buffer for doing interleaving and deinterleaving. */
+-        pDevice->webaudio.pIntermediaryBuffer = (float*)ma_malloc(periodSizeInFrames * channels * sizeof(float), &pDevice->pContext->allocationCallbacks);
++        if (periodSizeInFrames == 0 || channels == 0) {
++            return MA_INVALID_DATA;
++        }
++
++        sizeResult = ma_get_pcm_frame_range_size(ma_format_f32, channels, periodSizeInFrames, &intermediaryBufferSizeInBytes);
++        if (sizeResult != MA_SUCCESS) {
++            return sizeResult;
++        }
++
++        pDevice->webaudio.pIntermediaryBuffer = (float*)ma_malloc((size_t)intermediaryBufferSizeInBytes, &pDevice->pContext->allocationCallbacks);
+         if (pDevice->webaudio.pIntermediaryBuffer == NULL) {
+             return MA_OUT_OF_MEMORY;
+         }
+@@ -42827,17 +42889,23 @@
+             void* pNewInputCache;
+             ma_uint64 newInputCacheCap;
+             ma_uint64 newInputCacheSizeInBytes;
+ 
+             newInputCacheCap = ma_calculate_frame_count_after_resampling(pDevice->playback.internalSampleRate, pDevice->sampleRate, pDevice->playback.internalPeriodSizeInFrames);
+ 
+-            newInputCacheSizeInBytes = newInputCacheCap * ma_get_bytes_per_frame(pDevice->playback.format, pDevice->playback.channels);
+-            if (newInputCacheSizeInBytes > MA_SIZE_MAX) {
++            if (newInputCacheCap == 0) {
+                 ma_free(pDevice->playback.pInputCache, &pDevice->pContext->allocationCallbacks);
+                 pDevice->playback.pInputCache   = NULL;
+                 pDevice->playback.inputCacheCap = 0;
+-                return MA_OUT_OF_MEMORY;    /* Allocation too big. Should never hit this, but makes the cast below safer for 32-bit builds. */
++                return MA_INVALID_DATA;
++            }
++
++            result = ma_get_pcm_frame_range_size(pDevice->playback.format, pDevice->playback.channels, newInputCacheCap, &newInputCacheSizeInBytes);
++            if (result != MA_SUCCESS) {
++                ma_free(pDevice->playback.pInputCache, &pDevice->pContext->allocationCallbacks);
++                pDevice->playback.pInputCache   = NULL;
++                pDevice->playback.inputCacheCap = 0;
++                return result;
+             }
+ 
+             pNewInputCache = ma_realloc(pDevice->playback.pInputCache, (size_t)newInputCacheSizeInBytes, &pDevice->pContext->allocationCallbacks);
+             if (pNewInputCache == NULL) {
+@@ -44061,7 +44139,7 @@
+ 
+         if (pConfig->deviceType == ma_device_type_capture || pConfig->deviceType == ma_device_type_duplex || pConfig->deviceType == ma_device_type_loopback) {
+-            ma_uint32 intermediaryBufferSizeInBytes;
++            ma_uint64 intermediaryBufferSizeInBytes;
+ 
+             pDevice->capture.intermediaryBufferLen = 0;
+             pDevice->capture.intermediaryBufferCap = intermediaryBufferCap;
+             if (pDevice->capture.intermediaryBufferCap == 0) {
+                 pDevice->capture.intermediaryBufferCap = pDevice->capture.internalPeriodSizeInFrames;
+             }
+ 
+-            intermediaryBufferSizeInBytes = pDevice->capture.intermediaryBufferCap * ma_get_bytes_per_frame(pDevice->capture.format, pDevice->capture.channels);
++            if (pDevice->capture.intermediaryBufferCap == 0) {
++                ma_device_uninit(pDevice);
++                return MA_INVALID_DATA;
++            }
++            result = ma_get_pcm_frame_range_size(pDevice->capture.format, pDevice->capture.channels, pDevice->capture.intermediaryBufferCap, &intermediaryBufferSizeInBytes);
++            if (result != MA_SUCCESS) {
++                ma_device_uninit(pDevice);
++                return result;
++            }
+ 
+             pDevice->capture.pIntermediaryBuffer = ma_malloc((size_t)intermediaryBufferSizeInBytes, &pContext->allocationCallbacks);
+             if (pDevice->capture.pIntermediaryBuffer == NULL) {
+@@ -44091,10 +44169,17 @@
+                 }
+             }
+ 
+-            intermediaryBufferSizeInBytes = pDevice->playback.intermediaryBufferCap * ma_get_bytes_per_frame(pDevice->playback.format, pDevice->playback.channels);
++            if (pDevice->playback.intermediaryBufferCap == 0) {
++                ma_device_uninit(pDevice);
++                return MA_INVALID_DATA;
++            }
++            result = ma_get_pcm_frame_range_size(pDevice->playback.format, pDevice->playback.channels, pDevice->playback.intermediaryBufferCap, &intermediaryBufferSizeInBytes);
++            if (result != MA_SUCCESS) {
++                ma_device_uninit(pDevice);
++                return result;
++            }
+ 
+             pDevice->playback.pIntermediaryBuffer = ma_malloc((size_t)intermediaryBufferSizeInBytes, &pContext->allocationCallbacks);
+             if (pDevice->playback.pIntermediaryBuffer == NULL) {
