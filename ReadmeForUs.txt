@@ -45,5 +45,22 @@ END OF FOLLOW-UP REVIEW — 2026-12-27
 - CI run #55 فشل عند test case 10 لأن الاختبار القديم كان يرفض 0x40000001، مع أن التنفيذ المعدل يسمح بتقريب هذه القيمة إلى 2^30 بأمان. هذا كشف أن الاختبار لم يعد يعبر عن حالة التقريب التي تتجاوز الحد.
 - تم تعديل test case 10 إلى 0x60000001، وهي قيمة تتجاوز منتصف المسافة بين 2^30 و2^31؛ يجب أن يؤدي تقريبها إلى 2^31 ثم رفضها.
 - commit الاختبار الذي يتضمن هذا التعديل: 2c5270372c9a64faa88d24fb02d078e0cece72ef.
-- CI run #56 يستهدف هذا الاختبار مع patch المعدل، وحالته عند آخر مراجعة ما زالت IN_PROGRESS. لذلك لا يوجد حتى الآن اعتماد نهائي لنسخة patch 0016.
+- CI run #56 اكتمل بنجاح بتاريخ 2026-12-27 على commit 2c5270372c9a64faa88d24fb02d078e0cece72ef. تم التحقق من upstream الثابت وتطبيق patches 0001–0016 بالترتيب.
+- نجحت warnings (C89/C11/C++17)، وsmoke (ALL PASSED)، وMinGW compile-only، وsize-max، واختبارات PCM/backends/audio4/OSS.
+- OSS_SIZE_GUARD_RESULT=PASS checks=15 في الإعداد العادي وMA_NO_STDINT.
+- GENERATED_HEADER_SHA256=e24b475152308dc58d4c679fa46770a419844c93516be6a204ef4063950a0695.
+- بقي تحذير C89 غير قاتل -Wlong-long في ma_pcm_rb_pointer_distance() عند generated header line 60119؛ لم يفشل CI ولا يدخل ضمن إصلاح OSS.
+- بناءً على ذلك، patch 0016 ACCEPTED ضمن مصفوفة Ubuntu 24.04 x86_64/GCC فقط. الاختبار يستخدم MA_NO_DEVICE_IO؛ لا يعني BSD native build أو 32-bit runtime أو اختبار جهاز OSS فعلي.
 - التشغيلات #53 و#55 فشلت بسبب عدم توافق توقعات الاختبار مع حدود التنفيذ المتعاقبة؛ لا تُسجل على أنها أعطال في تطبيق patch stack أو نجاح في التحقق النهائي.
+
+
+تحديث اعتماد OSS — 2026-12-27:
+- فشل التشغيلان #53 و#55 بسبب توقعات regression tests القديمة عند تعديل حد التقريب؛ تم تعديل الاختبارات بدلاً من تقليص سلوك التحقق الآمن.
+- run #54 اجتاز اختبار الحدود مع النسخة الوسيطة.
+- run #56 هو التحقق المرجعي النهائي للتعديلات الحالية، وقد اكتمل SUCCESS بعد تطبيق patches 0001–0016 على upstream snapshot المثبت.
+- CI run #56: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52091097362
+- Generated header SHA-256: e24b475152308dc58d4c679fa46770a419844c93516be6a204ef4063950a0695.
+- `oss-size-guards`: 15 checks PASS في default وMA_NO_STDINT. بقية مصفوفة الاختبارات المفعّلة في workflow اجتازت أيضاً.
+- قرار الاعتماد: patch 0016 مقبول فقط ضمن Ubuntu 24.04 x86_64/GCC CI. لم يتم تشغيل OSS على BSD أو على جهاز صوت فعلي، ولم يتم تنفيذ 32-bit runtime.
+- لم يتم تعديل main أو upstream/miniaudio.h.
+
