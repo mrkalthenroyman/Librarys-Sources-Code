@@ -16472,11 +16472,15 @@ Commits:
 - Makefile target: 4ebac8c20642806974798da120bd929bc803ea36
 - workflow target: 1d48424834b3bdd95d23f93875366ca6d73702eb
 
-Validation status at this journal entry:
-- GitHub Actions run #65 targets commit 1d48424834b3bdd95d23f93875366ca6d73702eb.
-- Upstream checksum verification has passed and the job has reached "Apply patches verbosely and run full-header regression".
-- The run has not yet reported a final conclusion. Do not mark patch 0017 accepted until that run completes successfully.
-- The Linux helper test does not compile the MA_ANDROID OpenSL backend branch because this workflow does not supply Android NDK/SLES headers. Android NDK compilation and physical Android device runtime remain separate required validation steps.
+Validation completed:
+- GitHub Actions run #65 (https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52093793402) targeted commit 1d48424834b3bdd95d23f93875366ca6d73702eb and completed successfully on 2026-12-27.
+- The logs confirm that patches 0001–0017 applied in order, the full-header regression completed with ALL PASSED, and the generated header was produced.
+- OPENSL_SIZE_GUARD_RESULT=PASS checks=12 in both the default and MA_NO_STDINT configurations.
+- Generated header SHA-256: d4caa17b6234a10a2032c8ba7f3fbbb69ff946057a4c0e33ed4dfb5d1fc4a91a.
+- A non-fatal -Wlong-long warning was emitted at generated miniaudio.h:60365:27. It did not fail the build or tests; retain it as a separate warning to review.
+- Decision: patch 0017 is accepted for the Ubuntu 24.04 x86_64/GCC full-header CI and the focused MA_NO_DEVICE_IO helper test only.
+- The helper tests do not compile the MA_ANDROID OpenSL backend branch because the workflow has no Android NDK/SLES headers. Android NDK compilation, an Android-native backend build, and physical device runtime remain separate required validation steps.
+- No 32-bit runtime or actual OpenSL queue enqueue/callback execution was tested.
 - This patch and test do not change main or upstream/miniaudio.h.
 
 ======================================================================

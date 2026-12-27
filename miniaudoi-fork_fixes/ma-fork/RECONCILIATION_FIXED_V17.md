@@ -1,6 +1,6 @@
 # Reconciliation: fixed_v17 (S1-S45) vs ma-fork
 
-Status: REPAIR-001 through REPAIR-004 are accepted for the tested Ubuntu 24.04 x86_64/GCC target. REPAIR-004 is distributed across patches 0011-0014 and passed full-header CI runs #31-#33 and #36. Remaining REPAIR-004 backend families and native platform/runtime matrices are pending.
+Status: REPAIR-001 through REPAIR-003 are accepted for the tested Ubuntu 24.04 x86_64/GCC target. REPAIR-004 is partially implemented and validated through patches 0011-0017; acceptance is limited to the corresponding full-header and focused CI checks. Remaining device/cache sizing paths and native platform/runtime matrices are pending.
 
 ## Immutable references
 
@@ -13,7 +13,7 @@ Status: REPAIR-001 through REPAIR-004 are accepted for the tested Ubuntu 24.04 x
 - ma-fork upstream Git blob: b8f61372d97c88b54b97227a5d1d60902726b8e4
 - ma-fork upstream SHA-256 in upstream/SHA256SUMS: 6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e
 
-The correct comparison target is the generated ma-fork header (upstream + patches in order), not the separate top-level miniaudio.h file. The ma-fork build output is generated and is not committed in the repository. The full ordered patch stack (0001-0014) has now been applied in GitHub Actions against the exact immutable upstream SHA. `make size-max`, `make pcm-rb-overflow` and `make pcm-dynamic-channels` passed on Ubuntu 24.04 x86_64/GCC. The PCM RB suite passed 34 checks in both default and `MA_NO_STDINT` configurations; the dynamic-channel suite passed 14 checks in both the default and `MA_MAX_CHANNELS=32` builds. This validates REPAIR-001, REPAIR-002 and REPAIR-003 on that target only; it does not constitute a 32-bit runtime, native Windows/macOS/Android backend tests, hardware testing, the full `make check` matrix, or Engine integration.
+The correct comparison target is the generated ma-fork header (upstream + patches in order), not the separate top-level miniaudio.h file. The ma-fork build output is generated and is not committed in the repository. The full ordered patch stack (0001-0017) has now been applied in GitHub Actions against the exact immutable upstream SHA. `make size-max`, `make pcm-rb-overflow` and `make pcm-dynamic-channels` passed on Ubuntu 24.04 x86_64/GCC. The PCM RB suite passed 34 checks in both default and `MA_NO_STDINT` configurations; the dynamic-channel suite passed 14 checks in both the default and `MA_MAX_CHANNELS=32` builds. This validates REPAIR-001, REPAIR-002 and REPAIR-003 on that target only; it does not constitute a 32-bit runtime, native Windows/macOS/Android backend tests, hardware testing, the full `make check` matrix, or Engine integration.
 
 ## Existing ma-fork patch stack
 
@@ -38,7 +38,7 @@ The correct comparison target is the generated ma-fork header (upstream + patche
 | REPAIR-001 MA_SIZE_MAX portability | Not present in patches 0001-0007; upstream fallback remains 32-bit if SIZE_MAX is unavailable | Ported as patch 0008 on this reconciliation branch. It preserves the 64-bit `size_t` fallback and makes both preprocessor width tests cast-free. Full generated-header `make size-max` passed on 64-bit Ubuntu 24.04/GCC in normal and `MA_NO_STDINT` configurations. |
 | REPAIR-002 PCM ring-buffer frame/byte arithmetic | ACCEPTED as patch 0009 after full-header CI run #22 | `ma_pcm_rb_get_size_in_bytes()` checks BPF/size_t conversion/multiplication; all six frame-based APIs use it. Two generic `ma_rb_commit_*` guards and the missing `ma_rb_seek_write()` offset bound are included to prevent checked oversized byte counts from wrapping or being reduced inside the generic layer. |
 | REPAIR-003 BPF width and dynamic channel counts | ACCEPTED as patch 0010 after full-header CI run #27 | `ma_pcm_rb_init_ex()` computes bytes-per-frame in `ma_uint64` before narrowing and returns `MA_TOO_BIG` when the value cannot fit its `ma_uint32` BPF field. Delay allocation size uses checked `ma_uint64` arithmetic and `MA_SIZE_MAX`; delay sample indexing uses `size_t`. Dynamic APIs intentionally remain uncapped by `MA_MAX_CHANNELS`. |
-| REPAIR-004 widened frame size and PCM range guards | ACCEPTED as patches 0011-0013 for Ubuntu 24.04 x86_64/GCC after full-header runs #31-#33 | Continue CoreAudio, sndio, audio4, OSS, OpenSL and remaining device/cache sizing paths; native runtime validation is still pending. |
+| REPAIR-004 widened frame size and PCM range guards | PARTIALLY IMPLEMENTED as patches 0011-0017; focused/full-header CI checks passed on Ubuntu 24.04 x86_64/GCC | Continue auditing remaining device/cache sizing paths and perform native backend builds/runtime tests. Patch 0017's focused helper test does not compile the MA_ANDROID OpenSL backend. |
 | REPAIR-005 checked heap layouts and Pink Noise alignment | No equivalent identified | Port candidate; retain checked-layout helpers and their dependent changes together. |
 | REPAIR-006 heap-backed lifecycle safety | No same-function overlap found with 0001 | Keep the slot allocator, job queue, object failure-cleanup and custom-resampler teardown changes; 0001 Resource Manager page-job ordering and Engine cleanup are separate layers. |
 | REPAIR-007 DSP numerical parameter validation | No equivalent identified | Port candidate; includes shared finite/range helpers used by REPAIR-018. |
@@ -68,7 +68,7 @@ The correct comparison target is the generated ma-fork header (upstream + patche
 
 ## Immediate next steps
 
-- REPAIR-003 is accepted as patch 0010 after full-header CI run #27 passed. Proceed to REPAIR-004, widened frame sizes and PCM range guards.
+- REPAIR-004 remains open after patches 0011-0017: finish the remaining device/cache/intermediary sizing audit, then validate the platform-specific backend branches with their native SDKs and hardware where available. REPAIR-005 stays deferred until this work is complete.
 - Keep the public `ma_get_bytes_per_frame()` helper out of patch 0010; its consumers require a separate audit before any global width change.
 - Patch 0009 already includes generic `ma_rb_commit_read/write` and `ma_rb_seek_write` bounds required to preserve fixed_v17 behavior. When REPAIR-010 is imported, skip these exact guards and retain its remaining pointer-offset/subbuffer-layout improvements.
 - The 32-bit runtime matrix and native Windows/Apple/Android builds remain future work; the focused test's narrow-size_t branch is present but current CI was x86_64.
@@ -305,7 +305,7 @@ REPAIR-004 is split by responsibility so the public PCM arithmetic and each devi
 - All three full-header runs used Ubuntu 24.04 x86_64/GCC. Sanitizer targets use AddressSanitizer, UndefinedBehaviorSanitizer and float-cast-overflow. ASAN_OPTIONS=detect_leaks=0 is configured; LeakSanitizer coverage is not claimed.
 - Runs #32 and #33 emitted one non-fatal -Wlong-long diagnostic in the C89/pedantic compilation (generated header line 59602 in run #32 and 59713 in run #33). It is tracked separately and does not fail CI; the exact source-level origin remains to be located.
 - No 32-bit runtime, ARM/NEON, native macOS/CoreAudio, iOS, Android/OpenSL, BSD/audio4/OSS, physical audio-device runtime or full Audio Engine integration test was performed.
-- Remaining REPAIR-004 work: CoreAudio AudioBufferList allocation and byte-size fields; sndio; audio(4); OSS fragment/read/write ranges; OpenSL ES per-Enqueue SLuint32 sizes and aggregate buffers; and remaining device cache/intermediary allocations.
+- Remaining REPAIR-004 work: audit the remaining device cache/intermediary allocations and backend-specific size fields; perform native Android NDK/OpenSL compilation and runtime validation, alongside the relevant native OS/device checks. The current OpenSL helper test does not compile the MA_ANDROID backend branch.
 - Decision: patches 0011-0013 are accepted for the tested Ubuntu 24.04 x86_64/GCC build and regression matrix only. This is not completion of all REPAIR-004 backend work, and REPAIR-005 remains deferred until the remaining backend paths are reviewed.
 
 
@@ -380,7 +380,7 @@ Validation limits:
 
 Decision:
 - Patch 0015 is accepted for the CI matrix above only.
-- REPAIR-004 remains open: OSS, OpenSL ES and remaining device cache/intermediary allocations still require review. REPAIR-005 remains deferred.
+- At the time of this patch-0015 entry, OSS and OpenSL ES implementation remained pending; those paths were subsequently addressed in patches 0016 and 0017. Remaining device cache/intermediary sizing and native backend validation still keep REPAIR-004 open. REPAIR-005 remains deferred.
 - Neither `main` nor `upstream/miniaudio.h` was modified.
 
 
@@ -418,8 +418,41 @@ Accordingly, this follow-up:
 Decision:
 - Keep REPAIR-004 open.
 - CI #56 has completed successfully; the generated-header checksum and validation boundary are recorded above.
-- OpenSL ES source audit is now recorded in `ReadmeForUs.txt` (upstream blob `b8f61372d97c88b54b97227a5d1d60902726b8e4`): unguarded single-period and aggregate buffer calculations appear in init/start/callback paths; Enqueue receives `SLuint32`, while local sizes are `size_t`; and the duplex total-frame multiplication can wrap in `ma_uint32` before the BPF multiplication.
-- OpenSL implementation has **not** started. The proposed next repair is a shared checked sizing helper plus MA_NO_DEVICE_IO regression tests, followed by integration into init/start/callbacks. Avoid changing the public `ma_device` layout until necessary.
-- Separately track `sampleRate * 1000` in `ma_SLDataFormat_PCM_init__opensl` as an independent arithmetic audit item.
+- OpenSL ES source audit is recorded in `ReadmeForUs.txt` (upstream blob `b8f61372d97c88b54b97227a5d1d60902726b8e4`): unguarded per-period and aggregate calculations were found in init/start/callback paths, Enqueue accepts `SLuint32`, and duplex total-frame arithmetic could wrap before byte conversion.
+- Patch 0017 now supplies the checked sizing/offset helpers, integrates them into capture/playback init, callbacks and start, and avoids changing the public `ma_device` layout. Its focused helper tests and full patch-stack CI validation are recorded below.
+- The separate `sampleRate * 1000` conversion in `ma_SLDataFormat_PCM_init__opensl` remains an open audit item.
 - Neither main nor upstream/miniaudio.h was modified.
 
+
+
+## REPAIR-004 — patch 0017 (OpenSL ES) — 2026-12-27
+
+Patch:
+- File: `patches/0017-opensl-buffer-size-overflow-guards.patch`
+- Commit: `884c2859d232b8fa7331b39919945d20e39df2de`
+- Focused test: `tests/opensl_size_guards.c` (commit `020369fa15deb9790dd0f002f3959e4402548675`)
+
+Implementation:
+- Added `ma_get_opensl_buffer_sizes()` to validate a nonzero period geometry, ensure each Enqueue period byte count fits `SLuint32`, check the total frame count before narrowing to the `ma_uint32` client-read API, and verify aggregate allocation size against `MA_SIZE_MAX`.
+- Added `ma_get_opensl_buffer_offset()` to check period indices, offset multiplication and full-period containment before pointer arithmetic.
+- Integrated the helpers into capture/playback initialization allocations, callbacks and device start. Duplex startup validates both geometries before starting either side; the checked total frame and byte counts are reused for preload and silence-buffer operations.
+- No public `ma_device` fields or public API layouts were changed.
+- The separate `sampleRate * 1000` conversion in `ma_SLDataFormat_PCM_init__opensl` is not covered by this patch.
+
+Focused tests:
+- `MA_NO_DEVICE_IO`; no OpenSL ES headers or Android runtime are required by this helper test.
+- 12 checks cover normal period/aggregate sizing, per-Enqueue `uint32` overflow, aggregate frame-count overflow, 4 GiB aggregate behavior under 64-bit versus `size_t` bounds, invalid zero/null inputs, valid offsets, invalid indices and truncated buffers.
+- `make opensl-size-guards` is included in `make check` and the full-header workflow. Both the default and `MA_NO_STDINT` configurations passed.
+
+CI evidence:
+- GitHub Actions run #65: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52093793402
+- Tested commit: `1d48424834b3bdd95d23f93875366ca6d73702eb`; completed successfully on 2026-12-27.
+- Log confirms patches 0001–0017 applied in order and the full-header regression completed with `ALL PASSED`.
+- `OPENSL_SIZE_GUARD_RESULT=PASS checks=12` in both default and `MA_NO_STDINT` configurations.
+- Generated header SHA-256: `d4caa17b6234a10a2032c8ba7f3fbbb69ff946057a4c0e33ed4dfb5d1fc4a91a`.
+- A non-fatal `-Wlong-long` warning was emitted at generated `miniaudio.h:60365:27`; it did not fail the run and remains visible for follow-up review.
+
+Acceptance boundary:
+- Patch 0017 is accepted for the Ubuntu 24.04 x86_64/GCC full-header CI and the focused `MA_NO_DEVICE_IO` helper tests only.
+- This CI does not compile the `MA_ANDROID` OpenSL backend branch because Android NDK/SLES headers are not present. No Android-native build, physical device test, 32-bit runtime, or native OpenSL enqueue/callback execution was performed.
+- REPAIR-004 remains open for remaining device/cache/intermediary sizing paths and native platform/backend validation. Keep REPAIR-005 deferred until that work is complete.

@@ -10,12 +10,15 @@ New functionality lives in `ext/` and only uses miniaudio's public API, so it su
     make pcm-dynamic-channels     # wide BPF arithmetic and dynamic channel-count regression
     make pcm-bpf-range            # widened BPF and checked PCM frame-range regression
     make backend-size-guards      # PulseAudio/JACK allocation-size regression
+    make audio4-size-guards       # NetBSD/OpenBSD audio(4) size regression
+    make oss-size-guards          # OSS fragment and I/O size regression
+    make opensl-size-guards       # OpenSL per-period and aggregate size regression
     make rt-audit                  # Linux/glibc only
     tools/update-upstream.sh <tag> # per patch: APPLIES / ALREADY UPSTREAM (delete it) / CONFLICT (rebase by hand)
 
 ## Library patches
 
-Patch 0008 adds make size-max, patch 0009 adds make pcm-rb-overflow, patch 0010 adds make pcm-dynamic-channels, and patches 0011-0016 add widened BPF/frame-range and device-backend size guards; these focused targets are included in make check. Full-header CI passed for patches 0008-0010 in runs #10, #22 and #27, patch 0012 in run #32, patch 0013 in run #33 and patch 0014 in run #36. All reported runs used Ubuntu 24.04 x86_64/GCC. MinGW is a compile-only Windows check, not a Windows runtime test.
+Patch 0008 adds make size-max, patch 0009 adds make pcm-rb-overflow, patch 0010 adds make pcm-dynamic-channels, and patches 0011-0017 add widened BPF/frame-range and device-backend size guards; these focused targets are included in make check. Full-header CI run #65 passed on Ubuntu 24.04 x86_64/GCC with the ordered patch stack 0001-0017. MinGW is a compile-only Windows check, not a Windows runtime test.
 | # | What | Evidence | Verified on |
 |---|------|----------|-------------|
 | 0001 | Upstream `dev` fixes not in 0.11.26: WASAPI reroute/leak/NULL-client fixes, AAudio performance profile kept on reroute, resource-manager job-order races, decoder VFS handle leak, engine init leak, seek resampler reset, dr_wav/dr_flac/dr_mp3 hardening, JACK error silencing | read from the upstream diff | Linux build and tests; **compiles for Windows (MinGW, not executed)**. The WASAPI/AAudio/JACK logic itself is untested. |
@@ -34,6 +37,7 @@ Patch 0008 adds make size-max, patch 0009 adds make pcm-rb-overflow, patch 0010 
 | 0014 | Check CoreAudio variable-length AudioBufferList descriptor/data layout and UInt32 per-buffer byte limits; use checked PCM byte ranges for sndio read/write and retain the size_t result type | tests/backend_layout_size_guards.c; make backend-layout-size-guards exercises the actual layout helper in interleaved/planar, overflow and invalid-argument cases | Ubuntu 24.04 x86_64/GCC: full-header run #36 passed; 8 checks in default and 8 with MA_NO_STDINT. No native CoreAudio SDK/device or BSD sndio runtime was run; sndio short-I/O semantics remain unchanged and need separate review. |
 | 0015 | Guard audio(4) NetBSD/OpenBSD period-size calculations and POSIX read/write byte ranges; use ssize_t/SSIZE_MAX and wide byte-to-frame conversion | tests/audio4_size_guards.c; make audio4-size-guards validates size bounds, transactional failures and s16 stereo frame counts | Ubuntu 24.04 x86_64/GCC: full-header CI run #43 passed; 10 checks in default and 10 with MA_NO_STDINT. No native BSD audio(4) headers/device runtime; MinGW is compile-only. |
 | 0016 | Check OSS fragment request bounds, issue SETFRAGMENT immediately after open, query actual buffer geometry, and guard ssize_t read/write byte ranges | tests/oss_size_guards.c; make oss-size-guards (15 focused checks) | Full-header CI run #56 passed on Ubuntu 24.04 x86_64/GCC; 15 checks passed in default and MA_NO_STDINT. Test is MA_NO_DEVICE_IO; no native OSS device/runtime. |
+| 0017 | OpenSL ES: check each Simple Buffer Queue period against the Enqueue `SLuint32` limit; validate aggregate frame/byte counts and period offsets; integrate guards into capture/playback init, callbacks and start without changing public device layout | `tests/opensl_size_guards.c`; `make opensl-size-guards` runs 12 focused checks in default and `MA_NO_STDINT` configurations; included in `make check` | Ubuntu 24.04 x86_64/GCC: full-header run #65 passed; `OPENSL_SIZE_GUARD_RESULT=PASS checks=12` in both configurations. Uses `MA_NO_DEVICE_IO`; does not compile the `MA_ANDROID` backend or constitute Android NDK/device runtime validation. |
 
 ## Extensions (`ext/`, additive)
 | File | Provides | Verified |
