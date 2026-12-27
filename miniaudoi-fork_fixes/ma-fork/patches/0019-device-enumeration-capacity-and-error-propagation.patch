@@ -1,0 +1,160 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -44845,27 +44845,104 @@
+ }
+ 
+ 
++typedef struct
++{
++    ma_result result;
++} ma_context_get_devices__enum_data;
++
++static ma_result ma_context_get_devices__get_new_buffer_capacity(ma_uint64 totalDeviceInfoCount, ma_uint32 currentCapacity, ma_uint32* pNewCapacity, size_t* pNewSizeInBytes)
++{
++    ma_uint64 maxDeviceInfoCount;
++    ma_uint64 newCapacity;
++    size_t newSizeInBytes;
++    ma_result result;
++
++    if (pNewCapacity == NULL || pNewSizeInBytes == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    /* The public counts and the capacity field are ma_uint32, so one more entry must fit in that range. */
++    maxDeviceInfoCount = (ma_uint64)((ma_uint32)-1);
++    if (totalDeviceInfoCount >= maxDeviceInfoCount) {
++        return MA_TOO_BIG;
++    }
++
++    /* Preserve the original two-entry growth policy, but widen before adding and ensure the new capacity fits the current count. */
++    newCapacity = (ma_uint64)currentCapacity + 2;
++    if (newCapacity <= totalDeviceInfoCount) {
++        newCapacity = totalDeviceInfoCount + 1;
++    }
++    if (newCapacity > maxDeviceInfoCount) {
++        newCapacity = maxDeviceInfoCount;
++    }
++    if (newCapacity <= totalDeviceInfoCount) {
++        return MA_TOO_BIG;
++    }
++
++    result = ma_get_array_size_in_bytes(newCapacity, sizeof(ma_device_info), &newSizeInBytes);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    *pNewCapacity = (ma_uint32)newCapacity;
++    *pNewSizeInBytes = newSizeInBytes;
++    return MA_SUCCESS;
++}
++
+ static ma_bool32 ma_context_get_devices__enum_callback(ma_context* pContext, ma_device_type deviceType, const ma_device_info* pInfo, void* pUserData)
+ {
++    ma_context_get_devices__enum_data* pEnumData;
++    ma_uint64 totalDeviceInfoCount;
++    ma_uint64 maxDeviceInfoCount;
++
+     /*
+     We need to insert the device info into our main internal buffer. Where it goes depends on the device type. If it's a capture device
+     it's just appended to the end. If it's a playback device it's inserted just before the first capture device.
+     */
+ 
+-    /*
+-    First make sure we have room. Since the number of devices we add to the list is usually relatively small I've decided to use a
+-    simple fixed size increment for buffer expansion.
+-    */
+-    const ma_uint32 bufferExpansionCount = 2;
+-    const ma_uint32 totalDeviceInfoCount = pContext->playbackDeviceInfoCount + pContext->captureDeviceInfoCount;
++    pEnumData = (ma_context_get_devices__enum_data*)pUserData;
++    if (pEnumData == NULL) {
++        return MA_FALSE;
++    }
++    if (pEnumData->result != MA_SUCCESS) {
++        return MA_FALSE;   /* Preserve the first internal failure if a backend calls us again after being asked to stop. */
++    }
++    if (pContext == NULL || pInfo == NULL || (deviceType != ma_device_type_playback && deviceType != ma_device_type_capture)) {
++        pEnumData->result = MA_INVALID_ARGS;
++        return MA_FALSE;
++    }
++
++    maxDeviceInfoCount = (ma_uint64)((ma_uint32)-1);
++    totalDeviceInfoCount = (ma_uint64)pContext->playbackDeviceInfoCount + (ma_uint64)pContext->captureDeviceInfoCount;
++
++    /* The next insertion would make the combined count unrepresentable in the public ma_uint32 count model. */
++    if (totalDeviceInfoCount >= maxDeviceInfoCount) {
++        pEnumData->result = MA_TOO_BIG;
++        return MA_FALSE;
++    }
++    if ((deviceType == ma_device_type_playback && pContext->playbackDeviceInfoCount >= (ma_uint32)-1) ||
++        (deviceType == ma_device_type_capture && pContext->captureDeviceInfoCount >= (ma_uint32)-1)) {
++        pEnumData->result = MA_TOO_BIG;
++        return MA_FALSE;
++    }
+ 
+     if (totalDeviceInfoCount >= pContext->deviceInfoCapacity) {
+-        ma_uint32 newCapacity = pContext->deviceInfoCapacity + bufferExpansionCount;
+-        ma_device_info* pNewInfos = (ma_device_info*)ma_realloc(pContext->pDeviceInfos, sizeof(*pContext->pDeviceInfos)*newCapacity, &pContext->allocationCallbacks);
++        ma_uint32 newCapacity;
++        size_t newSizeInBytes;
++        ma_device_info* pNewInfos;
++
++        pEnumData->result = ma_context_get_devices__get_new_buffer_capacity(totalDeviceInfoCount, pContext->deviceInfoCapacity, &newCapacity, &newSizeInBytes);
++        if (pEnumData->result != MA_SUCCESS) {
++            return MA_FALSE;
++        }
++
++        pNewInfos = (ma_device_info*)ma_realloc(pContext->pDeviceInfos, newSizeInBytes, &pContext->allocationCallbacks);
+         if (pNewInfos == NULL) {
+-            return MA_FALSE;   /* Out of memory. */
++            pEnumData->result = MA_OUT_OF_MEMORY;
++            return MA_FALSE;
+         }
+ 
++        /* Commit the new allocation only after realloc succeeds. */
+         pContext->pDeviceInfos = pNewInfos;
+         pContext->deviceInfoCapacity = newCapacity;
+     }
+@@ -44876,7 +44953,7 @@
+         /* The first thing to do is move all of the capture devices down a slot. */
+         ma_uint32 iFirstCaptureDevice = pContext->playbackDeviceInfoCount;
+         size_t iCaptureDevice;
+-        for (iCaptureDevice = totalDeviceInfoCount; iCaptureDevice > iFirstCaptureDevice; --iCaptureDevice) {
++        for (iCaptureDevice = (size_t)totalDeviceInfoCount; iCaptureDevice > (size_t)iFirstCaptureDevice; --iCaptureDevice) {
+             pContext->pDeviceInfos[iCaptureDevice] = pContext->pDeviceInfos[iCaptureDevice-1];
+         }
+ 
+@@ -44885,17 +44962,17 @@
+         pContext->playbackDeviceInfoCount += 1;
+     } else {
+         /* Capture. Insert at the end. */
+-        pContext->pDeviceInfos[totalDeviceInfoCount] = *pInfo;
++        pContext->pDeviceInfos[(size_t)totalDeviceInfoCount] = *pInfo;
+         pContext->captureDeviceInfoCount += 1;
+     }
+ 
+-    (void)pUserData;
+     return MA_TRUE;
+ }
+ 
+ MA_API ma_result ma_context_get_devices(ma_context* pContext, ma_device_info** ppPlaybackDeviceInfos, ma_uint32* pPlaybackDeviceCount, ma_device_info** ppCaptureDeviceInfos, ma_uint32* pCaptureDeviceCount)
+ {
+     ma_result result;
++    ma_context_get_devices__enum_data enumData;
+ 
+     /* Safety. */
+     if (ppPlaybackDeviceInfos != NULL) *ppPlaybackDeviceInfos = NULL;
+@@ -44919,7 +44996,13 @@
+         pContext->captureDeviceInfoCount = 0;
+ 
+         /* Now enumerate over available devices. */
+-        result = pContext->callbacks.onContextEnumerateDevices(pContext, ma_context_get_devices__enum_callback, NULL);
++        enumData.result = MA_SUCCESS;
++        result = pContext->callbacks.onContextEnumerateDevices(pContext, ma_context_get_devices__enum_callback, &enumData);
++        if (enumData.result != MA_SUCCESS) {
++            /* A backend may return MA_SUCCESS after the callback asks it to stop, so preserve internal allocation/size failures. */
++            result = enumData.result;
++        }
++
+         if (result == MA_SUCCESS) {
+             /* Playback devices. */
+             if (ppPlaybackDeviceInfos != NULL) {
