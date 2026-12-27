@@ -16596,7 +16596,7 @@ Status resolution:
 
 Patch-context verification:
 - Patch 0018 has ten hunks. All ten succeeded in CI without fuzz or offset adjustment.
-- The workflow log contains two fuzz notices elsewhere in the complete patch stack; they refer to earlier patches 0006/000? and 0016-era hunks, not to patch 0018. Do not describe the entire patch stack as fuzz-free.
+- The complete workflow log contains two fuzz notices on hunks applied before patch 0018. The patch-application log does not identify the source patch filenames beside those notices, so their exact patch numbers are intentionally left unattributed. They are outside the final 0018 application block. Do not describe the entire patch stack as fuzz-free.
 - Generated header SHA-256: b5c652c1ec028f10ad37a406d017fa432a7880b4fd96ab5f1d2451169e8cc735.
 
 Validation results:
