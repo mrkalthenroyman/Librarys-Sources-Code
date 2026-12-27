@@ -418,6 +418,8 @@ Accordingly, this follow-up:
 Decision:
 - Keep REPAIR-004 open.
 - CI #56 has completed successfully; the generated-header checksum and validation boundary are recorded above.
-- Next source review: OpenSL ES buffer sizes and Android Simple Buffer Queue's SLuint32 Enqueue byte-count boundary, followed by remaining device cache/intermediary sizing paths.
+- OpenSL ES source audit is now recorded in `ReadmeForUs.txt` (upstream blob `b8f61372d97c88b54b97227a5d1d60902726b8e4`): unguarded single-period and aggregate buffer calculations appear in init/start/callback paths; Enqueue receives `SLuint32`, while local sizes are `size_t`; and the duplex total-frame multiplication can wrap in `ma_uint32` before the BPF multiplication.
+- OpenSL implementation has **not** started. The proposed next repair is a shared checked sizing helper plus MA_NO_DEVICE_IO regression tests, followed by integration into init/start/callbacks. Avoid changing the public `ma_device` layout until necessary.
+- Separately track `sampleRate * 1000` in `ma_SLDataFormat_PCM_init__opensl` as an independent arithmetic audit item.
 - Neither main nor upstream/miniaudio.h was modified.
 
