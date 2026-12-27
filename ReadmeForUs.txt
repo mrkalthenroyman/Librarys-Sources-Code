@@ -16959,3 +16959,27 @@ The focused regression was extended after the initial local run to cover a secon
 ======================================================================
 END OF PATCH 0020 TEST MATRIX ADDENDUM
 ======================================================================
+
+======================================================================
+PATCH 0020 CI FAILURE ANALYSIS AND HUNK-COUNT CORRECTION
+======================================================================
+
+First full-stack CI attempt for the 0020 branch failed during patch parsing, before compilation or the new regression test:
+- Run #52126468141, job 161183093348.
+- Upstream SHA verification passed.
+- Patches 0001-0019 applied. The job log confirmed patch 0019's four hunks succeeded at 44845, 44953, 44962 and 44996.
+- Patch 0020 was rejected with: patch: malformed patch at line 102: closing comment context.
+- Root cause was the first hunk's declared old-line count. Restoring the two missing trailing context lines (closing comment and ma_log_level_to_string declaration) corrected the source context but the hunk header still declared only six old lines. The final hunk contains eight old/context lines and 100 new lines.
+- Corrected header: @@ -6460,8 +6460,100 @@.
+- A programmatic recount of the uploaded patch now reports exactly old=8 and new=100 for hunk one; the following hunk header is parsed after those counts. No source-code change beyond patch formatting/count correction was made in this CI repair.
+- Repaired patch file blob: c229ef4eeca1d2f50a5c026487ba120b6fe2d8a0.
+- Corrective commit: 35429230019f45bd70eeec806898ce76cb76b8b5.
+
+Status:
+- The failing CI run is not a code/test failure; the patch was syntactically malformed and no compilation/regression target was reached.
+- The corrected patch must be verified by a fresh full-stack GitHub Actions run. Do not accept 0020 until the new run passes, all six 0020 hunks apply cleanly, no 0020 fuzz/reject is reported, and both 29-check test configurations pass.
+- Native macOS CoreAudio SDK/device validation remains separate and is still not performed.
+
+======================================================================
+END OF PATCH 0020 CI FAILURE ANALYSIS
+======================================================================
