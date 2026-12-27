@@ -16863,3 +16863,42 @@ Decision:
 ======================================================================
 END OF COREAUDIO DEFAULT-DEVICE TRACKING CAPACITY / OWNERSHIP AUDIT
 ======================================================================
+
+
+======================================================================
+COREAUDIO TRACKING AUDIT — FAILURE CLEANUP / ALLOCATOR POLICY FOLLOW-UP
+======================================================================
+
+Additional control-flow verification:
+- In the shared device initialization path, pContext->callbacks.onDeviceInit() is invoked at source line 43954.
+- If it returns an error, the caller only uninitializes startEvent, wakeupEvent and startStopLock, then returns the error at source lines 43955-43959. It does not call the backend's onDeviceUninit callback in this failure branch.
+- Therefore, simply changing either ignored ma_device__track__coreaudio() result into an immediate return would risk leaking already-created CoreAudio AudioUnits / AudioBufferList allocations.
+- The capture registration call occurs after the capture AudioUnit and AudioBufferList have been stored in pDevice (source line 36463). The playback registration call occurs after the playback AudioUnit is stored and, for duplex, after the capture side may already exist (source line 36527).
+- Any chosen fatal error propagation must perform backend-local rollback of every initialized side before returning. The existing ma_device_uninit__coreaudio() cleanup routine is a candidate because it disposes the stored AudioUnits and frees the AudioBufferList; verify its partial-init assumptions and state assertions in the implementation/test review. Do not rely on the generic onDeviceUninit callback being called automatically.
+
+Allocator policy recommendation for patch 0020:
+- The tracking array is a single process-global object, not owned by one ma_context. Use a process-wide allocator policy for this one static array, independent of whichever device happens to trigger growth or last removal.
+- ma_malloc()/ma_realloc()/ma_free() use the library default allocation path when their allocation-callback argument is NULL (source lines 59203-59250). The default path consistently routes to MA_MALLOC / MA_REALLOC / MA_FREE.
+- Preferred minimal design: allocate, grow and free g_ppTrackedDevices_CoreAudio with a NULL allocation-callback argument, so every operation uses the same library-wide allocator implementation. Document that this process-global bookkeeping allocation intentionally does not use per-context custom callbacks.
+- Alternative: replace the contiguous array with per-device nodes allocated and freed using each owning device's context callbacks. This is a larger design change and changes traversal/compaction behavior.
+- Do not store the first device's context allocationCallbacks in a global static as a shortcut: its pUserData lifetime is not guaranteed after that context is uninitialized while other CoreAudio contexts/devices remain active.
+
+Registration failure policy recommendation:
+- Prefer treating default-device tracking allocation failure as a failed default-device initialization, because silent continuation leaves automatic default-device switching unavailable.
+- To do this safely, the CoreAudio backend init function must roll back the initialized capture/playback units and AudioBufferList itself before returning the tracking error; generic initialization does not call onDeviceUninit after onDeviceInit failure.
+- Preserve the no-duplicate-tracking rule for duplex default/default. Ensure a failure in capture registration or playback registration cannot leave a stale pointer in the global list or a partially initialized AudioUnit.
+- If implementation review determines tracking is intentionally best-effort instead, it must log a clear warning and document the degraded routing behavior. Do not silently ignore MA_OUT_OF_MEMORY.
+
+Test-plan refinement:
+- Add a regression for two contexts with distinct custom allocation callback states. The process-global tracking allocation must not be reallocated or freed through either per-context custom allocator under the selected default-global policy.
+- Inject global tracking allocation failure. Verify no new tracked pointer/count/capacity is committed and the corresponding CoreAudio init rollback disposes all initialized resources.
+- The pure capacity helper can run on Linux in default and MA_NO_STDINT configurations. The actual CoreAudio-specific call sites, allocator policy and AudioUnit rollback require a native Apple SDK compile and macOS runtime validation; do not overstate Linux helper tests.
+
+Decision:
+- Keep these findings and design constraints attached to the CoreAudio audit. Patch 0020 is not implemented yet.
+- The CI #71 success and patch-0019 acceptance recorded in the previous audit section remain valid.
+- REPAIR-004 remains OPEN; REPAIR-005 remains DEFERRED.
+
+======================================================================
+END OF COREAUDIO TRACKING AUDIT — FAILURE CLEANUP / ALLOCATOR POLICY FOLLOW-UP
+======================================================================
