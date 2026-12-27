@@ -16580,3 +16580,49 @@ Validation boundary:
 - Emscripten Worklet/ScriptProcessor branches are not compiled by this Ubuntu workflow; Emscripten/browser build and runtime validation remain pending.
 - No 32-bit runtime, native CoreAudio/Android OpenSL device run, BSD native audio(4)/OSS device test, macOS device test or ARM runtime is implied by these results.
 - Keep REPAIR-004 open; keep REPAIR-005 deferred.
+
+
+======================================================================
+DEVICE CACHE / INTERMEDIARY BUFFER — CI #69 CLEAN PATCH ACCEPTANCE — 2026-12-27
+======================================================================
+
+Status resolution:
+- This section supersedes the earlier pending-status note above that said CI #69 was still in progress.
+- CI #69 completed successfully on 2026-12-27.
+- Workflow: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52101833946
+- Tested commit: f32dcb44267a09ea6094ec25dc20df2fb8cb3fbb (clean-context revision of patch 0018).
+- Job: size-max-full-header, completed / success.
+- Immutable upstream verification passed; ordered patches 0001–0018 applied; full-header workflow completed.
+
+Patch-context verification:
+- Patch 0018 has ten hunks. All ten succeeded in CI without fuzz or offset adjustment.
+- The workflow log contains two fuzz notices elsewhere in the complete patch stack; they refer to earlier patches 0006/000? and 0016-era hunks, not to patch 0018. Do not describe the entire patch stack as fuzz-free.
+- Generated header SHA-256: b5c652c1ec028f10ad37a406d017fa432a7880b4fd96ab5f1d2451169e8cc735.
+
+Validation results:
+- C89 / C11 / C++17 compile checks passed. The C89 step emitted the known non-fatal -Wlong-long warning at generated miniaudio.h:60448 for 0x7FFFFFFFULL in ma_pcm_rb_pointer_distance().
+- Smoke test: ALL PASSED.
+- MinGW x86_64 Windows compile-only checks passed; no Windows runtime was performed.
+- size-max passed in default and MA_NO_STDINT configurations.
+- PCM RB: 34 checks passed in default and MA_NO_STDINT.
+- Dynamic channels: 14 checks passed in default and MA_MAX_CHANNELS=32.
+- PCM BPF/frame-range variants passed.
+- Backend size guards passed; backend layout: 8 checks in default and MA_NO_STDINT.
+- audio4: 10 checks in default and MA_NO_STDINT.
+- OSS: 15 checks in default and MA_NO_STDINT.
+- OpenSL ES: 12 checks in default and MA_NO_STDINT.
+- Device cache/intermediary: DEVICE_CACHE_SIZE_GUARD_RESULT=PASS checks=10 in default and MA_NO_STDINT.
+
+Decision:
+- Patch 0018 is ACCEPTED for the Ubuntu 24.04 x86_64/GCC full-header CI and the focused helper-test matrix above only.
+- The focused device-cache test uses MA_NO_DEVICE_IO; it does not exercise live callbacks or physical devices.
+- Linux CI compiles the ALSA branch but does not open an ALSA device.
+- Emscripten/WebAudio Worklet and ScriptProcessor branches are not compiled by this workflow; browser validation remains pending.
+- No 32-bit runtime, native Apple/Android/BSD backend runtime, ARM/NEON or physical audio-device testing is claimed.
+- REPAIR-004 remains OPEN: continue with the remaining allocation candidates (device enumeration growth, CoreAudio tracked-device growth, Resource Manager page buffers, Node Graph processing cache, Engine per-sound processing cache, Decoder full-decode growth) and separately audit the OpenSL sampleRate * 1000 conversion.
+- REPAIR-005 remains DEFERRED.
+- The immutable upstream/miniaudio.h and main branch remain untouched.
+
+======================================================================
+END OF DEVICE CACHE / INTERMEDIARY BUFFER — CI #69 CLEAN PATCH ACCEPTANCE
+======================================================================
