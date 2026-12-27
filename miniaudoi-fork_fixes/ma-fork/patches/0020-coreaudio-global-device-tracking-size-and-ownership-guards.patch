@@ -1,0 +1,190 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -6460,6 +6460,100 @@
+ }
+ 
+ /*
++Calculates a safe growth capacity for the process-global Core Audio default-device tracking array.
++This helper is deliberately platform-independent so its arithmetic can be regression-tested without
++Apple SDK headers. The tracked count and capacity are ma_uint32, while the allocation byte count is
++validated against size_t before the caller changes any global state.
++*/
++static MA_INLINE ma_result ma_device__coreaudio_get_new_tracked_device_capacity(
++    ma_uint32 trackedDeviceCount,
++    ma_uint32 trackedDeviceCap,
++    size_t elementSize,
++    ma_uint32* pNewCapacity,
++    size_t* pNewSizeInBytes)
++{
++    ma_uint64 maxTrackedDeviceCount;
++    ma_uint64 newCapacity;
++    size_t newSizeInBytes;
++    ma_result result;
++
++    if (pNewCapacity == NULL || pNewSizeInBytes == NULL || elementSize == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    maxTrackedDeviceCount = (ma_uint64)((ma_uint32)-1);
++    if ((ma_uint64)trackedDeviceCount >= maxTrackedDeviceCount) {
++        return MA_TOO_BIG;
++    }
++
++    /* Widen before doubling. A capacity of 2^31 or greater must not wrap to zero. */
++    newCapacity = (ma_uint64)trackedDeviceCap * 2;
++    if (newCapacity == 0) {
++        newCapacity = 1;
++    }
++    if (newCapacity <= (ma_uint64)trackedDeviceCount) {
++        newCapacity = (ma_uint64)trackedDeviceCount + 1;
++    }
++    if (newCapacity > maxTrackedDeviceCount) {
++        newCapacity = maxTrackedDeviceCount;
++    }
++    if (newCapacity <= (ma_uint64)trackedDeviceCount) {
++        return MA_TOO_BIG;
++    }
++
++    result = ma_get_array_size_in_bytes(newCapacity, elementSize, &newSizeInBytes);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    *pNewCapacity = (ma_uint32)newCapacity;
++    *pNewSizeInBytes = newSizeInBytes;
++    return MA_SUCCESS;
++}
++
++/*
++Reserves space for one more process-global Core Audio tracking entry.
++The array always uses the library-default allocator because it is shared across contexts.
++On failure, the caller's pointer and capacity remain unchanged.
++*/
++static MA_INLINE ma_result ma_device__coreaudio_reserve_tracked_device_array(
++    ma_device*** ppTrackedDevices,
++    ma_uint32* pTrackedDeviceCap,
++    ma_uint32 trackedDeviceCount,
++    size_t elementSize)
++{
++    ma_uint32 newCapacity;
++    size_t newSizeInBytes;
++    ma_device** ppNewDevices;
++    ma_result result;
++
++    if (ppTrackedDevices == NULL || pTrackedDeviceCap == NULL || elementSize == 0) {
++        return MA_INVALID_ARGS;
++    }
++    if (trackedDeviceCount == (ma_uint32)-1) {
++        return MA_TOO_BIG;
++    }
++    if (*pTrackedDeviceCap > trackedDeviceCount) {
++        return MA_SUCCESS;
++    }
++
++    result = ma_device__coreaudio_get_new_tracked_device_capacity(
++        trackedDeviceCount, *pTrackedDeviceCap, elementSize, &newCapacity, &newSizeInBytes);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    ppNewDevices = (ma_device**)ma_realloc(*ppTrackedDevices, newSizeInBytes, NULL);
++    if (ppNewDevices == NULL) {
++        return MA_OUT_OF_MEMORY;
++    }
++
++    *ppTrackedDevices = ppNewDevices;
++    *pTrackedDeviceCap = newCapacity;
++    return MA_SUCCESS;
++}
+ 
+ /*
+ Converts a log level to a string.
+@@ -36457,28 +36551,21 @@
+ 
+ static ma_result ma_device__track__coreaudio(ma_device* pDevice)
+ {
++    ma_result result;
++
+     MA_ASSERT(pDevice != NULL);
+ 
+     ma_mutex_lock(&g_DeviceTrackingMutex_CoreAudio);
+     {
+-        /* Allocate memory if required. */
+-        if (g_TrackedDeviceCap_CoreAudio <= g_TrackedDeviceCount_CoreAudio) {
+-            ma_uint32 newCap;
+-            ma_device** ppNewDevices;
+-
+-            newCap = g_TrackedDeviceCap_CoreAudio * 2;
+-            if (newCap == 0) {
+-                newCap = 1;
+-            }
+-
+-            ppNewDevices = (ma_device**)ma_realloc(g_ppTrackedDevices_CoreAudio, sizeof(*g_ppTrackedDevices_CoreAudio)*newCap, &pDevice->pContext->allocationCallbacks);
+-            if (ppNewDevices == NULL) {
+-                ma_mutex_unlock(&g_DeviceTrackingMutex_CoreAudio);
+-                return MA_OUT_OF_MEMORY;
+-            }
+-
+-            g_ppTrackedDevices_CoreAudio = ppNewDevices;
+-            g_TrackedDeviceCap_CoreAudio = newCap;
++        /* Reserve the process-global array with a stable allocator and transactional pointer/capacity updates. */
++        result = ma_device__coreaudio_reserve_tracked_device_array(
++            &g_ppTrackedDevices_CoreAudio,
++            &g_TrackedDeviceCap_CoreAudio,
++            g_TrackedDeviceCount_CoreAudio,
++            sizeof(*g_ppTrackedDevices_CoreAudio));
++        if (result != MA_SUCCESS) {
++            ma_mutex_unlock(&g_DeviceTrackingMutex_CoreAudio);
++            return result;
+         }
+ 
+         g_ppTrackedDevices_CoreAudio[g_TrackedDeviceCount_CoreAudio] = pDevice;
+@@ -36508,7 +36595,8 @@
+ 
+                 /* If there's nothing else in the list we need to free memory. */
+                 if (g_TrackedDeviceCount_CoreAudio == 0) {
+-                    ma_free(g_ppTrackedDevices_CoreAudio, &pDevice->pContext->allocationCallbacks);
++                    /* Pair with the process-global allocator used by ma_device__track__coreaudio(). */
++                    ma_free(g_ppTrackedDevices_CoreAudio, NULL);
+                     g_ppTrackedDevices_CoreAudio = NULL;
+                     g_TrackedDeviceCap_CoreAudio = 0;
+                 }
+@@ -37269,7 +37357,11 @@
+         switch the device in the background.
+         */
+         if (pConfig->capture.pDeviceID == NULL) {
+-            ma_device__track__coreaudio(pDevice);
++            result = ma_device__track__coreaudio(pDevice);
++            if (result != MA_SUCCESS) {
++                ma_device_uninit__coreaudio(pDevice);
++                return result;
++            }
+         }
+     #endif
+     }
+@@ -37300,10 +37392,8 @@
+         result = ma_device_init_internal__coreaudio(pDevice->pContext, ma_device_type_playback, pDescriptorPlayback->pDeviceID, &data, (void*)pDevice);
+         if (result != MA_SUCCESS) {
+             if (pConfig->deviceType == ma_device_type_duplex) {
+-                ((ma_AudioComponentInstanceDispose_proc)pDevice->pContext->coreaudio.AudioComponentInstanceDispose)((AudioUnit)pDevice->coreaudio.audioUnitCapture);
+-                if (pDevice->coreaudio.pAudioBufferList) {
+-                    ma_free(pDevice->coreaudio.pAudioBufferList, &pDevice->pContext->allocationCallbacks);
+-                }
++                /* Also remove a default capture device that may already be in the process-global tracking list. */
++                ma_device_uninit__coreaudio(pDevice);
+             }
+             return result;
+         }
+@@ -37333,7 +37423,11 @@
+         switch the device to the background.
+         */
+         if (pDescriptorPlayback->pDeviceID == NULL && (pConfig->deviceType != ma_device_type_duplex || pDescriptorCapture->pDeviceID != NULL)) {
+-            ma_device__track__coreaudio(pDevice);
++            result = ma_device__track__coreaudio(pDevice);
++            if (result != MA_SUCCESS) {
++                ma_device_uninit__coreaudio(pDevice);
++                return result;
++            }
+         }
+     #endif
+     }
