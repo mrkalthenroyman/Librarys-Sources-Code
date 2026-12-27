@@ -185,6 +185,11 @@ static int test_reservation_failure_is_transactional(void)
     if (result != MA_SUCCESS || pTrackedDevices == NULL || trackedDeviceCap != 1) return 41;
     pOriginalDevices = pTrackedDevices;
 
+    /* A byte-count overflow must be rejected before realloc and leave the live state untouched. */
+    reallocCount = g_GlobalReallocCount;
+    result = ma_device__coreaudio_reserve_tracked_device_array(&pTrackedDevices, &trackedDeviceCap, 1, MA_SIZE_MAX);
+    if (result != MA_TOO_BIG || pTrackedDevices != pOriginalDevices || trackedDeviceCap != 1 || g_GlobalReallocCount != reallocCount) return 47;
+
     /* Failed growth must preserve the live allocation and its old capacity. */
     g_FailNextGlobalRealloc = 1;
     result = ma_device__coreaudio_reserve_tracked_device_array(&pTrackedDevices, &trackedDeviceCap, 1, sizeof(void*));
@@ -270,6 +275,6 @@ int main(void)
     result = test_global_allocator_is_context_independent();
     if (result != 0) return result;
 
-    puts("COREAUDIO_TRACKING_SIZE_GUARDS_RESULT=PASS checks=28");
+    puts("COREAUDIO_TRACKING_SIZE_GUARDS_RESULT=PASS checks=29");
     return 0;
 }
