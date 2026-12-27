@@ -407,12 +407,17 @@ Accordingly, this follow-up:
 - The focused OSS test uses MA_NO_DEVICE_IO and exercises the fragment-request arithmetic and shared PCM byte/frame helpers. It does not open OSS or exercise a native device.
 - The test covers a 2^30-byte fragment request, rejection of a one-fragment request, and rejection when the nearest power-of-two would exceed the signed request bound.
 - Previous run #52 passed before these follow-up changes; it is not evidence for the corrected patch.
-- Full-header CI run #56 targets commit `2c5270372c9a64faa88d24fb02d078e0cece72ef`. At the time of this entry it is still in progress. Patch 0016 is therefore **PENDING CI**, not accepted yet.
+- Full-header CI run #56 completed successfully on 2026-12-27 for commit `2c5270372c9a64faa88d24fb02d078e0cece72ef`.
+- The immutable upstream snapshot was verified and patches 0001–0016 applied in order. C89/C11/C++17 warnings, smoke (`ALL PASSED`), MinGW compile-only, size-max, PCM, backend, audio4 and OSS regression targets passed.
+- `OSS_SIZE_GUARD_RESULT=PASS checks=15` in both the default and `MA_NO_STDINT` configurations.
+- Generated header SHA-256: `e24b475152308dc58d4c679fa46770a419844c93516be6a204ef4063950a0695`.
+- One non-fatal C89 `-Wlong-long` diagnostic remains in `ma_pcm_rb_pointer_distance()` (generated header line 60119); it is tracked separately and does not fail the run.
+- Decision: patch 0016 is **ACCEPTED for the Ubuntu 24.04 x86_64/GCC full-header CI matrix only**. The focused OSS test uses `MA_NO_DEVICE_IO`; this does not constitute a native BSD build, 32-bit runtime, or physical OSS device test.
 - Even after a passing run, acceptance is limited to the Ubuntu 24.04 x86_64/GCC full-header and focused regression matrix. No BSD native headers/device, 32-bit runtime, or physical OSS device is covered.
 
 Decision:
 - Keep REPAIR-004 open.
-- After run #56 is complete, update this record with its actual conclusion and generated-header checksum.
+- CI #56 has completed successfully; the generated-header checksum and validation boundary are recorded above.
 - Next source review: OpenSL ES buffer sizes and Android Simple Buffer Queue's SLuint32 Enqueue byte-count boundary, followed by remaining device cache/intermediary sizing paths.
 - Neither main nor upstream/miniaudio.h was modified.
 
