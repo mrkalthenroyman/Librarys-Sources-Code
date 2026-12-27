@@ -176,7 +176,7 @@
              return result;
          }
 @@ -37333,7 +37423,11 @@
-         switch the device to the background.
+         switch the device in the background.
          */
          if (pDescriptorPlayback->pDeviceID == NULL && (pConfig->deviceType != ma_device_type_duplex || pDescriptorCapture->pDeviceID != NULL)) {
 -            ma_device__track__coreaudio(pDevice);
