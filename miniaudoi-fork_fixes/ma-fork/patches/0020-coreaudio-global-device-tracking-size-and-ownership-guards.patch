@@ -99,6 +99,8 @@
  
  /*
  Converts a log level to a string.
+ */
+ MA_API const char* ma_log_level_to_string(ma_uint32 logLevel);
 @@ -36457,28 +36551,21 @@
  
  static ma_result ma_device__track__coreaudio(ma_device* pDevice)
