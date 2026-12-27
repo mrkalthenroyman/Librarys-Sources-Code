@@ -16552,3 +16552,31 @@ Decision:
 ======================================================================
 END OF DEVICE CACHE / INTERMEDIARY BUFFER AUDIT — 2026-12-27
 ======================================================================
+
+## REPAIR-004 — patch 0018 validation follow-up — 2026-12-27
+
+CI #68:
+- Run: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52097542027
+- Tested commit: dcfb880b66ff97efdb576b35c8f4eba86c5d6ee2
+- Result: success. All patches 0001–0018 applied. Full-header warning/smoke/MinGW compile and all configured focused regressions passed.
+- DEVICE_CACHE_SIZE_GUARD_RESULT=PASS checks=10 in both default and MA_NO_STDINT configurations.
+- Other key gates also passed: ALL PASSED smoke; OPENSL_SIZE_GUARD_RESULT=PASS checks=12 (default and MA_NO_STDINT); OSS_SIZE_GUARD_RESULT=PASS checks=15 (default and MA_NO_STDINT); AUDIO4_SIZE_GUARD_RESULT=PASS checks=10 (default and MA_NO_STDINT); backend/layout, PCM, warnings and MinGW compile-only.
+- Generated header SHA-256: b5c652c1ec028f10ad37a406d017fa432a7880b4fd96ab5f1d2451169e8cc735.
+- Known non-fatal C89 warning remains at generated header line 60448: 0x7FFFFFFFULL in ma_pcm_rb_pointer_distance(); tracked separately.
+
+Patch-context review:
+- The first #68 success log showed several 0018 hunks accepted with fuzz 1 or 2.
+- The generated artifact was compared against the pre-0018 miniaudio.h.orig; the resulting 0018 changes were confirmed at the intended source regions and the generated file was inspected.
+- To avoid relying on fuzzy context matching, 0018 was regenerated as a clean unified diff from the pre-0018 header to the #68 generated header.
+- The clean patch was applied locally to the exact pre-0018 base; the resulting header matched the #68 generated miniaudio.h byte-for-byte (SHA-256 above). A local patch --dry-run and application completed with no fuzz.
+- Clean patch blob: f2b5f14d67de896dd09a6f0f698013c19f18e2d7.
+- Clean patch commit: f32dcb44267a09ea6094ec25dc20df2fb8cb3fbb.
+- CI #69 targets that clean-patch commit. At this journal update, run #69 has verified checkout, dependency installation and the immutable upstream snapshot; its patch-application/full-header regression step remains in progress, and workflow logs are not yet downloadable.
+- Do not yet mark the clean patch revision accepted until CI #69 completes successfully.
+
+Validation boundary:
+- Linux full-header compile includes ALSA because its development headers are installed; no physical ALSA device was opened.
+- MA_NO_DEVICE_IO focused tests validate the shared arithmetic helpers, not live backend callbacks.
+- Emscripten Worklet/ScriptProcessor branches are not compiled by this Ubuntu workflow; Emscripten/browser build and runtime validation remain pending.
+- No 32-bit runtime, native CoreAudio/Android OpenSL device run, BSD native audio(4)/OSS device test, macOS device test or ARM runtime is implied by these results.
+- Keep REPAIR-004 open; keep REPAIR-005 deferred.
