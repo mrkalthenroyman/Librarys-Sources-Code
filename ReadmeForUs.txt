@@ -16942,3 +16942,20 @@ Validation boundary / status:
 ======================================================================
 END OF PATCH 0020 IMPLEMENTATION — COREAUDIO GLOBAL TRACKING
 ======================================================================
+
+
+======================================================================
+PATCH 0020 TEST MATRIX ADDENDUM — MA_SIZE_MAX REJECTION
+======================================================================
+
+The focused regression was extended after the initial local run to cover a second size-arithmetic boundary directly on the current 64-bit host:
+- With an existing one-entry allocation/capacity, request growth using elementSize=MA_SIZE_MAX. The computed two-entry byte size must return MA_TOO_BIG before realloc.
+- Assert the existing tracked-array pointer and capacity remain unchanged and the global realloc wrapper is not called.
+- The final test marker is COREAUDIO_TRACKING_SIZE_GUARDS_RESULT=PASS checks=29 (supersedes the earlier 28-check implementation snapshot above).
+- Final local runs: 29 checks passed in default and MA_NO_STDINT builds, both under ASan/UBSan/float-cast-overflow.
+- The corresponding test and README row were updated on the reconciliation branch.
+- This additional test still exercises only the platform-independent helper; it does not expand the claim to MA_APPLE_DESKTOP/CoreAudio backend or macOS runtime validation.
+
+======================================================================
+END OF PATCH 0020 TEST MATRIX ADDENDUM
+======================================================================
