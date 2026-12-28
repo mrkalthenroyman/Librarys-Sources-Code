@@ -612,24 +612,24 @@ Status:
 Files:
 - Patch: `patches/0022-decoder-full-decode-buffer-growth-and-cleanup.patch`.
 - Regression: `tests/decoder_full_decode_growth.c`.
-- Make target: `make decoder-full-decode-growth`; included in `make check) and the full-header workflow.
-- Immutable `upstream/miniaudio.h) and patches 0001–0021 are unchanged.
+- Make target: `make decoder-full-decode-growth`; included in `make check` and the full-header workflow.
+- Immutable `upstream/miniaudio.h` and patches 0001–0021 are unchanged.
 
 Implementation:
-- Added `ma_decoder_get_full_decode_buffer_capacity()): rejects invalid/zero BPF, checks BPF's size_t representability, performs checked uint64 capacity doubling, keeps capacity growth monotonic, and calculates the allocation byte count using `ma_get_array_size_in_bytes()`.
+- Added `ma_decoder_get_full_decode_buffer_capacity()`:  rejects invalid/zero BPF, checks BPF's size_t representability, performs checked uint64 capacity doubling, keeps capacity growth monotonic, and calculates the allocation byte count using `ma_get_array_size_in_bytes()`.
 - Replaced the unchecked `newDataCapInFrames * bpf` allocation test with the checked helper and uses its size_t result directly in `ma_realloc()`.
 - Calculates the write pointer's byte offset with `ma_get_array_size_in_bytes()` before using `ma_offset_ptr()`.
 - Routes capacity validation, allocation failures, impossible frame-count results and read errors through one cleanup label. The partial output buffer is released and `ma_decoder_uninit()` is called exactly once on failure.
-- Normalizes `MA_AT_END) to successful full-decode completion while returning other decoder read errors to the caller. Output PCM pointer and frame count are committed only on success.
+- Normalizes `MA_AT_END` to successful full-decode completion while returning other decoder read errors to the caller. Output PCM pointer and frame count are committed only on success.
 - No public structure or ABI change.
 
 Regression:
-- 26 checks cover normal initial/growth capacity, zero BPF, uint64 doubling overflow, exact and over-`MA_SIZE_MAX) byte boundaries, BPF representability, injected initial allocation failure, injected growth realloc failure, backend/cache exactly-once cleanup, propagated read error cleanup, and normal successful full decode with EOF handling.
-- Synthetic data source and allocation callbacks are used; both default and `MA_NO_STDINT) variants use ASan/UBSan/float-cast-overflow with LeakSanitizer disabled, following the existing test convention.
+- 26 checks cover normal initial/growth capacity, zero BPF, uint64 doubling overflow, exact and over-`MA_SIZE_MAX` byte boundaries, BPF representability, injected initial allocation failure, injected growth realloc failure, backend/cache exactly-once cleanup, propagated read error cleanup, and normal successful full decode with EOF handling.
+- Synthetic data source and allocation callbacks are used; both default and `MA_NO_STDINT` variants use ASan/UBSan/float-cast-overflow with LeakSanitizer disabled, following the existing test convention.
 
 Validation status:
 - Patch 0022, its focused test and build/workflow wiring are implemented.
 - Full ordered patch application, no-fuzz status for both 0022 hunks, smoke/compile checks and the two 26-check sanitizer markers are pending GitHub Actions. Do not mark Patch 0022 accepted until the full run and logs are inspected.
 - The synthetic test defines `MA_NO_DEVICE_IO` and does not validate physical hardware or native backend runtime.
-- The separate Resource Manager decoded-data path `ma_resource_manager_data_buffer_node_init_supply_decoded()) remains an audit finding for a later dedicated patch; it is not included in 0022.
+- The separate Resource Manager decoded-data path `ma_resource_manager_data_buffer_node_init_supply_decoded()` remains an audit finding for a later dedicated patch; it is not included in 0022.
 - Patch 0021 remains ACCEPTED within its recorded Ubuntu 24.04 x86_64/GCC validation boundary. REPAIR-004 remains OPEN; REPAIR-005 remains DEFERRED.
