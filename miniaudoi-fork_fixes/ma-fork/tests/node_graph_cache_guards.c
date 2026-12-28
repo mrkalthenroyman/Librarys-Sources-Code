@@ -243,6 +243,9 @@ static int test_node_heap_layout_and_processing_cache(void)
     ma_node_config nodeConfig;
     ma_uint32 inputChannels[3] = {2, 2, 2};
     ma_uint32 outputChannels[1] = {2};
+    ma_uint32 maxInputChannels[MA_MAX_NODE_BUS_COUNT];
+    ma_uint32 maxOutputChannels[MA_MAX_NODE_BUS_COUNT];
+    ma_uint32 iBus;
     ma_node_heap_layout heapLayout;
     ma_node_graph graphInstance;
     ma_data_source_config sourceConfig;
@@ -309,6 +312,28 @@ static int test_node_heap_layout_and_processing_cache(void)
 
     result = ma_node_graph_init(NULL, NULL, &graphInstance);
     CHECK(36, result == MA_INVALID_ARGS);
+
+    /* Exercise a large but valid Node Graph layout. This exceeds size_t on 32-bit but fits on 64-bit. */
+    for (iBus = 0; iBus < MA_MAX_NODE_BUS_COUNT; iBus += 1) {
+        maxInputChannels[iBus] = 255;
+        maxOutputChannels[iBus] = 255;
+    }
+
+    MA_ZERO_OBJECT(&graph);
+    graph.processingSizeInFrames = 0xFFFF;
+    nodeConfig = ma_node_config_init();
+    nodeConfig.vtable = &g_testNodeVTable;
+    nodeConfig.inputBusCount = MA_MAX_NODE_BUS_COUNT;
+    nodeConfig.outputBusCount = MA_MAX_NODE_BUS_COUNT;
+    nodeConfig.pInputChannels = maxInputChannels;
+    nodeConfig.pOutputChannels = maxOutputChannels;
+
+    result = ma_node_get_heap_layout(&graph, &nodeConfig, &heapLayout);
+    if (sizeof(size_t) < 8) {
+        CHECK(37, result == MA_TOO_BIG);
+    } else {
+        CHECK(38, result == MA_SUCCESS && heapLayout.sizeInBytes > (size_t)0xFFFFFFFFU);
+    }
 
     return 0;
 }
