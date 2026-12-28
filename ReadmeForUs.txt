@@ -17252,3 +17252,49 @@ Status:
 ======================================================================
 END OF DECODER FULL-DECODE GROWTH AUDIT
 ======================================================================
+
+
+
+======================================================================
+PATCH 0022 IMPLEMENTATION — DECODER FULL-DECODE GROWTH AND CLEANUP
+======================================================================
+
+Files:
+- Patch: miniaudoi-fork_fixes/ma-fork/patches/0022-decoder-full-decode-buffer-growth-and-cleanup.patch
+- Test: miniaudoi-fork_fixes/ma-fork/tests/decoder_full_decode_growth.c
+- Makefile target: decoder-full-decode-growth; included in make check.
+- Full-header GitHub Actions workflow also runs the new target.
+- Immutable upstream/miniaudio.h and patches 0001–0021 remain unchanged.
+
+Code changes:
+1. Added ma_decoder_get_full_decode_buffer_capacity():
+   - Rejects null outputs and zero bytes-per-frame.
+   - Validates bytes-per-frame <= MA_SIZE_MAX before size_t conversion.
+   - Uses ma_uint64_mul_checked() for capacity doubling; rejects overflow and non-monotonic capacity.
+   - Uses ma_get_array_size_in_bytes() to compute a checked size_t allocation size.
+   - Commits output capacity/bytes only after successful validation.
+2. Full decode now allocates using that size_t byte result, removing the unchecked newDataCapInFrames * bpf multiplication before MA_SIZE_MAX comparison.
+3. The PCM destination byte offset is checked through ma_get_array_size_in_bytes() before pointer offset arithmetic.
+4. Capacity validation, allocation failure, invalid frame-count response and decoder read errors now converge on one error cleanup path: free partial PCM output, call ma_decoder_uninit() exactly once, and preserve caller-visible null/zero outputs.
+5. MA_AT_END is treated as normal end-of-stream. Other non-success read results are propagated instead of being converted unconditionally into MA_SUCCESS. Output config, frame count and PCM pointer are committed only on success.
+6. No public structure or ABI change.
+
+Focused test:
+- 26 sequential checks in tests/decoder_full_decode_growth.c.
+- Capacity tests cover 4096 initial frames, normal doubling, uint64 growth overflow, zero BPF, exact and over-MA_SIZE_MAX byte counts, and BPF not representable in size_t.
+- Synthetic decoder/backend tests inject first-allocation failure and growth-reallocation failure. They assert that the output allocation is freed, decoder backend onUninit runs exactly once, and pInputCache is freed exactly once.
+- A forced backend read error must propagate MA_ERROR while cleaning all resources.
+- A small successful synthetic decode verifies returned frame count/data ownership and successful end-of-stream behavior.
+- Both default and MA_NO_STDINT targets run under AddressSanitizer, UndefinedBehaviorSanitizer and float-cast-overflow. LeakSanitizer remains disabled, consistent with existing tests.
+
+Validation status:
+- Patch/test/Makefile/workflow integration is IMPLEMENTED.
+- Full ordered patch-stack application, clean no-fuzz application of both 0022 hunks, compile/smoke matrix and both 26-check sanitizer results are PENDING CI.
+- No 0022 acceptance is claimed until the complete workflow logs are inspected.
+- The focused test uses a synthetic data source and MA_NO_DEVICE_IO; it does not validate physical audio devices or a native backend.
+- The Resource Manager decoded-data issue in ma_resource_manager_data_buffer_node_init_supply_decoded() remains a separate follow-up audit item and was not mixed into Patch 0022.
+- Patch 0021 remains ACCEPTED within its documented Linux matrix. REPAIR-004 remains OPEN; REPAIR-005 remains DEFERRED.
+
+======================================================================
+END OF PATCH 0022 IMPLEMENTATION — PENDING FULL CI
+======================================================================
