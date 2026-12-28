@@ -556,3 +556,51 @@ Acceptance — GitHub Actions run #52283472940:
 - Generated full-stack header SHA-256: `9b2a38be5e2aef410fd96c8dcc4eda837188a776847fde77d2bec7fb47d105d2`.
 - Patch 0021 is ACCEPTED for the Ubuntu 24.04 x86_64/GCC full-header and focused-helper matrix only. The test defines `MA_NO_DEVICE_IO`: it does not cover live audio hardware, custom VFS end-to-end streaming, or native backend runtime.
 - Native custom-VFS/decoder integration and non-Linux native runtime matrices remain separate validation areas. REPAIR-004 remains OPEN for the remaining Resource Manager/Node Graph/Engine cache and Decoder growth audit plus platform validation; REPAIR-005 remains DEFERRED.
+
+
+
+## REPAIR-004 next audit — Decoder full-decode buffer growth (candidate 0022; audit only)
+
+Immutable source:
+- Source: `upstream/miniaudio.h`, blob `b8f61372d97c88b54b97227a5d1d60902726b8e4`.
+- Main target: `ma_decoder__full_decode_and_uninit()`, source lines 67911–67989.
+- Related Resource Manager decoded-buffer path: `ma_resource_manager_data_buffer_node_init_supply_decoded()`, source lines 70675–70766.
+- No code patch 0022 has been created in this audit.
+
+Confirmed findings in `ma_decoder__full_decode_and_uninit()`:
+1. Capacity growth uses `newDataCapInFrames = dataCapInFrames * 2` with no checked multiplication. If the uint64 multiplication wraps to zero, the code resets capacity to 4096 instead of reporting an overflow; this loses the monotonic-growth invariant.
+2. The allocation guard evaluates `newDataCapInFrames * bpf` in `ma_uint64` before comparing it with `MA_SIZE_MAX`. Because `bpf` is already `ma_uint64` after patch 0011, the expression can still overflow in 64-bit arithmetic. A wrapped product can pass the comparison and then be narrowed to `size_t` for `ma_realloc()`, potentially requesting an undersized allocation.
+3. The output pointer offset repeats `totalFrameCount * bpf` without an explicit checked conversion to a `size_t) byte offset. Its safety currently depends on the preceding capacity invariant, which is precisely the invariant the unchecked growth code can break.
+4. On capacity-size rejection and on `ma_realloc()` failure, the function frees `pPCMFramesOut` and returns immediately but does not call `ma_decoder_uninit(pDecoder)`. The caller has already initialized the decoder; this path can retain backend, VFS, converter and decoder-cache resources.
+5. The loop breaks whenever `ma_decoder_read_pcm_frames()` returns anything other than `MA_SUCCESS`, but the function later unconditionally returns `MA_SUCCESS`. `MA_AT_END` is the normal completion signal; other errors such as backend/IO failures are currently indistinguishable from successful end-of-file. This is a separate behavioral correction to decide deliberately rather than silently combine with the allocation hardening.
+
+Related Resource Manager finding (separate patch scope):
+- `ma_resource_manager_data_buffer_node_init_supply_decoded()` first allocates and initializes `pDecoder`. If `ma_decoder_get_length_in_pcm_frames()` fails, it returns directly at source line 70701 without uninitializing or freeing that decoder object.
+- The same function calculates `dataSizeInBytes = totalFrameCount * ma_get_bytes_per_frame(...)` in `ma_uint64` and only then checks `dataSizeInBytes > MA_SIZE_MAX`. The product itself is unchecked and may wrap before the comparison, leaving a possible undersized decoded buffer.
+- This is the Resource Manager decoded-data node path, not the streaming two-page path fixed by patch 0021. Keep it separate from the standalone decoder full-decode patch unless a future review establishes a narrower shared implementation.
+
+Relationship to existing patches:
+- Patch 0011 widens the BPF return type, but does not change the full-decode growth function or check its capacity × BPF multiplication.
+- Patch 0018 adds `ma_get_array_size_in_bytes()`, which is available to a new patch in the ordered stack and is a suitable primitive for checked capacity-to-byte conversion.
+- Patch 0001, 0011 and 0018 do not contain changes to `ma_decoder__full_decode_and_uninit()`; no patch through 0021 currently addresses this path.
+
+Candidate patch 0022 design:
+- Add a small internal helper that computes the next frame capacity with checked uint64 doubling, rejects zero BPF, verifies BPF is representable by `size_t), and calculates the allocation bytes with `ma_get_array_size_in_bytes()`.
+- Calculate the write offset from `totalFrameCount) through the same checked array-size helper before pointer arithmetic.
+- Route capacity-overflow and allocation-failure paths through one cleanup exit that frees the partial PCM buffer and calls `ma_decoder_uninit()) exactly once.
+- Commit `pFrameCountOut` and `ppPCMFramesOut` only on success, preserving the wrappers' initial zero/null outputs on failure.
+- Keep read-error propagation as an explicitly reviewed policy choice: normalize `MA_AT_END` to normal completion, but test and decide whether all other errors must be returned. Do not leave the current unconditional success behavior unexamined.
+- Do not change public structure layout or ABI.
+
+Focused regression plan:
+- Direct helper tests: initial 4096-frame capacity, ordinary growth, uint64 capacity-doubling overflow, zero BPF, BPF above `MA_SIZE_MAX), exact `MA_SIZE_MAX) byte limit, and one-byte-over rejection. Check output arguments remain unchanged on failure.
+- Custom decoder backend with a counted `onUninit) callback and tracked `pInputCache) free callback.
+- Inject first-allocation failure and growth-reallocation failure; require the partial PCM buffer to be freed and decoder/backend/cache cleanup to run exactly once.
+- Use a small synthetic data source to fill the first capacity, trigger a second growth allocation, and exercise normal `MA_AT_END) completion without allocating large real buffers.
+- Add an IO-error case to prove whether the error is propagated rather than converted to success.
+- Run default and `MA_NO_STDINT) with ASan/UBSan/float-cast-overflow, then the full ordered patch-stack workflow.
+
+Status:
+- Static arithmetic and cleanup defects are confirmed by source inspection; no exploit or out-of-bounds runtime reproduction has been claimed.
+- Candidate 0022 is not implemented and no code files were changed during this audit.
+- Patch 0021 remains accepted within its documented Linux test boundary. REPAIR-004 remains OPEN; REPAIR-005 remains DEFERRED.
