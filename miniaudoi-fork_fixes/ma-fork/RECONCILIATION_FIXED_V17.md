@@ -696,30 +696,39 @@ Status:
 
 
 
-## Patch 0023 implementation — Resource Manager decoded-buffer sizing and cleanup
+## Patch 0023 — Resource Manager decoded-buffer sizing and cleanup
 
 Files:
 - Patch: `patches/0023-resource-manager-decoded-buffer-sizing-and-cleanup.patch`.
-- Regression: `tests/resource_manager_decoded_buffer_guards.c).
-- Make target: `make resource-manager-decoded-buffer-guards`; included in `make check` and full-header CI.
+- Regression: `tests/resource_manager_decoded_buffer_guards.c`.
+- Make target: `make resource-manager-decoded-buffer-guards`; included in `make check` and the full-header CI workflow.
 - Immutable `upstream/miniaudio.h` and patches 0001–0022 are unchanged.
 
 Implementation:
-- Added a checked size helper for `ma_paged_audio_buffer_data_allocate_page()`: validates nonzero BPF, checks page-frame × BPF through `ma_get_array_size_in_bytes()`, then checks page-header addition before allocating.
-- Added a Resource Manager decoded-buffer sizing helper that validates BPF and checks total-frame × BPF before narrowing to `size_t).
-- Added checked Resource Manager page-duration × (sampleRate/1000) geometry using `ma_uint64_mul_checked()`; zero duration and output rates below 1000 Hz are rejected without modifying output.
-- Added a single decoder cleanup helper and routed the successful-init/get-length failure path through it. It uninitializes the decoder and frees its heap object exactly once.
-- Replaced decoded-page destination byte-offset multiplication with checked size conversion. Guarded decoded-frame counters and invalid decoder frame-count responses.
-- The paged read path now preserves data returned with `MA_AT_END`, propagates non-EOF errors, and allows successful partial pages to continue to the next page.
-- Synchronous node-acquire failure now calls `ma_resource_manager_data_buffer_node_free()` instead of freeing only the node struct, so already-owned flat decoded PCM or attached paged pages are released.
-- No public structure layout or ABI changes.
+- Added `ma_paged_audio_buffer_data_get_page_allocation_size()`: validates nonzero BPF, checks page-frame × BPF with `ma_get_array_size_in_bytes()`, then checks page-header addition before allocation.
+- Added checked Resource Manager decoded-buffer sizing for total-frame × BPF, returning a size_t allocation size only when representable.
+- Added checked Resource Manager page-duration × (sampleRate/1000) geometry through `ma_uint64_mul_checked()`; zero duration and rates below 1000 Hz are rejected without modifying the output.
+- Added decoder cleanup helpers and routed a successful decoder initialization followed by a failed length query through exactly-once decoder uninit and heap-object free.
+- Replaced decoded-page destination byte-offset multiplication with checked size conversion; guarded invalid decoder frame counts and decoded-frame counter overflow.
+- Preserved `sampleRate` initialization for both flat decoded and decoded-paged data supplies.
+- Updated the paged read path to preserve frames returned with `MA_AT_END`, propagate non-EOF errors, and treat successful partial pages as successful pages so paging can continue.
+- Synchronous node-acquire failure now calls `ma_resource_manager_data_buffer_node_free()`, releasing Resource Manager-owned flat PCM or attached paged pages before freeing the node.
+- No public structure-layout or ABI changes.
 
 Focused regression:
-- 26 sequential checks cover page-allocation byte size, public allocator overflow/output reset, decoded-buffer byte sizing, zero/overflow page geometry, decoder length-error cleanup (counted backend uninit, cache release and heap-object free), and flat/paged node-owned buffer cleanup.
-- Default and `MA_NO_STDINT` variants use ASan/UBSan/float-cast-overflow; LeakSanitizer is disabled following the existing workflow convention.
-- Tests call the internal sizing/cleanup helpers and node-free owner directly. They do not execute a production VFS load end-to-end, the complete synchronous acquisition path with injected I/O failure, or threaded async job-order/fence/notification sequences. Those remain validation follow-ups.
+- 26 sequential checks passed in both default and `MA_NO_STDINT`.
+- Coverage includes decoded/page allocation sizing and overflow boundaries, the public paged allocator's output-reset behavior on overflow, page-duration geometry, decoder length-query cleanup (counted backend uninit, input-cache release and decoder-object free), and Resource Manager-owned flat/paged data cleanup.
+- Both variants use AddressSanitizer, UndefinedBehaviorSanitizer and float-cast-overflow. LeakSanitizer is disabled, consistent with the existing workflow convention.
+- The tests directly exercise internal helpers and the node-free owner. They do not execute a production VFS load end-to-end, the complete synchronous acquisition path with an injected mid-read failure, or threaded async job-order/fence/notification sequences. Those remain explicit validation follow-ups.
 
-Validation status:
-- Patch 0023, focused regression, Makefile target and workflow command are implemented.
-- Full ordered patch application, clean/no-fuzz application of all six hunks, smoke/C89/C11/C++17/MinGW compile checks, and both 26-check sanitizer results are pending GitHub Actions. Do not mark 0023 accepted before inspecting the complete run logs.
-- Patch 0021 and 0022 remain ACCEPTED within their recorded Ubuntu 24.04 x86_64/GCC validation boundaries. Patch 0023 remains pending. REPAIR-004 stays OPEN until native platform and end-to-end Resource Manager validation are completed; REPAIR-005 remains DEFERRED.
+Acceptance — GitHub Actions run #52296628583:
+- Run URL: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52296628583
+- Tested head: `272717e1f2025e89df1f383d10b3be53a1280917`, which matches the current reconciliation branch head at acceptance.
+- Run and job `161732936649` concluded `success` on 2026-12-28. Immutable upstream checksum verification passed.
+- Ordered patch stack 0001–0023 applied. All six Patch 0023 hunks succeeded at generated-header lines 62457, 62496, 72356, 72669, 72745 and 73149, with no fuzz. The workflow's `find build -name '*.rej'` emitted no reject path; `build/miniaudio.h.orig` was an ordinary patch backup, not a reject.
+- Results: `RESOURCE_MANAGER_DECODED_BUFFER_GUARDS_RESULT=PASS checks=26` in default and `MA_NO_STDINT`. Existing Patch 0021 streaming-page tests passed 24 checks in both variants; Patch 0022 decoder tests passed 26 checks in both variants.
+- Full smoke/header regression: `ALL PASSED). C89, C11 and C++17 compile checks passed. MinGW compiled the library and extension (compile-only; not a Windows runtime test).
+- The existing non-fatal C89 `-Wlong-long` warning at the `0x7FFFFFFFULL` PCM ring-buffer pointer-distance constant remains separately tracked.
+- Generated full-stack header SHA-256: `2791f1ff87c44033e70bdd766a9cf8909845652dac70df9fda3f1dc057df198b`.
+- Patch 0023 is ACCEPTED for the Ubuntu 24.04 x86_64/GCC full-header and focused-helper matrix only. Native VFS end-to-end, real threaded async job sequencing/fences/notifications, physical audio devices and native Windows/macOS/Android/BSD/ARM runtime are not covered.
+- Patch 0021 and Patch 0022 remain ACCEPTED within their documented test boundaries. REPAIR-004 remains OPEN for the remaining native-platform and end-to-end Resource Manager validation; REPAIR-005 remains DEFERRED.
