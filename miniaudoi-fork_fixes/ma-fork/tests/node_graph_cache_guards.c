@@ -33,6 +33,67 @@ static const ma_node_vtable g_testNodeVTable =
     0
 };
 
+typedef struct
+{
+    ma_data_source_base base;
+    ma_uint64 remainingFrames;
+} test_source;
+
+static ma_result test_source_read(ma_data_source* pDataSource, void* pFramesOut, ma_uint64 frameCount, ma_uint64* pFramesRead)
+{
+    test_source* pSource = (test_source*)pDataSource;
+    ma_uint64 framesToRead = pSource->remainingFrames;
+
+    if (framesToRead > frameCount) {
+        framesToRead = frameCount;
+    }
+
+    if (pFramesRead != NULL) {
+        *pFramesRead = framesToRead;
+    }
+
+    if (pFramesOut != NULL && framesToRead > 0) {
+        memset(pFramesOut, 0, (size_t)framesToRead * 2 * sizeof(float));
+    }
+
+    pSource->remainingFrames -= framesToRead;
+    if (framesToRead < frameCount) {
+        return MA_AT_END;
+    }
+
+    return MA_SUCCESS;
+}
+
+static ma_result test_source_get_data_format(ma_data_source* pDataSource, ma_format* pFormat, ma_uint32* pChannels, ma_uint32* pSampleRate, ma_channel* pChannelMap, size_t channelMapCap)
+{
+    (void)pDataSource;
+    (void)pChannelMap;
+    (void)channelMapCap;
+
+    if (pFormat != NULL) {
+        *pFormat = ma_format_f32;
+    }
+    if (pChannels != NULL) {
+        *pChannels = 2;
+    }
+    if (pSampleRate != NULL) {
+        *pSampleRate = 48000;
+    }
+
+    return MA_SUCCESS;
+}
+
+static const ma_data_source_vtable g_testSourceVTable =
+{
+    test_source_read,
+    NULL,
+    test_source_get_data_format,
+    NULL,
+    NULL,
+    NULL,
+    0
+};
+
 static int test_checked_size_helpers(void)
 {
     size_t value;
@@ -184,6 +245,10 @@ static int test_node_heap_layout_and_processing_cache(void)
     ma_uint32 outputChannels[1] = {2};
     ma_node_heap_layout heapLayout;
     ma_node_graph graphInstance;
+    ma_data_source_config sourceConfig;
+    ma_data_source_node_config sourceNodeConfig;
+    ma_data_source_node sourceNode;
+    test_source source;
     float framesOut[16];
     ma_uint64 framesRead;
     ma_result result;
@@ -207,25 +272,43 @@ static int test_node_heap_layout_and_processing_cache(void)
     result = ma_node_graph_init(&graphConfig, NULL, &graphInstance);
     CHECK(26, result == MA_SUCCESS && graphInstance.pProcessingCache != NULL && graphInstance.pPreMixStack != NULL);
 
+    MA_ZERO_OBJECT(&source);
+    source.remainingFrames = 64;
+    sourceConfig = ma_data_source_config_init();
+    sourceConfig.vtable = &g_testSourceVTable;
+    result = ma_data_source_init(&sourceConfig, (ma_data_source*)&source);
+    CHECK(27, result == MA_SUCCESS);
+
+    sourceNodeConfig = ma_data_source_node_config_init((ma_data_source*)&source);
+    result = ma_data_source_node_init(&graphInstance, &sourceNodeConfig, NULL, &sourceNode);
+    CHECK(28, result == MA_SUCCESS);
+
+    result = ma_node_attach_output_bus(&sourceNode, 0, ma_node_graph_get_endpoint(&graphInstance), 0);
+    CHECK(29, result == MA_SUCCESS);
+
     framesRead = 0;
     result = ma_node_graph_read_pcm_frames(&graphInstance, framesOut, 3, &framesRead);
-    CHECK(27, result == MA_SUCCESS && framesRead == 3);
+    CHECK(30, result == MA_SUCCESS && framesRead == 3);
+    CHECK(31, graphInstance.processingCacheFramesRemaining == 61 && source.remainingFrames == 0);
 
     result = ma_node_graph_read_pcm_frames(&graphInstance, framesOut, 5, &framesRead);
-    CHECK(28, result == MA_SUCCESS && framesRead == 5);
+    CHECK(32, result == MA_SUCCESS && framesRead == 5);
+    CHECK(33, graphInstance.processingCacheFramesRemaining == 56);
 
+    ma_data_source_node_uninit(&sourceNode, NULL);
+    ma_data_source_uninit((ma_data_source*)&source);
     ma_node_graph_uninit(&graphInstance, NULL);
 
     graphConfig.channels = 256;
     result = ma_node_graph_init(&graphConfig, NULL, &graphInstance);
-    CHECK(29, result == MA_INVALID_ARGS);
+    CHECK(34, result == MA_INVALID_ARGS);
 
     graphConfig.channels = 0;
     result = ma_node_graph_init(&graphConfig, NULL, &graphInstance);
-    CHECK(30, result == MA_INVALID_ARGS);
+    CHECK(35, result == MA_INVALID_ARGS);
 
     result = ma_node_graph_init(NULL, NULL, &graphInstance);
-    CHECK(31, result == MA_INVALID_ARGS);
+    CHECK(36, result == MA_INVALID_ARGS);
 
     return 0;
 }
