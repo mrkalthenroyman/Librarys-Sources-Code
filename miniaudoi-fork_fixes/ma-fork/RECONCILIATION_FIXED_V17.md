@@ -547,9 +547,12 @@ Focused test:
 - The decoder length failure and page allocation OOM paths assert that the backend `onUninit` callback and decoder input-cache free callback each run exactly once and that the initialized flag remains false.
 - Both default and `MA_NO_STDINT` test variants are wired under ASan/UBSan/float-cast-overflow with LeakSanitizer disabled, matching the existing focused test conventions.
 
-Validation status:
-- Patch 0021 and its regression are implemented and wired into the full workflow.
-- The complete ordered patch stack, clean application/no-fuzz status for all 0021 hunks, and both focused test markers have not yet been verified in GitHub Actions. Do not mark Patch 0021 accepted until the full run and logs are inspected.
-- The test defines `MA_NO_DEVICE_IO`; it validates shared Resource Manager arithmetic and decoder cleanup helpers, not live audio devices or platform-specific backend runtime.
-- Native custom-VFS/decoder integration and non-Linux native runtime matrices remain separate validation areas.
-- REPAIR-004 remains OPEN; REPAIR-005 remains DEFERRED.
+Acceptance — GitHub Actions run #52283472940:
+- Run URL: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52283472940
+- Tested head: `a0cca1d31e3891f49ab7d4215c4b49ee6424c77d` (same as the reconciliation branch head at acceptance); run and job concluded `success` on 2026-12-28.
+- Immutable upstream SHA256 verification passed. The ordered patch stack 0001–0021 applied. Patch 0021's three hunks succeeded at generated-header lines 71217, 74103 and 75304 with no fuzz. The workflow's `find build -name '*.rej'` emitted no reject path; `build/miniaudio.h.orig` is an ordinary patch backup, not a reject.
+- `RESOURCE_MANAGER_STREAM_PAGE_BUFFER_RESULT=PASS checks=24` was emitted in both default and `MA_NO_STDINT` variants. These targets were compiled with AddressSanitizer, UndefinedBehaviorSanitizer and float-cast-overflow sanitization; LeakSanitizer was disabled, matching the existing test convention.
+- Full regression reported `ALL PASSED`. C89, C11 and C++17 compile checks passed; MinGW cross-compilation of the library and extension passed (compile-only). The existing non-fatal C89 `-Wlong-long` warning at the PCM ring-buffer pointer-distance constant remains separate.
+- Generated full-stack header SHA-256: `9b2a38be5e2aef410fd96c8dcc4eda837188a776847fde77d2bec7fb47d105d2`.
+- Patch 0021 is ACCEPTED for the Ubuntu 24.04 x86_64/GCC full-header and focused-helper matrix only. The test defines `MA_NO_DEVICE_IO`: it does not cover live audio hardware, custom VFS end-to-end streaming, or native backend runtime.
+- Native custom-VFS/decoder integration and non-Linux native runtime matrices remain separate validation areas. REPAIR-004 remains OPEN for the remaining Resource Manager/Node Graph/Engine cache and Decoder growth audit plus platform validation; REPAIR-005 remains DEFERRED.
