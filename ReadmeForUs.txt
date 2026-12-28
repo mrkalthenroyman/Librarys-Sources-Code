@@ -17079,3 +17079,45 @@ Proposed next patch (candidate 0021; not implemented):
 ======================================================================
 END OF PATCH 0020 ACCEPTANCE / RESOURCE MANAGER STATIC AUDIT
 ======================================================================
+
+
+======================================================================
+PATCH 0021 IMPLEMENTATION — RESOURCE MANAGER STREAM PAGE BUFFER
+======================================================================
+
+Files added:
+- Patch: miniaudoi-fork_fixes/ma-fork/patches/0021-resource-manager-stream-page-buffer-size-and-cleanup.patch
+- Regression: miniaudoi-fork_fixes/ma-fork/tests/resource_manager_stream_page_buffer.c
+- Updated Makefile and .github/workflows/ma-fork-size-max.yml to run the regression in both default and MA_NO_STDINT variants as part of the full check matrix.
+
+Implementation details:
+1. Added ma_resource_manager_data_stream_get_page_buffer_size():
+   - Reject null outputs, zero page duration, sample rates below 1000 Hz (which would produce zero frames under the existing sampleRate/1000 rule), and zero bytes-per-frame.
+   - Check that bytes-per-frame is representable by size_t.
+   - Multiply page duration by the sampleRate/1000 quotient in ma_uint64 with ma_uint64_mul_checked().
+   - Reject a page frame count larger than UINT32_MAX because Resource Manager page cursors/counts are ma_uint32.
+   - Widen the two-page frame-count multiplication and use ma_get_array_size_in_bytes() to produce a checked size_t allocation size.
+   - Commit output values only after all checks pass.
+2. Added ma_resource_manager_data_stream_get_page_offset_in_bytes():
+   - Validate pageIndex and relativeCursor against the two-page layout.
+   - Widen pageSize × pageIndex and the cursor addition before calculating a checked byte offset.
+3. Replaced the page pointer's original multiply/add expression with the checked offset helper.
+4. Removed the ma_uint32 pageBufferSizeInBytes local from the stream load job. A new page-buffer initialization helper calculates the size as size_t and allocates it before publishing isDecoderInitialized=MA_TRUE.
+5. Added a single decoder cleanup transition for length-query, size-validation and page-allocation failures. It clears isDecoderInitialized before calling ma_decoder_uninit(), preventing the later free job from repeating teardown. The initial seek result handling was not changed.
+
+Focused regression coverage:
+- 23 checks in each of default and MA_NO_STDINT are now wired into make resource-manager-stream-page-buffer and make check.
+- Cases include default 44.1-kHz/48-kHz page geometry, zero duration, sample rates below 1000 Hz, zero BPF, page-duration overflow, exact UINT32 page-frame boundary, size_t allocation overflow, page 0/page 1 offsets and one-past-end calculation, invalid page index/cursor, and checked offset overflow.
+- Decoder cleanup cases use a custom test backend vtable and tracked decoder allocation callback. Both the length-query error and page-buffer allocation failure assert exactly one backend onUninit and exactly one pInputCache free, with isDecoderInitialized left false.
+- Both variants use ASan/UBSan/float-cast-overflow; LeakSanitizer remains disabled as with the other focused targets.
+
+Current validation status:
+- Patch/test/build-workflow wiring is IMPLEMENTED.
+- Full ordered patch application and the actual sanitizer test outcomes are still PENDING GitHub Actions verification. The next acceptance gate is to inspect the full run, confirm every 0021 hunk succeeded without fuzz/reject, verify both RESOURCE_MANAGER_STREAM_PAGE_BUFFER_RESULT markers, and review all compile/smoke/test logs before acceptance.
+- The focused regression uses MA_NO_DEVICE_IO. It does not imply a physical-device test, custom VFS end-to-end runtime, or native Windows/macOS/Android/BSD runtime.
+- upstream/miniaudio.h and main remain unchanged. Patches 0001–0020 remain unchanged.
+- REPAIR-004 remains OPEN; REPAIR-005 remains DEFERRED.
+
+======================================================================
+END OF PATCH 0021 IMPLEMENTATION — PENDING FULL CI VALIDATION
+======================================================================
