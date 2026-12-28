@@ -17837,3 +17837,13 @@ Validation status:
 ======================================================================
 END OF PATCH 0026 IMPLEMENTATION — PENDING FULL CI
 ======================================================================
+
+
+PATCH 0026 AMENDMENT — REJECT FUZZED CONTEXT AND DIAGNOSE LOCAL-CLOCK CASE
+- Exploratory CI run #52318383525 did not pass: full ordered patch application and compilation/smoke succeeded (ALL PASSED), but the new Node Graph time test failed at check 17 in the localTime boundary case.
+- In that exploratory run, the first Patch 0026 hunk inserted the CAS helper with fuzz 2. This is not accepted as clean patch evidence.
+- Rebuilt the first hunk as a one-line replacement of the exact ma_node_read_pcm_frames() forward declaration, moving the same helper immediately before the declaration. The intent is to avoid fuzzy multi-line context matching.
+- Added a diagnostic line before check 17 to emit the ma_result, framesRead, source remainingFrames, source localTime and graph time. This should identify the exact condition in the next full run.
+- Updated patch blob: e896d51b348a401fd55ff0f2d01145f26870b8d4.
+- Updated regression blob: 295b29b45a1229304f4421b009c3b252718da11b.
+- The exact current blobs need a new CI run. Patch 0026 remains IMPLEMENTED / PENDING CI; the failed exploratory run is not an acceptance run.
