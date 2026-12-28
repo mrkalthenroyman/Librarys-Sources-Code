@@ -17582,3 +17582,13 @@ Validation status:
 ======================================================================
 END OF PATCH 0024 IMPLEMENTATION — PENDING FULL CI
 ======================================================================
+
+
+
+PATCH 0024 REGRESSION AMENDMENT — EXERCISE THE PROCESSING CACHE WITH A REAL ATTACHED SOURCE
+- The initial 31-check fixture attempted to read from a graph with no attached source. A graph with no input attachments can correctly return success with zero frames; that did not prove cache fill/consume behavior.
+- Replaced that section with a synthetic ma_data_source (f32, 2 channels, 48 kHz, 64 remaining frames), wrapped in ma_data_source_node and attached to the node-graph endpoint.
+- First graph read requests 3 frames. Because processingSizeInFrames is 64, the graph reads 64 frames into pProcessingCache then returns 3, leaving exactly 61 cached frames.
+- Second graph read requests 5 frames and consumes those cached frames, leaving exactly 56.
+- Added explicit assertions for source/node init, attachment, both returned frame counts, and cache remainder. The focused regression now has 36 unique sequential checks in each build variant.
+- This changes only the test and documentation; Patch 0024 source patch remains the same. The new test blob must be the one exercised by final CI before acceptance.
