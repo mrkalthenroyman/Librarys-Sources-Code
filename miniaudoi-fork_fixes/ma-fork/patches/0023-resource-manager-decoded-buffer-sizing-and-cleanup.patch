@@ -1,8 +1,8 @@
 --- a/miniaudio.h
 +++ b/miniaudio.h
-@@ -5984,6 +5984,45 @@
-     MA_ATOMIC(MA_SIZEOF_PTR, ma_paged_audio_buffer_page*) pTail;    /* Never null. Initially set to &head. */
- } ma_paged_audio_buffer_data;
+@@ -60789,6 +60789,45 @@
+     return MA_SUCCESS;
+ }
  
 +
 +/*
@@ -43,9 +43,9 @@
 +    return MA_SUCCESS;
 +}
 +
- MA_API ma_result ma_paged_audio_buffer_data_init(ma_format format, ma_uint32 channels, ma_paged_audio_buffer_data* pData);
- MA_API void ma_paged_audio_buffer_data_uninit(ma_paged_audio_buffer_data* pData, const ma_allocation_callbacks* pAllocationCallbacks);
- MA_API ma_paged_audio_buffer_page* ma_paged_audio_buffer_data_get_head(ma_paged_audio_buffer_data* pData);
+ MA_API ma_result ma_paged_audio_buffer_data_allocate_page(ma_paged_audio_buffer_data* pData, ma_uint64 pageSizeInFrames, const void* pInitialData, const ma_allocation_callbacks* pAllocationCallbacks, ma_paged_audio_buffer_page** ppPage)
+ {
+     ma_paged_audio_buffer_page* pPage;
 @@ -60789,42 +60828,45 @@
      return MA_SUCCESS;
  }
@@ -128,7 +128,7 @@
  
  MA_API ma_result ma_paged_audio_buffer_data_free_page(ma_paged_audio_buffer_data* pData, ma_paged_audio_buffer_page* pPage, const ma_allocation_callbacks* pAllocationCallbacks)
  {
-@@ -70451,6 +70493,76 @@
+@@ -70451,6 +70493,73 @@
      return config;
  }
  
@@ -157,8 +157,6 @@
 +    ma_uint64* pPageSizeInFrames)
 +{
 +    ma_uint64 pageSizeInFrames;
-+    ma_result result;
-+
 +    if (pPageSizeInFrames == NULL) {
 +        return MA_INVALID_ARGS;
 +    }
@@ -166,8 +164,7 @@
 +        return MA_INVALID_DATA;
 +    }
 +
-+    result = ma_uint64_mul_checked(pageDurationInMilliseconds, (ma_uint64)(sampleRate / 1000), &pageSizeInFrames);
-+    if (result != MA_SUCCESS) {
++    if (!ma_uint64_mul_checked(pageDurationInMilliseconds, (ma_uint64)(sampleRate / 1000), &pageSizeInFrames)) {
 +        return MA_TOO_BIG;
 +    }
 +    if (pageSizeInFrames == 0) {
@@ -205,7 +202,7 @@
  static ma_result ma_resource_manager__init_decoder(ma_resource_manager* pResourceManager, const char* pFilePath, const wchar_t* pFilePathW, ma_decoder* pDecoder)
  {
      ma_result result;
-@@ -70672,97 +70784,79 @@
+@@ -70672,97 +70781,79 @@
      return MA_SUCCESS;
  }
  
@@ -376,7 +373,7 @@
  
  static ma_result ma_resource_manager_data_buffer_node_decode_next_page(ma_resource_manager* pResourceManager, ma_resource_manager_data_buffer_node* pDataBufferNode, ma_decoder* pDecoder)
  {
-@@ -70764,99 +70858,132 @@
+@@ -70764,99 +70855,136 @@
      return MA_SUCCESS;
  }
  
@@ -550,13 +547,15 @@
 +                return result;
 +            }
 +
-+            result = ma_decoder_read_pcm_frames(pDecoder, pPage->pAudioData, framesToTryReading, &framesRead);
-+            if (framesRead > framesToTryReading) {
-+                ma_paged_audio_buffer_data_free_page(&pDataBufferNode->data.backend.decodedPaged.data, pPage, &pResourceManager->config.allocationCallbacks);
-+                return MA_INVALID_DATA;
-+            }
++            {
++                ma_result readResult;
++                readResult = ma_decoder_read_pcm_frames(pDecoder, pPage->pAudioData, framesToTryReading, &framesRead);
++                if (framesRead > framesToTryReading) {
++                    ma_paged_audio_buffer_data_free_page(&pDataBufferNode->data.backend.decodedPaged.data, pPage, &pResourceManager->config.allocationCallbacks);
++                    return MA_INVALID_DATA;
++                }
 +
-+            if ((result == MA_SUCCESS || result == MA_AT_END) && framesRead > 0) {
++                if ((readResult == MA_SUCCESS || readResult == MA_AT_END) && framesRead > 0) {
 +                if (framesRead > (ma_uint64)-1 - pDataBufferNode->data.backend.decodedPaged.decodedFrameCount) {
 +                    ma_paged_audio_buffer_data_free_page(&pDataBufferNode->data.backend.decodedPaged.data, pPage, &pResourceManager->config.allocationCallbacks);
 +                    return MA_TOO_BIG;
@@ -569,17 +568,19 @@
 +                    return result;
 +                }
 +
-+                pDataBufferNode->data.backend.decodedPaged.decodedFrameCount += framesRead;
-+                if (result == MA_SUCCESS) {
-+                    /* result is normalized below if the read reached the end. */
-+                }
-+                if (framesRead < framesToTryReading) {
-+                    result = MA_AT_END;
-+                }
-+            } else {
-+                ma_paged_audio_buffer_data_free_page(&pDataBufferNode->data.backend.decodedPaged.data, pPage, &pResourceManager->config.allocationCallbacks);
-+                if (result == MA_SUCCESS) {
-+                    result = MA_AT_END;
++                    pDataBufferNode->data.backend.decodedPaged.decodedFrameCount += framesRead;
++                    if (readResult == MA_AT_END || framesRead < framesToTryReading) {
++                        result = MA_AT_END;
++                    } else {
++                        result = MA_SUCCESS;
++                    }
++                } else {
++                    ma_paged_audio_buffer_data_free_page(&pDataBufferNode->data.backend.decodedPaged.data, pPage, &pResourceManager->config.allocationCallbacks);
++                    if (readResult == MA_SUCCESS) {
++                        result = MA_AT_END;
++                    } else {
++                        result = readResult;
++                    }
 +                }
 +            }
 +        } break;
@@ -602,10 +603,10 @@
  
  static ma_result ma_resource_manager_data_buffer_node_acquire_critical_section(ma_resource_manager* pResourceManager, const char* pFilePath, const wchar_t* pFilePathW, ma_uint32 hashedName32, ma_uint32 flags, const ma_resource_manager_data_supply* pExistingData, ma_fence* pInitFence, ma_fence* pDoneFence, ma_resource_manager_inline_notification* pInitNotification, ma_resource_manager_data_buffer_node** ppDataBufferNode)
  {
-@@ -71131,13 +71258,13 @@
-         ma_bool32 isDataOwnedByResourceManager = pDataBufferNode->isDataOwnedByResourceManager;
+@@ -996,13 +1124,13 @@
+         baseConfig.vtable = &g_my_data_source_vtable;
  
-         /* If we failed to initialize the data buffer we need to free it. */
+         result = ma_data_source_init(&baseConfig, &pMyDataSource->base);
 -        if (result != MA_SUCCESS) {
 -            if (nodeAlreadyExists == MA_FALSE) {
 -                ma_resource_manager_data_buffer_node_remove(pResourceManager, pDataBufferNode);
@@ -620,6 +621,6 @@
 +                pDataBufferNode = NULL;
 +            }
 +        }
+     }
  
-         /*
-         The init notification needs to be uninitialized. This will be used if the node does not already
+     void my_data_source_uninit(my_data_source* pMyDataSource)
