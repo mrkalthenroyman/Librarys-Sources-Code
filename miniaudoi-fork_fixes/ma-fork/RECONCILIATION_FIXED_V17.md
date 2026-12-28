@@ -532,19 +532,19 @@ Acceptance boundary:
 Patch:
 - File: `patches/0021-resource-manager-stream-page-buffer-size-and-cleanup.patch`.
 - Regression: `tests/resource_manager_stream_page_buffer.c`.
-- Make target: `make resource-manager-stream-page-buffer`, included in `make check and the full-header GitHub Actions workflow.
+- Make target: `make resource-manager-stream-page-buffer`, included in `make check` and the full-header GitHub Actions workflow.
 - The immutable upstream source remains `upstream/miniaudio.h`; no patch from 0001–0020 was edited.
 
 Implementation:
-- Added `ma_resource_manager_data_stream_get_page_buffer_size()`: it validates the configurable page duration, rejects rates that produce a zero frame count, widens the duration × sample-rate quotient operation, enforces the `ma_uint32` page cursor/count limit, checks the two-page frame multiplication and uses `ma_get_array_size_in_bytes()` to obtain a `size_t allocation size.
+- Added `ma_resource_manager_data_stream_get_page_buffer_size()`: it validates the configurable page duration, rejects rates that produce a zero frame count, widens the duration × sample-rate quotient operation, enforces the `ma_uint32` page cursor/count limit, checks the two-page frame multiplication and uses `ma_get_array_size_in_bytes()` to obtain a `size_t` allocation size.
 - Added `ma_resource_manager_data_stream_get_page_offset_in_bytes()`: page index and relative cursor are validated; frame multiplication/addition is performed in `ma_uint64` before checked conversion to a byte offset.
 - The load job no longer keeps the two-page allocation byte count in `ma_uint32`. A dedicated initializer validates and allocates the page buffer before setting `isDecoderInitialized`, so the decoder is not visible to other stream operations while its length is being scanned or before its storage exists.
 - A length-query failure and either page-size validation or page-buffer allocation failure now release the successfully initialized decoder through one cleanup helper. The helper clears `isDecoderInitialized` before teardown; the later free job therefore does not uninitialize the same decoder a second time.
 - The pre-existing initial-seek result handling was deliberately left unchanged; it is a separate behavior review item.
 
 Focused test:
-- 24 checks cover 44.1-kHz and 48-kHz page sizes, zero duration, sub-1-kHz sample rate, zero bytes per frame, duration/page-frame overflow, 32-bit page-frame boundary behavior, two-page `size_t allocation bounds, page 0/page 1 offsets including the one-past-end offset, invalid page indexes/cursors, the `UINT32_MAX` page-two frame-offset addition, and oversized byte-offset arithmetic.
-- The decoder length failure and page allocation OOM paths assert that the backend `onUninit callback and decoder input-cache free callback each run exactly once and that the initialized flag remains false.
+- 24 checks cover 44.1-kHz and 48-kHz page sizes, zero duration, sub-1-kHz sample rate, zero bytes per frame, duration/page-frame overflow, 32-bit page-frame boundary behavior, two-page `size_t` allocation bounds, page 0/page 1 offsets including the one-past-end offset, invalid page indexes/cursors, the `UINT32_MAX` page-two frame-offset addition, and oversized byte-offset arithmetic.
+- The decoder length failure and page allocation OOM paths assert that the backend `onUninit` callback and decoder input-cache free callback each run exactly once and that the initialized flag remains false.
 - Both default and `MA_NO_STDINT` test variants are wired under ASan/UBSan/float-cast-overflow with LeakSanitizer disabled, matching the existing focused test conventions.
 
 Validation status:
