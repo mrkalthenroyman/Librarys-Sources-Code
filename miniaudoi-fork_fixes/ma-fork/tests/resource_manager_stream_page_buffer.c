@@ -187,15 +187,15 @@ static int test_decoder_length_failure_cleanup(void)
 
     MA_ZERO_OBJECT(&state);
     result = test_init_decoder(&stream, &backend, &state);
-    CHECK(17, result == MA_SUCCESS);
+    CHECK(18, result == MA_SUCCESS);
     stream.isDecoderInitialized = MA_FALSE;
     length = 0x12345678;
     result = ma_resource_manager_data_stream_get_decoder_length(&stream, &length);
-    CHECK(18, result == MA_ERROR && state.freeCount == 1 && state.backendUninitCount == 1 && stream.isDecoderInitialized == MA_FALSE);
+    CHECK(19, result == MA_ERROR && state.freeCount == 1 && state.backendUninitCount == 1 && stream.isDecoderInitialized == MA_FALSE);
 
     /* The free job must skip a decoder already released by the load job. */
     if (stream.isDecoderInitialized) ma_decoder_uninit(&stream.decoder);
-    CHECK(19, state.freeCount == 1);
+    CHECK(20, state.freeCount == 1);
 
     ma_data_source_uninit((ma_data_source*)&backend);
     return 0;
@@ -215,15 +215,15 @@ static int test_page_allocation_failure_cleanup(void)
     resourceManager.config.allocationCallbacks.onMalloc = test_page_allocation_failure;
 
     result = test_init_decoder(&stream, &backend, &state);
-    CHECK(20, result == MA_SUCCESS);
+    CHECK(21, result == MA_SUCCESS);
     stream.pResourceManager = &resourceManager;
     result = ma_resource_manager_data_stream_init_page_buffer(&stream);
-    CHECK(21, result == MA_OUT_OF_MEMORY && state.pageAllocationCount == 1 && state.freeCount == 1 && state.backendUninitCount == 1);
-    CHECK(22, stream.pPageData == NULL && stream.isDecoderInitialized == MA_FALSE);
+    CHECK(22, result == MA_OUT_OF_MEMORY && state.pageAllocationCount == 1 && state.freeCount == 1 && state.backendUninitCount == 1);
+    CHECK(23, stream.pPageData == NULL && stream.isDecoderInitialized == MA_FALSE);
 
     /* The free job must skip the decoder already released by the load job. */
     if (stream.isDecoderInitialized) ma_decoder_uninit(&stream.decoder);
-    CHECK(23, state.freeCount == 1);
+    CHECK(24, state.freeCount == 1);
 
     ma_data_source_uninit((ma_data_source*)&backend);
     return 0;
