@@ -853,3 +853,11 @@ Validation status:
 - Patch 0026, regression, Makefile target and full-header workflow integration are implemented.
 - Full ordered patch application, clean/no-fuzz status for all three hunks, smoke/C89/C11/C++17/MinGW compile checks and both 23-check sanitizer variants are pending GitHub Actions. Do not mark 0026 accepted until complete logs are inspected.
 - Patches 0021–0025 remain ACCEPTED within their documented Linux validation boundaries. REPAIR-004 remains OPEN for native-platform and broader end-to-end validation; REPAIR-005 remains DEFERRED.
+
+
+### Patch 0026 regression amendment — exact hunk anchor and local-clock diagnostics
+
+- Exploratory run #52318383525 applied the first Patch 0026 hunk with fuzz 2 and then failed at the local-time case assertion (check 17). All earlier targets and `ALL PASSED` were successful; the failure was in the newly added runtime regression, not compilation.
+- Replaced the helper-insertion hunk with a one-line exact replacement of the `ma_node_read_pcm_frames()` forward declaration. The revised first hunk now has one exact context line and is intended to apply without fuzz.
+- Added `NODE_GRAPH_LOCAL_CLOCK_DIAG` output before check 17, logging the result, frame count, source remainder, source local time and graph time. This will distinguish incorrect frame limiting from a different short-read/error path.
+- The updated patch and test blobs must be exercised by a new full-header CI run. The earlier failed run is superseded for validation and does not count as Patch 0026 acceptance.
