@@ -5,6 +5,7 @@
 
 #include <stdio.h>
 #include <limits.h>
+#include <stdint.h>
 
 static ma_uint32 g_checkCount = 0;
 
@@ -98,6 +99,26 @@ static int test_fader_process_cursor_upper_bound(void)
     return 0;
 }
 
+static int test_fader_process_int64_min_preroll(void)
+{
+    ma_fader_config config;
+    ma_fader fader;
+    float framesIn[3] = {1, 2, 3};
+    float framesOut[3] = {-1, -1, -1};
+    ma_result result;
+
+    config = ma_fader_config_init(ma_format_f32, 1, 48000);
+    result = ma_fader_init(&config, &fader);
+    CHECK(19, result == MA_SUCCESS);
+
+    fader.cursorInFrames = (ma_int64)INT64_MIN;
+    result = ma_fader_process_pcm_frames(&fader, framesOut, framesIn, 3);
+    CHECK(20, result == MA_SUCCESS && fader.cursorInFrames == (ma_int64)INT64_MIN + 3);
+    CHECK(21, framesOut[0] == 1 && framesOut[1] == 2 && framesOut[2] == 3);
+
+    return 0;
+}
+
 int main(void)
 {
     int result;
@@ -107,6 +128,8 @@ int main(void)
     result = test_fader_set_fade_offset_bounds();
     if (result != 0) return result;
     result = test_fader_process_cursor_upper_bound();
+    if (result != 0) return result;
+    result = test_fader_process_int64_min_preroll();
     if (result != 0) return result;
 
     printf("FADER_CURSOR_OVERFLOW_RESULT=PASS checks=%u\n", (unsigned int)g_checkCount);
