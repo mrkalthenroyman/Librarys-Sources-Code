@@ -17530,3 +17530,55 @@ Acceptance boundary:
 ======================================================================
 END OF PATCH 0023 ACCEPTANCE RECORD
 ======================================================================
+
+
+
+======================================================================
+PATCH 0024 IMPLEMENTATION — NODE GRAPH CACHE AND STACK SIZE GUARDS
+======================================================================
+
+Files:
+- Patch: miniaudoi-fork_fixes/ma-fork/patches/0024-node-graph-processing-cache-and-stack-size-guards.patch
+- Regression: miniaudoi-fork_fixes/ma-fork/tests/node_graph_cache_guards.c
+- Make target: node-graph-cache-guards, included in make check.
+- Full-header workflow runs default and MA_NO_STDINT variants.
+- Immutable upstream/miniaudio.h and patches 0001–0023 have not been modified.
+
+Source audit and implemented changes:
+1. Added ma_node_graph_size_add_checked() and ma_node_graph_size_align_checked() for checked size_t accumulation and power-of-two alignment.
+2. Added ma_stack_get_allocation_size(): validates fixed stack-header plus payload allocation size before ma_malloc().
+3. Reworked ma_stack_alloc():
+   - rejects null stacks and invalid offsets;
+   - checks padded allocation alignment before arithmetic;
+   - calculates remaining capacity by subtraction;
+   - proves that header plus aligned payload fit before pointer formation or offset update.
+4. Defensive ma_stack_free() validation prevents corrupt offsets/underflow before reducing the stack offset.
+5. Added ma_node_graph_get_processing_cache_size() using ma_get_array_size_in_bytes() for processingSizeInFrames × channels × sizeof(float).
+6. Added ma_node_graph_get_default_pre_mix_stack_size() using checked channel × MA_DEFAULT_PREMIX_STACK_SIZE_PER_CHANNEL arithmetic.
+7. ma_node_graph_init() now rejects null config, channels 0 or >=256, and unrepresentable processing cache/premix stack sizes before initializing/allocating the graph's cache resources.
+8. ma_node_translate_bus_counts() validates each input/output bus channel count 1..255 before it can be stored in ma_uint8, instead of depending only on MA_ASSERT.
+9. ma_node_get_heap_layout() now checks:
+   - input/output bus array counts × element sizes;
+   - alignment of bus arrays;
+   - per-bus cache capacity × bytes per frame;
+   - addition of all cache regions;
+   - cache-region alignment and total node heap additions.
+10. ma_node_graph_read_pcm_frames() uses checked byte counts for processing-cache copy/move and a checked frame × channel sample offset before moving cached float samples.
+11. No public structure layout or ABI changes.
+
+Focused regression:
+- 31 sequential checks in node_graph_cache_guards.c.
+- Checks include size_t addition overflow, alignment overflow/invalid alignment, stack allocation-size overflow, real stack allocation/free, a failed too-large allocation that must not corrupt stack offset, invalid stack offset, processing-cache byte sizing, default premix stack sizing, invalid channel counts, node heap layout, graph init input validation, and consecutive reads exercising processing-cache consumption.
+- The two builds are default and MA_NO_STDINT; both use ASan/UBSan/float-cast-overflow. LeakSanitizer remains disabled following the existing suite convention.
+- The test defines MA_NO_DEVICE_IO and validates the software Node Graph processing path; no live audio hardware or native backend runtime is claimed.
+
+Validation status:
+- Patch/test/Makefile/workflow integration is IMPLEMENTED.
+- Full ordered patch-stack application, no-fuzz status for all nine Patch 0024 hunks, full smoke/compile matrix and both 31-check sanitizer runs are PENDING CI.
+- No acceptance is claimed until complete GitHub Actions logs are inspected.
+- Patches 0021–0023 remain ACCEPTED within their documented Linux test boundaries.
+- REPAIR-004 remains OPEN for native platform and broader end-to-end engine validation. REPAIR-005 remains DEFERRED.
+
+======================================================================
+END OF PATCH 0024 IMPLEMENTATION — PENDING FULL CI
+======================================================================
