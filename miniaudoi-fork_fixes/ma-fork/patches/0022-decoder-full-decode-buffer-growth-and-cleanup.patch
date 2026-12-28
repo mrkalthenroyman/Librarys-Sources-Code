@@ -1,0 +1,260 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -67908,6 +67908,52 @@
+ }
+ 
+ 
++
++/*
++Calculates the next capacity and byte size for the decoder's full-decode PCM buffer.
++All count growth and count × bytes-per-frame arithmetic is checked before narrowing to size_t.
++*/
++static MA_INLINE ma_result ma_decoder_get_full_decode_buffer_capacity(
++    ma_uint64 currentCapacityInFrames,
++    ma_uint64 bytesPerFrame,
++    ma_uint64* pNewCapacityInFrames,
++    size_t* pNewCapacityInBytes)
++{
++    ma_uint64 newCapacityInFrames;
++    size_t newCapacityInBytes;
++    ma_result result;
++
++    if (pNewCapacityInFrames == NULL || pNewCapacityInBytes == NULL) {
++        return MA_INVALID_ARGS;
++    }
++    if (bytesPerFrame == 0) {
++        return MA_INVALID_DATA;
++    }
++    if (bytesPerFrame > (ma_uint64)MA_SIZE_MAX) {
++        return MA_TOO_BIG;
++    }
++
++    if (currentCapacityInFrames == 0) {
++        newCapacityInFrames = 4096;
++    } else {
++        if (!ma_uint64_mul_checked(currentCapacityInFrames, 2, &newCapacityInFrames)) {
++            return MA_TOO_BIG;
++        }
++        if (newCapacityInFrames <= currentCapacityInFrames) {
++            return MA_TOO_BIG;
++        }
++    }
++
++    result = ma_get_array_size_in_bytes(newCapacityInFrames, (size_t)bytesPerFrame, &newCapacityInBytes);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    *pNewCapacityInFrames = newCapacityInFrames;
++    *pNewCapacityInBytes = newCapacityInBytes;
++    return MA_SUCCESS;
++}
++
+ static ma_result ma_decoder__full_decode_and_uninit(ma_decoder* pDecoder, ma_decoder_config* pConfigOut, ma_uint64* pFrameCountOut, void** ppPCMFramesOut)
+ {
+     ma_result result;
+@@ -1,81 +47,126 @@
+-/*
+-Audio playback and capture library. Choice of public domain or MIT-0. See license statements at the end of this file.
+-miniaudio - v0.11.26 - 2026-10-31
+-
+-David Reid - mackron@gmail.com
+-
+-Website:       https://miniaud.io
+-Documentation: https://miniaud.io/docs
+-GitHub:        https://github.com/mackron/miniaudio
+-*/
+-
+-/*
+-1. Introduction
+-===============
+-To use miniaudio, just include "miniaudio.h" like any other header and add "miniaudio.c" to your
+-source tree. If you don't want to add it to your source tree you can compile and link to it like
+-any other library. Note that ABI compatibility is not guaranteed between versions, even with bug
+-fix releases, so take care if compiling as a shared object.
+-
+-miniaudio includes both low level and high level APIs. The low level API is good for those who want
+-to do all of their mixing themselves and only require a light weight interface to the underlying
+-audio device. The high level API is good for those who have complex mixing and effect requirements.
+-
+-In miniaudio, objects are transparent structures. Unlike many other libraries, there are no handles
+-to opaque objects which means you need to allocate memory for objects yourself. In the examples
+-presented in this documentation you will often see objects declared on the stack. You need to be
+-careful when translating these examples to your own code so that you don't accidentally declare
+-your objects on the stack and then cause them to become invalid once the function returns. In
+-addition, you must ensure the memory address of your objects remain the same throughout their
+-lifetime. You therefore cannot be making copies of your objects.
+-
+-A config/init pattern is used throughout the entire library. The idea is that you set up a config
+-object and pass that into the initialization routine. The advantage to this system is that the
+-config object can be initialized with logical defaults and new properties added to it without
+-breaking the API. The config object can be allocated on the stack and does not need to be
+-maintained after initialization of the corresponding object.
+-
+-
+-1.1. Low Level API
+-------------------
+-The low level API gives you access to the raw audio data of an audio device. It supports playback,
+-capture, full-duplex and loopback (WASAPI only). You can enumerate over devices to determine which
+-physical device(s) you want to connect to.
+-
+-The low level API uses the concept of a "device" as the abstraction for physical devices. The idea
+-is that you choose a physical device to emit or capture audio from, and then move data to/from the
+-device when miniaudio tells you to. Data is delivered to and from devices asynchronously via a
+-callback which you specify when initializing the device.
+-
+-When initializing the device you first need to configure it. The device configuration allows you to
+-specify things like the format of the data delivered via the callback, the size of the internal
+-buffer and the ID of the device you want to emit or capture audio from.
+-
+-Once you have the device configuration set up you can initialize the device. When initializing a
+-device you need to allocate memory for the device object beforehand. This gives the application
+-complete control over how the memory is allocated. In the example below we initialize a playback
+-device on the stack, but you could allocate it on the heap if that suits your situation better.
+-
+-    ```c
+-    void data_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount)
+-    {
+-        // In playback mode copy data to pOutput. In capture mode read data from pInput. In full-duplex mode, both
+-        // pOutput and pInput will be valid and you can move data from pInput into pOutput. Never process more than
+-        // frameCount frames.
+-    }
+-
+-    int main()
+-    {
+-        ma_device_config config = ma_device_config_init(ma_device_type_playback);
+-        config.playback.format   = ma_format_f32;   // Set to ma_format_unknown to use the device's native format.
+-        config.playback.channels = 2;               // Set to 0 to use the device's native channel count.
+-        config.sampleRate        = 48000;           // Set to 0 to use the device's native sample rate.
+-        config.dataCallback      = data_callback;   // This function will be called when miniaudio needs more data.
+-        config.pUserData         = pMyCustomData;   // Can be accessed from the device object (device.pUserData).
+-
+-        ma_device device;
+-        if (ma_device_init(NULL, &config, &device) != MA_SUCCESS) {
+-            return -1;  // Failed to initialize the device.
++static ma_result ma_decoder__full_decode_and_uninit(ma_decoder* pDecoder, ma_decoder_config* pConfigOut, ma_uint64* pFrameCountOut, void** ppPCMFramesOut)
++{
++    ma_result result;
++    ma_uint64 totalFrameCount;
++    ma_uint64 bytesPerFrame;
++    ma_uint64 dataCapacityInFrames;
++    void* pPCMFramesOut;
++
++    if (pDecoder == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    MA_ASSERT(pDecoder != NULL);
++
++    if (pFrameCountOut != NULL) {
++        *pFrameCountOut = 0;
++    }
++    if (ppPCMFramesOut != NULL) {
++        *ppPCMFramesOut = NULL;
++    }
++
++    totalFrameCount = 0;
++    bytesPerFrame = ma_get_bytes_per_frame(pDecoder->outputFormat, pDecoder->outputChannels);
++    dataCapacityInFrames = 0;
++    pPCMFramesOut = NULL;
++    result = MA_SUCCESS;
++
++    /* The frame count is unknown until we try reading. Thus, we just run in a loop. */
++    for (;;) {
++        ma_uint64 frameCountToTryReading;
++        ma_uint64 framesJustRead;
++        size_t bufferSizeInBytes;
++        size_t writeOffsetInBytes;
++
++        /* Make room if there's not enough. */
++        if (totalFrameCount == dataCapacityInFrames) {
++            ma_uint64 newDataCapacityInFrames;
++            size_t newDataCapacityInBytes;
++            void* pNewPCMFramesOut;
++
++            result = ma_decoder_get_full_decode_buffer_capacity(
++                dataCapacityInFrames,
++                bytesPerFrame,
++                &newDataCapacityInFrames,
++                &newDataCapacityInBytes);
++            if (result != MA_SUCCESS) {
++                goto on_error;
++            }
++
++            pNewPCMFramesOut = ma_realloc(pPCMFramesOut, newDataCapacityInBytes, &pDecoder->allocationCallbacks);
++            if (pNewPCMFramesOut == NULL) {
++                result = MA_OUT_OF_MEMORY;
++                goto on_error;
++            }
++
++            dataCapacityInFrames = newDataCapacityInFrames;
++            pPCMFramesOut = pNewPCMFramesOut;
++            bufferSizeInBytes = newDataCapacityInBytes;
++            (void)bufferSizeInBytes;
++        }
++
++        if (totalFrameCount > dataCapacityInFrames) {
++            result = MA_INVALID_DATA;
++            goto on_error;
++        }
++
++        frameCountToTryReading = dataCapacityInFrames - totalFrameCount;
++        if (frameCountToTryReading == 0) {
++            result = MA_INVALID_DATA;
++            goto on_error;
++        }
++
++        result = ma_get_array_size_in_bytes(totalFrameCount, (size_t)bytesPerFrame, &writeOffsetInBytes);
++        if (result != MA_SUCCESS) {
++            goto on_error;
++        }
++
++        result = ma_decoder_read_pcm_frames(pDecoder, ma_offset_ptr(pPCMFramesOut, writeOffsetInBytes), frameCountToTryReading, &framesJustRead);
++        if (framesJustRead > frameCountToTryReading) {
++            result = MA_INVALID_DATA;
++            goto on_error;
++        }
++
++        totalFrameCount += framesJustRead;
++
++        if (result == MA_AT_END) {
++            /* End-of-stream is the normal termination condition for a full decode. */
++            result = MA_SUCCESS;
++            break;
++        }
++        if (result != MA_SUCCESS) {
++            goto on_error;
++        }
++
++        if (framesJustRead < frameCountToTryReading) {
++            break;
++        }
++    }
++
++    if (pConfigOut != NULL) {
++        pConfigOut->format     = pDecoder->outputFormat;
++        pConfigOut->channels   = pDecoder->outputChannels;
++        pConfigOut->sampleRate = pDecoder->outputSampleRate;
++    }
++
++    if (ppPCMFramesOut != NULL) {
++        *ppPCMFramesOut = pPCMFramesOut;
++    } else {
++        ma_free(pPCMFramesOut, &pDecoder->allocationCallbacks);
++    }
++
++    if (pFrameCountOut != NULL) {
++        *pFrameCountOut = totalFrameCount;
++    }
++
++    ma_decoder_uninit(pDecoder);
++    return MA_SUCCESS;
++
++on_error:
++    ma_free(pPCMFramesOut, &pDecoder->allocationCallbacks);
++    ma_decoder_uninit(pDecoder);
++    return result;
++}
+         }
+ 
+         ma_device_start(&device);     // The device is sleeping by default so you'll need to start it manually.
