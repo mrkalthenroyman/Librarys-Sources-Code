@@ -643,23 +643,23 @@ Acceptance — GitHub Actions run #52287647648:
 ## REPAIR-004 follow-up audit — Resource Manager fully decoded data path (candidate 0023; audit only)
 
 Immutable upstream:
-- `upstream/miniaudio.h`, blob `b8f61372d97c88b54b97227a5d1d60902726b8e4).
+- `upstream/miniaudio.h`, blob `b8f61372d97c88b54b97227a5d1d60902726b8e4`.
 - Main initializer: `ma_resource_manager_data_buffer_node_init_supply_decoded()`, source lines 70675–70766.
-- Synchronous caller: `ma_resource_manager_data_buffer_node_acquire()), source lines 71087–71210.
-- Node memory owner: `ma_resource_manager_data_buffer_node_free()), source lines 70031–70069.
-- Page decoder: `ma_resource_manager_data_buffer_node_decode_next_page()), source starts at line 70767.
-- Async page job: `ma_job_process__resource_manager__page_data_buffer_node()), source starts at line 73239.
+- Synchronous caller: `ma_resource_manager_data_buffer_node_acquire()`, source lines 71087–71210.
+- Node memory owner: `ma_resource_manager_data_buffer_node_free()`, source lines 70031–70069.
+- Page decoder: `ma_resource_manager_data_buffer_node_decode_next_page()`, source starts at line 70767.
+- Async page job: `ma_job_process__resource_manager__page_data_buffer_node()`, source starts at line 73239.
 - No Patch 0023 is created in this audit.
 
 Confirmed findings:
 1. Decoder-init length failure leak:
    - `init_supply_decoded()` allocates `pDecoder` and initializes it successfully.
    - If `ma_decoder_get_length_in_pcm_frames()` fails, it returns the error directly at source line 70701.
-   - It does not call `ma_decoder_uninit(pDecoder)) or `ma_free(pDecoder, ...)`. The caller receives no `ppDecoder` and cannot release either object. This leaks the decoder backend/VFS/converter/cache and the heap object.
+   - It does not call `ma_decoder_uninit(pDecoder)` or `ma_free(pDecoder, ...)`. The caller receives no `ppDecoder` and cannot release either object. This leaks the decoder backend/VFS/converter/cache and the heap object.
 
 2. Known-length PCM allocation multiplication is unchecked:
    - It calculates `totalFrameCount * ma_get_bytes_per_frame(...)` into a `ma_uint64` `dataSizeInBytes`, then compares the already-computed product to `MA_SIZE_MAX`.
-   - The multiplication can overflow before the comparison. For example, a frame count whose byte product is an exact multiple of (2^{64}) can wrap to zero and pass the limit check; the subsequent allocation can be tiny while the later silence-fill/decode code assumes the full frame count.
+   - The multiplication can overflow before the comparison. For example, a frame count whose byte product is an exact multiple of 2^64 can wrap to zero and pass the limit check; the subsequent allocation can be tiny while the later silence-fill/decode code assumes the full frame count.
    - Patch 0011 widened BPF to `ma_uint64`, but does not make this product checked. Patch 0018's `ma_get_array_size_in_bytes()` is available for a safe count × element-size result.
 
 3. Synchronous partial decoded-data cleanup:
@@ -671,10 +671,10 @@ Confirmed findings:
 
 4. Related page size arithmetic:
    - `ma_resource_manager_data_buffer_node_decode_next_page()` computes `MA_RESOURCE_MANAGER_PAGE_SIZE_IN_MILLISECONDS * (pDecoder->outputSampleRate/1000)` into a `ma_uint64`. With the default 1000-ms macro and uint32 sample rate, the product is just below the uint32 limit, but an overridden duration can make the intermediate expression overflow before assignment.
-   - The current page geometry is not validated as nonzero before use. It should be handled consistently with the already-accepted 0021 streaming-page helper, but a private Resource Manager decoded-page helper or a carefully shared internal helper needs review before implementation.
+   - The current page geometry is not validated as nonzero before use. It should be handled consistently with the accepted 0021 streaming-page helper, but a private Resource Manager decoded-page helper or a carefully shared internal helper needs review before implementation.
 
 Scope proposal for candidate Patch 0023:
-- Harden the known-length totalFrameCount × BPF calculation with `ma_get_array_size_in_bytes()` and transactional output state.
+- Harden the known-length `totalFrameCount × BPF` calculation with `ma_get_array_size_in_bytes()` and transactional output state.
 - Route the decoder length failure through one cleanup path that uninitializes and frees `pDecoder` exactly once.
 - Fix synchronous failure cleanup so a partially initialized owned node releases decoded/decoded-paged content before the node object is freed; preserve the existing asynchronous node lifetime/job-order rules.
 - Validate decoded-page frame geometry using wide arithmetic before allocating pages.
@@ -692,4 +692,4 @@ Status:
 - Findings are based on static source control-flow and arithmetic review; no crafted-file overwrite or runtime reproduction is claimed.
 - No Patch 0023 or code change was created.
 - Keep this Resource Manager path separate from Decoder full-decode Patch 0022.
-- Patch 0021 remains ACCEPTED within its recorded Ubuntu 24.04 x86_64/GCC validation boundary. Patch 0022 remains pending full CI. REPAIR-004 remains OPEN; REPAIR-005 remains DEFERRED.
+- Patch 0021 and Patch 0022 are ACCEPTED within their documented Ubuntu 24.04 x86_64/GCC validation boundaries. REPAIR-004 remains OPEN; REPAIR-005 remains DEFERRED.
