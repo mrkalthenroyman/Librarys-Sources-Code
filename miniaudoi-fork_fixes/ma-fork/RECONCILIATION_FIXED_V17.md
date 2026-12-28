@@ -735,30 +735,45 @@ Acceptance — GitHub Actions run #52296628583:
 
 
 
-## Patch 0024 implementation — Node Graph processing cache and stack sizing
+## Patch 0024 — Node Graph processing cache and stack sizing
 
 Files:
 - Patch: `patches/0024-node-graph-processing-cache-and-stack-size-guards.patch`.
 - Regression: `tests/node_graph_cache_guards.c`.
-- Make target: `make node-graph-cache-guards`; included in `make check) and full-header CI.
-- Immutable `upstream/miniaudio.h` and patches 0001–0023 are unchanged.
+- Make target: `make node-graph-cache-guards`; included in `make check` and full-header CI.
+- Patch blob SHA: `490ae040affeb2522284998115b96146d47d5e15`.
+- Regression blob SHA: `1bf9984140a3fb79c7e587070cc65b15fafff412`.
+- Immutable upstream snapshot: `b8f61372d97c88b54b97227a5d1d60902726b8e4`; it is unchanged. Patches 0001–0023 are unchanged.
 
 Implementation:
 - Added checked size_t addition and power-of-two alignment helpers for Node Graph internal layouts.
 - Added `ma_stack_get_allocation_size()` so `ma_stack_init()` checks fixed-header plus payload allocation before calling `ma_malloc()`.
-- Reworked `ma_stack_alloc()`: checked alignment, verifies remaining capacity via subtraction, and forms the allocation pointer only after proving the allocation fits. Defensive `ma_stack_free()` guards offset underflow.
-- Added checked helpers for processing-cache and default premix-stack sizes; Node Graph initialization now rejects null config, channels outside 1–255, and unrepresentable cache/stack sizes before node initialization and allocation.
-- `ma_node_translate_bus_counts()` now validates each input/output channel count in 1–255 rather than relying on debug-only assertions before the value is stored in `ma_uint8`.
+- Reworked `ma_stack_alloc()`: checked alignment, verifies remaining capacity by subtraction, and forms the allocation pointer only after proving the allocation fits. Defensive `ma_stack_free()` guards offset underflow.
+- Added checked helpers for processing-cache and default premix-stack sizes; Node Graph initialization rejects null config, channels outside 1–255, and unrepresentable cache/stack sizes before node initialization and allocation.
+- `ma_node_translate_bus_counts()` validates each input/output bus channel count in 1–255 before the count is stored in `ma_uint8`.
 - Reworked node heap layout sizing: checked bus-array sizes, per-bus cache byte counts, cumulative cache size, alignment and total heap additions.
 - Reworked processing-cache copy/move arithmetic with checked byte sizes and checked sample offset before copying or moving cached floats.
 - No public struct layout or ABI changes.
 
 Focused regression:
-- 37 sequential checks cover checked addition/alignment, stack total-size boundaries, real stack allocation and free, failed over-capacity requests and invalid offsets, processing-cache/premix sizing, invalid channel limits, node heap layout and graph initialization validation. A maximum-size 254-input/254-output bus layout at the 65535-frame cache cap exercises cumulative heap sizing (overflow on 32-bit; representable on 64-bit). A synthetic 64-frame data source is attached to the graph endpoint: the first 3-frame read fills the 64-frame processing cache, then a second 5-frame read consumes from the cached remainder (the test checks 61 then 56 frames remain).
-- Default and `MA_NO_STDINT` variants use ASan/UBSan/float-cast-overflow; LeakSanitizer is disabled in line with the existing suite.
-- The regression defines `MA_NO_DEVICE_IO`: it validates software Node Graph processing/cache paths without a physical device or native audio backend.
+- 37 unique sequential checks passed in both default and `MA_NO_STDINT`.
+- Coverage includes checked size addition/alignment, stack total-size boundaries, actual stack allocation/free, rejected over-capacity requests and invalid offsets, processing-cache/premix sizing, invalid bus channel limits, heap layout, graph initialization, and sequential processing-cache consumption.
+- The regression attaches a synthetic 64-frame data source to a 2-channel graph. With processing size 64, the first read requests 3 frames and leaves 61 in cache; a following 5-frame read consumes cached frames and leaves 56.
+- A maximum-size 254-input/254-output bus layout at a 65535-frame cache cap exercises cumulative heap-size calculation. The current CI host is 64-bit; the 32-bit overflow outcome is encoded in the test but was not executed on a 32-bit runner.
+- Both variants use ASan, UBSan and float-cast-overflow. LeakSanitizer is disabled in line with the existing suite convention.
+- The regression defines `MA_NO_DEVICE_IO`: it exercises the software Node Graph path, not physical audio hardware or a native audio backend.
 
-Validation status:
-- Patch 0024, regression, Makefile target and full-header workflow integration are implemented.
-- Full ordered patch application, no-fuzz status for all nine hunks, smoke and C89/C11/C++17/MinGW compile checks, and both 37-check sanitizer variants are pending GitHub Actions. Do not mark 0024 accepted until the complete logs are inspected.
-- Patch 0021, 0022 and 0023 remain ACCEPTED within their recorded Ubuntu 24.04 x86_64/GCC boundaries. REPAIR-004 remains OPEN for native-platform and full end-to-end validation; REPAIR-005 remains DEFERRED.
+Acceptance — GitHub Actions run #52305231393:
+- Run URL: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52305231393
+- Job: `161761811182`; tested head: `84ceba262a2dc4284af56a6d1df92680c10eb1ef`. The run and job concluded `success` on 2026-12-28.
+- Immutable upstream snapshot verification passed.
+- Ordered patch stack 0001–0024 applied. All nine Patch 0024 hunks succeeded without fuzz at generated-header lines 75816, 75849, 75876, 75902, 75927, 76058, 76156, 76873 and 76946.
+- The workflow's `find build -maxdepth 1 -type f -name '*.rej' -print` returned no reject paths. `build/miniaudio.h.orig` was the ordinary patch backup, not a reject.
+- A fuzz-1 notice exists for an earlier hunk in patch 0010 in the ordered stack; no Patch 0024 hunk used fuzz.
+- Results: `NODE_GRAPH_CACHE_GUARDS_RESULT=PASS checks=37` in default and `MA_NO_STDINT`.
+- Related regression results in this same run: Resource Manager streaming page test 24 checks in both variants; decoder full-decode growth 26 checks in both; Resource Manager decoded-buffer guards 26 checks in both.
+- Full smoke/header regression: `ALL PASSED`. C89, C11 and C++17 compile checks passed. MinGW cross-compilation of the library and extension passed (compile-only).
+- The pre-existing non-fatal C89 `-Wlong-long` warning at `0x7FFFFFFFULL` in `ma_pcm_rb_pointer_distance()` remains separately tracked; it is unrelated to Patch 0024.
+- Generated full-stack header SHA-256: `fefa5d6b0835b86f038a0707ea8cfb2661f0fe477da530ca82c2575e2d99b1f1`.
+- Patch 0024 is ACCEPTED for Ubuntu 24.04 x86_64/GCC full-header and focused software-Node-Graph validation only. The 32-bit runtime branch, physical audio devices, native Windows/macOS/Android/BSD/ARM runtime, and multithreaded device callback interaction are not covered.
+- Patches 0021, 0022 and 0023 remain ACCEPTED within their documented boundaries. REPAIR-004 remains OPEN for native-platform and broader end-to-end validation; REPAIR-005 remains DEFERRED.
