@@ -248,11 +248,10 @@ static int test_capacity_helper(void)
 
     if (sizeof(size_t) < sizeof(ma_uint64)) {
         result = ma_decoder_get_full_decode_buffer_capacity(1, (ma_uint64)MA_SIZE_MAX + 1, &newCapacity, &newBytes);
-        CHECK(8, result == MA_TOO_BIG && newCapacity == 0x12345678 && newBytes == (size_t)0x12345678);
     } else {
         result = ma_decoder_get_full_decode_buffer_capacity((ma_uint64)-1, 1, &newCapacity, &newBytes);
-        CHECK(8, result == MA_TOO_BIG && newCapacity == 0x12345678 && newBytes == (size_t)0x12345678);
     }
+    CHECK(8, result == MA_TOO_BIG && newCapacity == 0x12345678 && newBytes == (size_t)0x12345678);
 
     return 0;
 }
