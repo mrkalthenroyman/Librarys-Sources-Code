@@ -167,6 +167,13 @@ static int test_page_offsets(void)
     CHECK(15, result == MA_INVALID_ARGS && offset == (size_t)352000);
     result = ma_resource_manager_data_stream_get_page_offset_in_bytes((ma_uint32)-1, 1, (ma_uint32)-1, (ma_uint64)-1, &offset);
     CHECK(16, result == MA_TOO_BIG && offset == (size_t)352000);
+
+    result = ma_resource_manager_data_stream_get_page_offset_in_bytes((ma_uint32)-1, 1, (ma_uint32)-1, 1, &offset);
+    if (sizeof(size_t) > sizeof(ma_uint32)) {
+        CHECK(17, result == MA_SUCCESS && offset == (size_t)8589934590ULL);
+    } else {
+        CHECK(17, result == MA_TOO_BIG && offset == (size_t)352000);
+    }
     return 0;
 }
 
