@@ -164,6 +164,12 @@ static int test_local_time_boundary(void)
 
     framesRead = 0;
     result = ma_node_graph_read_pcm_frames(&graph, framesOut, 8, &framesRead);
+    printf("NODE_GRAPH_LOCAL_CLOCK_DIAG result=%d framesRead=%llu sourceRemaining=%llu sourceLocalTime=%llu graphTime=%llu\n",
+        (int)result,
+        (unsigned long long)framesRead,
+        (unsigned long long)source.remainingFrames,
+        (unsigned long long)ma_node_get_time((ma_node*)&sourceNode),
+        (unsigned long long)ma_node_graph_get_time(&graph));
     CHECK(17, result == MA_SUCCESS && framesRead == 4);
     CHECK(18, source.remainingFrames == 60);
     CHECK(19, ma_node_get_time((ma_node*)&sourceNode) == maxValue);
