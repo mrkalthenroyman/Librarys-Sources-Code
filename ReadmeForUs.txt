@@ -17729,3 +17729,58 @@ Validation status:
 ======================================================================
 END OF PATCH 0025 IMPLEMENTATION — PENDING FULL CI
 ======================================================================
+
+
+
+======================================================================
+PATCH 0025 ACCEPTANCE — ENGINE/SOUND TIME CONVERSION OVERFLOW GUARDS
+======================================================================
+
+Final successful CI:
+- Workflow: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52315807364
+- Job: 161797647510
+- Tested commit: 429b2cd3eaff92e3678ba430375ae8e14c530002
+- Date: 2026-12-28; run and job conclusion SUCCESS.
+- Immutable upstream snapshot verification passed; upstream blob remains b8f61372d97c88b54b97227a5d1d60902726b8e4.
+
+Patch/test identity:
+- Patch: miniaudoi-fork_fixes/ma-fork/patches/0025-engine-time-conversion-overflow-guards.patch
+- Patch blob SHA: 4a8f9bb51c9181859be767630131809fb6eb3331
+- Regression: miniaudoi-fork_fixes/ma-fork/tests/engine_time_conversion_guards.c
+- Regression blob SHA: 5dbae0f542d5f8b46ac86d7da42a99b671d95713
+- Both blobs are part of tested commit 429b2cd3eaff92e3678ba430375ae8e14c530002.
+
+Patch application:
+- Ordered patch stack 0001–0025 applied.
+- All 15 Patch 0025 hunks succeeded without fuzz:
+  #1 79983; #2 80315; #3 80570; #4 80579; #5 80594;
+  #6 80603; #7 81437; #8 81455; #9 81901; #10 81933;
+  #11 81970; #12 81994; #13 82026; #14 82063; #15 82144.
+- Pre-build find for build/*.rej emitted no reject path.
+- Diagnostic ZIP contains miniaudio.h, miniaudio.h.orig and patch.log; it does not contain miniaudio.h.rej. The .orig is the normal patch backup.
+- A fuzz-1 notice exists on an earlier hunk in patch 0010; none of Patch 0025's 15 hunks used fuzz.
+
+Focused regression:
+- ENGINE_TIME_CONVERSION_GUARDS_RESULT=PASS checks=39 in default and MA_NO_STDINT.
+- Both variants used AddressSanitizer, UndefinedBehaviorSanitizer and float-cast-overflow. LeakSanitizer is disabled consistently with the existing suite.
+- Covered millis↔frames conversion/rounding, UINT64_MAX boundary behavior, zero sample rate, seconds NaN/infinity/negative/range validation, gain-smoothing default/override/narrowing, Engine init/time APIs, Sound setter no-partial-update behavior, stop-time addition overflow, and saturating Sound time getter.
+- Test build defines MA_NO_DEVICE_IO and MA_NO_RESOURCE_MANAGER; no physical device/native backend runtime is claimed.
+
+Full build validation:
+- Full smoke/header marker: ALL PASSED.
+- C89, C11, C++17 compile checks passed.
+- MinGW cross-compilation of miniaudio.c and ma_ext.c passed (compile-only).
+- Related tests in the same run: Node Graph cache guards 37 checks x2; Resource Manager stream pages 24 x2; decoder full-decode growth 26 x2; Resource Manager decoded-buffer guards 26 x2.
+- Generated full-stack header SHA-256: dab59b365ee30fcd6a714fec2b574befd82c4658e06319b981607272977990fd.
+- Existing non-fatal C89 -Wlong-long warning at 0x7FFFFFFFULL in ma_pcm_rb_pointer_distance() remains separate and unrelated.
+
+Acceptance boundary:
+- Patch 0025 is ACCEPTED for Ubuntu 24.04 x86_64/GCC full-header and focused software Engine/Sound time conversion validation only.
+- No physical audio-device or native Windows/macOS/Android/BSD/ARM runtime is covered.
+- Patches 0021–0024 remain ACCEPTED within their documented boundaries.
+- REPAIR-004 remains OPEN for native-platform and broader end-to-end validation. REPAIR-005 remains DEFERRED.
+- main, immutable upstream and patches 0001–0024 were not modified by Patch 0025.
+
+======================================================================
+END OF PATCH 0025 ACCEPTANCE RECORD
+======================================================================
