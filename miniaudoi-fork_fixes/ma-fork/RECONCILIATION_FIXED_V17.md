@@ -825,39 +825,47 @@ Acceptance — GitHub Actions run #52315807364:
 
 
 
-## Patch 0026 implementation — Node Graph global/local clock overflow guards
+## Patch 0026 — Node Graph global/local clock overflow guards
 
 Files:
 - Patch: `patches/0026-node-graph-global-and-local-time-overflow-guards.patch`.
 - Regression: `tests/node_graph_time_overflow.c`.
-- Make target: `make node-graph-time-overflow`; included in `make check) and full-header CI.
-- Immutable `upstream/miniaudio.h` and patches 0001–0025 are unchanged.
+- Make target: `make node-graph-time-overflow`; included in `make check` and full-header CI.
+- Patch blob SHA: `e896d51b348a401fd55ff0f2d01145f26870b8d4`.
+- Regression blob SHA: `0eb17aa8edbfdf54220e5d5a8a6140e735e439c0`.
+- Immutable upstream snapshot: `b8f61372d97c88b54b97227a5d1d60902726b8e4`; unchanged. Patches 0001–0025 are unchanged.
 
 Implementation:
-- Added `ma_node_advance_local_time_saturating()`: advances `localTime` with an atomic compare-exchange loop; the stored time saturates at `UINT64_MAX) rather than wrapping. The CAS loop makes the increment safe if another thread calls `ma_node_set_time()` concurrently.
-- In `ma_node_read_pcm_frames()`, clamps the requested frame count to both `UINT64_MAX - globalTime` and `UINT64_MAX - localTime` before forming `globalTimeEnd). The narrowing to `ma_uint32` only occurs after proving the available range is smaller than the original `ma_uint32` request.
-- A zero representable frame range returns `MA_SUCCESS) with `pFramesRead=0` and does not read attachments or invoke processing callbacks.
-- Replaced the unchecked atomic local-time fetch-add with the saturating CAS helper.
-- Nested input-bus reads receive a global time within the clipped range, so their `globalTime + framesProcessed` additions also remain representable.
+- Added `ma_node_advance_local_time_saturating()`: advances `localTime` with an atomic compare-exchange retry loop; it saturates at `UINT64_MAX` rather than wrapping. Re-reading the current value after a failed CAS supports concurrent `ma_node_set_time()` updates.
+- In `ma_node_read_pcm_frames()`, clamps the requested frame count to both `UINT64_MAX - globalTime` and `UINT64_MAX - localTime` before forming `globalTimeEnd`.
+- The narrowing to `ma_uint32` occurs only when the available u64 time range is smaller than the original u32 frame request, so the conversion is representable.
+- When no time range remains, the function returns `MA_SUCCESS` with `pFramesRead=0` and does not read attachments or invoke processing callbacks.
+- Replaced the unchecked atomic local-time fetch-add with the saturating CAS helper. Nested input-bus reads use frame offsets within the already clipped interval.
 - No public structure layout or API signature changes.
 
 Focused regression:
-- 24 unique sequential checks planned in default and `MA_NO_STDINT`.
-- A synthetic 64-frame source is attached to a two-channel Node Graph. With graph time set to `UINT64_MAX-4), an 8-frame request must read exactly 4, consume only 4 source frames, advance the graph clock to `UINT64_MAX), and return zero on a subsequent request.
-- A second case sets the source node's local clock to `UINT64_MAX-4) while global graph time remains ordinary; an 8-frame request must again consume exactly 4 and saturate the source node's local clock.
-- A direct helper test verifies that an increment which crosses the maximum saturates, and another increment leaves it at the maximum.
-- Both variants use ASan/UBSan/float-cast-overflow; LeakSanitizer remains disabled following the existing suite convention.
-- The test defines `MA_NO_DEVICE_IO) and `MA_NO_RESOURCE_MANAGER); no physical device/native audio backend runtime is claimed.
+- 24 unique sequential checks passed in both default and `MA_NO_STDINT`.
+- Global-time boundary case: set graph time to `UINT64_MAX-4`, request 8 frames, expect exactly 4 graph frames, consume only 4 source frames, graph time reaches `UINT64_MAX`, and the next graph read returns zero.
+- Local-time boundary case: keep graph time ordinary but set the source node's local clock to `UINT64_MAX-4`. The source consumes only 4 frames and saturates its local clock. The parent graph returns the requested 8 frames because the input-bus contract pads the unavailable source tail with silence. A direct subsequent read of the source node returns zero frames.
+- Direct helper checks confirm an increment which crosses the maximum saturates and a further increment leaves the clock at the maximum.
+- Diagnostic output in the local-time case recorded: `result=MA_SUCCESS`, graph `framesRead=8`, source remainder 60 (4 frames consumed), source local time `UINT64_MAX`, graph time 108.
+- Both variants use ASan, UBSan and float-cast-overflow. LeakSanitizer remains disabled in line with the existing suite convention.
+- The test defines `MA_NO_DEVICE_IO` and `MA_NO_RESOURCE_MANAGER`; it validates the software Node Graph clock path, not a physical audio device or native backend.
 
-Validation status:
-- Patch 0026, regression, Makefile target and full-header workflow integration are implemented.
-- Full ordered patch application, clean/no-fuzz status for all three hunks, smoke/C89/C11/C++17/MinGW compile checks and both 23-check sanitizer variants are pending GitHub Actions. Do not mark 0026 accepted until complete logs are inspected.
-- Patches 0021–0025 remain ACCEPTED within their documented Linux validation boundaries. REPAIR-004 remains OPEN for native-platform and broader end-to-end validation; REPAIR-005 remains DEFERRED.
-
-
-### Patch 0026 regression amendment — exact hunk anchor and local-clock diagnostics
-
-- Exploratory run #52318383525 applied the first Patch 0026 hunk with fuzz 2 and then failed at the local-time case assertion (check 17). All earlier targets and `ALL PASSED` were successful; the failure was in the newly added runtime regression, not compilation.
-- Replaced the helper-insertion hunk with a one-line exact replacement of the `ma_node_read_pcm_frames()` forward declaration. The revised first hunk now has one exact context line and is intended to apply without fuzz.
-- Added `NODE_GRAPH_LOCAL_CLOCK_DIAG` output before check 17, logging the result, frame count, source remainder, source local time and graph time. This will distinguish incorrect frame limiting from a different short-read/error path.
-- The updated patch and test blobs must be exercised by a new full-header CI run. The earlier failed run is superseded for validation and does not count as Patch 0026 acceptance.
+Acceptance — GitHub Actions run #52321373464:
+- Run URL: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52321373464
+- Job: `161816718579`; tested head: `3d3e968c699d60c9505b20c0275b904d83be6e1a`. Run and job concluded `success` on 2026-12-28.
+- Immutable upstream snapshot verification passed.
+- Ordered patch stack 0001–0026 applied. All three Patch 0026 hunks succeeded without fuzz:
+  - Hunk #1 at generated-header line 75929 (offset +2167).
+  - Hunk #2 at generated-header line 77619 (offset +2238).
+  - Hunk #3 at generated-header line 77966 (offset +2238).
+- The explicit `find build -maxdepth 1 -type f -name '*.rej' -print` command emitted no reject path. The downloaded diagnostics ZIP contains exactly `miniaudio.h`, `miniaudio.h.orig` and `patch.log`; no `.rej` file. `.orig` is the normal patch backup, not a reject.
+- There are fuzz-1 notices on earlier hunks in the ordered stack (patches preceding 0026); none of Patch 0026's three hunks used fuzz.
+- Results: `NODE_GRAPH_TIME_OVERFLOW_RESULT=PASS checks=24` in default and `MA_NO_STDINT`.
+- Related regressions in the same run: Node Graph cache guards 37 checks in both variants; Engine time conversion guards 39 in both; Resource Manager decoded-buffer guards 26 in both; decoder full-decode growth 26 in both; Resource Manager stream page tests 24 in both.
+- Full smoke/header marker: `ALL PASSED`. C89, C11 and C++17 compile checks passed. MinGW cross-compilation of the library and extension passed (compile-only).
+- The existing non-fatal C89 `-Wlong-long` warning at `0x7FFFFFFFULL` in `ma_pcm_rb_pointer_distance()` remains unrelated and separately tracked.
+- Generated full-stack header SHA-256: `d63c56537f8854f225d1e9724734f8eedb5753b57e06786965fc68679757b737`.
+- Patch 0026 is ACCEPTED for Ubuntu 24.04 x86_64/GCC full-header and focused software Node Graph time validation only. No 32-bit execution, physical device, native Windows/macOS/Android/BSD/ARM runtime, or live audio callback stress test is claimed.
+- Patches 0021–0025 remain ACCEPTED within their documented boundaries. REPAIR-004 remains OPEN for native-platform and broader end-to-end validation; REPAIR-005 remains DEFERRED.
