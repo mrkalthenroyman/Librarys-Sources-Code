@@ -269,15 +269,15 @@ static int test_initial_allocation_failure_cleanup(void)
     state.failInitialAllocation = MA_TRUE;
 
     result = test_init_decoder(&decoder, &source, &state, 8);
-    CHECK(10, result == MA_SUCCESS);
+    CHECK(9, result == MA_SUCCESS);
 
     frameCount = 123;
     pPCMFrames = &state;
     result = ma_decoder__full_decode_and_uninit(&decoder, NULL, &frameCount, &pPCMFrames);
-    CHECK(11, result == MA_OUT_OF_MEMORY);
-    CHECK(12, frameCount == 0 && pPCMFrames == NULL);
-    CHECK(13, state.initialAllocCallCount == 1 && state.pcmBufferFreeCount == 0);
-    CHECK(14, state.backendUninitCount == 1 && state.cacheFreeCount == 1);
+    CHECK(10, result == MA_OUT_OF_MEMORY);
+    CHECK(11, frameCount == 0 && pPCMFrames == NULL);
+    CHECK(12, state.initialAllocCallCount == 1 && state.pcmBufferFreeCount == 0);
+    CHECK(13, state.backendUninitCount == 1 && state.cacheFreeCount == 1);
 
     ma_data_source_uninit((ma_data_source*)&source);
     return 0;
@@ -296,15 +296,15 @@ static int test_growth_allocation_failure_cleanup(void)
     state.failGrowthAllocation = MA_TRUE;
 
     result = test_init_decoder(&decoder, &source, &state, 4097);
-    CHECK(15, result == MA_SUCCESS);
+    CHECK(14, result == MA_SUCCESS);
 
     frameCount = 123;
     pPCMFrames = &state;
     result = ma_decoder__full_decode_and_uninit(&decoder, NULL, &frameCount, &pPCMFrames);
-    CHECK(16, result == MA_OUT_OF_MEMORY);
-    CHECK(17, frameCount == 0 && pPCMFrames == NULL);
-    CHECK(18, state.initialAllocCallCount == 1 && state.growthAllocCallCount == 1 && source.readCallCount == 1);
-    CHECK(19, state.pcmBufferFreeCount == 1 && state.backendUninitCount == 1 && state.cacheFreeCount == 1);
+    CHECK(15, result == MA_OUT_OF_MEMORY);
+    CHECK(16, frameCount == 0 && pPCMFrames == NULL);
+    CHECK(17, state.initialAllocCallCount == 1 && state.growthAllocCallCount == 1 && source.readCallCount == 1);
+    CHECK(18, state.pcmBufferFreeCount == 1 && state.backendUninitCount == 1 && state.cacheFreeCount == 1);
 
     ma_data_source_uninit((ma_data_source*)&source);
     return 0;
@@ -323,14 +323,14 @@ static int test_read_error_cleanup(void)
     state.failRead = MA_TRUE;
 
     result = test_init_decoder(&decoder, &source, &state, 32);
-    CHECK(20, result == MA_SUCCESS);
+    CHECK(19, result == MA_SUCCESS);
 
     frameCount = 123;
     pPCMFrames = &state;
     result = ma_decoder__full_decode_and_uninit(&decoder, NULL, &frameCount, &pPCMFrames);
-    CHECK(21, result == MA_ERROR);
-    CHECK(22, frameCount == 0 && pPCMFrames == NULL);
-    CHECK(23, state.pcmBufferFreeCount == 1 && state.backendUninitCount == 1 && state.cacheFreeCount == 1);
+    CHECK(20, result == MA_ERROR);
+    CHECK(21, frameCount == 0 && pPCMFrames == NULL);
+    CHECK(22, state.pcmBufferFreeCount == 1 && state.backendUninitCount == 1 && state.cacheFreeCount == 1);
 
     ma_data_source_uninit((ma_data_source*)&source);
     return 0;
@@ -347,16 +347,16 @@ static int test_successful_full_decode(void)
 
     MA_ZERO_OBJECT(&state);
     result = test_init_decoder(&decoder, &source, &state, 5);
-    CHECK(24, result == MA_SUCCESS);
+    CHECK(23, result == MA_SUCCESS);
 
     frameCount = 123;
     pPCMFrames = NULL;
     result = ma_decoder__full_decode_and_uninit(&decoder, NULL, &frameCount, &pPCMFrames);
-    CHECK(25, result == MA_SUCCESS && frameCount == 5 && pPCMFrames != NULL);
-    CHECK(26, state.backendUninitCount == 1 && state.cacheFreeCount == 1 && state.pcmBufferFreeCount == 0);
+    CHECK(24, result == MA_SUCCESS && frameCount == 5 && pPCMFrames != NULL);
+    CHECK(25, state.backendUninitCount == 1 && state.cacheFreeCount == 1 && state.pcmBufferFreeCount == 0);
 
     ma_free(pPCMFrames, &decoder.allocationCallbacks);
-    CHECK(27, state.pcmBufferFreeCount == 1);
+    CHECK(26, state.pcmBufferFreeCount == 1);
     ma_data_source_uninit((ma_data_source*)&source);
     return 0;
 }
