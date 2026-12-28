@@ -543,7 +543,7 @@ Implementation:
 - The pre-existing initial-seek result handling was deliberately left unchanged; it is a separate behavior review item.
 
 Focused test:
-- 23 checks cover 44.1-kHz and 48-kHz page sizes, zero duration, sub-1-kHz sample rate, zero bytes per frame, duration/page-frame overflow, 32-bit page-frame boundary behavior, two-page `size_t) allocation bounds, page 0/page 1 offsets including the one-past-end offset, invalid page indexes/cursors, and oversized byte-offset arithmetic.
+- 24 checks cover 44.1-kHz and 48-kHz page sizes, zero duration, sub-1-kHz sample rate, zero bytes per frame, duration/page-frame overflow, 32-bit page-frame boundary behavior, two-page `size_t) allocation bounds, page 0/page 1 offsets including the one-past-end offset, invalid page indexes/cursors, the `UINT32_MAX` page-two frame-offset addition, and oversized byte-offset arithmetic.
 - The decoder length failure and page allocation OOM paths assert that the backend `onUninit) callback and decoder input-cache free callback each run exactly once and that the initialized flag remains false.
 - Both default and `MA_NO_STDINT` test variants are wired under ASan/UBSan/float-cast-overflow with LeakSanitizer disabled, matching the existing focused test conventions.
 
