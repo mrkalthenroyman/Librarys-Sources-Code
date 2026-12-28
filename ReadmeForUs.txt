@@ -17474,3 +17474,59 @@ Validation status:
 ======================================================================
 END OF PATCH 0023 IMPLEMENTATION — PENDING FULL CI
 ======================================================================
+
+
+
+======================================================================
+PATCH 0023 ACCEPTANCE — RESOURCE MANAGER DECODED BUFFER SIZING
+======================================================================
+
+Final successful CI:
+- Workflow: ma-fork patch-stack full-header validation.
+- Run: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52296628583
+- Job: 161732936649.
+- Tested commit: 272717e1f2025e89df1f383d10b3be53a1280917; it exactly matches the reconciliation branch head at acceptance.
+- Run and job concluded SUCCESS on 2026-12-28.
+- Immutable upstream checksum verification passed.
+
+Patch application:
+- Ordered patch stack 0001–0023 applied successfully.
+- Patch 0023 has six hunks; all succeeded without fuzz:
+  Hunk #1 at generated-header line 62457 (offset +1668 lines).
+  Hunk #2 at generated-header line 62496 (offset +1668 lines).
+  Hunk #3 at generated-header line 72356 (offset +1863 lines).
+  Hunk #4 at generated-header line 72669 (offset +1888 lines).
+  Hunk #5 at generated-header line 72745 (offset +1888 lines).
+  Hunk #6 at generated-header line 73149 (offset +1888 lines).
+- The workflow's find for build/*.rej emitted no reject path. build/miniaudio.h.orig was an ordinary patch backup, not a reject.
+- The log includes an existing fuzz notice on an earlier patch in the ordered stack (not Patch 0023); Patch 0023 itself had no fuzz.
+
+Patch/test identity:
+- Patch: miniaudoi-fork_fixes/ma-fork/patches/0023-resource-manager-decoded-buffer-sizing-and-cleanup.patch
+- Patch blob SHA: 6c2c30f35943bde53a0ab375c8d96b9de3d729a9
+- Regression: miniaudoi-fork_fixes/ma-fork/tests/resource_manager_decoded_buffer_guards.c
+- Test blob SHA: 0a6768a60bc69a6d26997c4c71ec17078e9b14b6
+- RESOURCE_MANAGER_DECODED_BUFFER_GUARDS_RESULT=PASS checks=26 in default and MA_NO_STDINT.
+- Existing related tests also passed in this same run:
+  RESOURCE_MANAGER_STREAM_PAGE_BUFFER_RESULT=PASS checks=24 in both variants.
+  DECODER_FULL_DECODE_GROWTH_RESULT=PASS checks=26 in both variants.
+- Focused targets ran with ASan, UBSan and float-cast-overflow. LeakSanitizer was disabled per the existing test convention.
+
+Full build validation:
+- Full smoke/header regression marker: ALL PASSED.
+- C89, C11 and C++17 compile checks passed.
+- MinGW cross-compilation of miniaudio.c and ma_ext.c passed (compile-only; not a Windows runtime test).
+- Existing non-fatal C89 warning remains at generated miniaudio.h:60625 for 0x7FFFFFFFULL in ma_pcm_rb_pointer_distance(); unrelated to Patch 0023.
+- Generated full-stack header SHA-256: 2791f1ff87c44033e70bdd766a9cf8909845652dac70df9fda3f1dc057df198b.
+
+Acceptance boundary:
+- Patch 0023 is ACCEPTED for Ubuntu 24.04 x86_64/GCC full-header and focused-helper validation only.
+- The focused tests call the internal sizing/cleanup helpers and node-free owner directly. They do not prove production VFS loading end-to-end, full synchronous acquisition cleanup under a real injected mid-read failure, or threaded async job-order/fence/notification sequencing.
+- No physical audio-device runtime or native Windows/macOS/Android/BSD/ARM runtime is claimed. MinGW validation is compile-only.
+- Patch 0021 and Patch 0022 remain ACCEPTED within their earlier documented boundaries.
+- REPAIR-004 remains OPEN for native-platform and end-to-end Resource Manager validation. REPAIR-005 remains DEFERRED.
+- main and immutable upstream/miniaudio.h were not modified. Patches 0001–0022 were not modified.
+
+======================================================================
+END OF PATCH 0023 ACCEPTANCE RECORD
+======================================================================
