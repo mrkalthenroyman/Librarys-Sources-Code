@@ -17592,3 +17592,12 @@ PATCH 0024 REGRESSION AMENDMENT — EXERCISE THE PROCESSING CACHE WITH A REAL AT
 - Second graph read requests 5 frames and consumes those cached frames, leaving exactly 56.
 - Added explicit assertions for source/node init, attachment, both returned frame counts, and cache remainder. The focused regression now has 36 unique sequential checks in each build variant.
 - This changes only the test and documentation; Patch 0024 source patch remains the same. The new test blob must be the one exercised by final CI before acceptance.
+
+
+
+PATCH 0024 REGRESSION AMENDMENT — MAXIMUM NODE HEAP LAYOUT CASE
+- Added a maximum-bus heap-layout test to the existing synthetic Node Graph regression.
+- The test creates config arrays for MA_MAX_NODE_BUS_COUNT (254) input buses and the same number of output buses, with 255 channels per bus, and uses processingSizeInFrames=65535 (the maximum cache frame count retained by ma_node_config_get_cache_size_in_frames()).
+- ma_node_get_heap_layout() does not allocate this heap; it only computes the layout. On 32-bit size_t, the cumulative cached PCM layout must return MA_TOO_BIG. On 64-bit it must succeed with total layout size greater than UINT32_MAX.
+- Check IDs were normalized; the regression now contains 38 unique sequential checks in default and MA_NO_STDINT.
+- This updates only the test and documentation; the Patch 0024 source patch remains unchanged. A successful CI run must include this latest test blob before acceptance.
