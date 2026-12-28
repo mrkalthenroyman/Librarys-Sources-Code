@@ -17609,3 +17609,10 @@ PATCH 0024 TEST FIX — EXPLICIT STRING HEADER
 - Added the required #include <string.h> to node_graph_cache_guards.c.
 - This is a test-source-only correction; the Patch 0024 implementation and its 38 sequential checks are otherwise unchanged.
 - Final CI acceptance must use test blob 1ea293572a1cbb8991a525759919527f417428a4 or a newer descendant.
+
+
+
+PATCH 0024 REGRESSION COUNT CORRECTION
+- The 254-input/254-output maximum heap-layout case adds one check to the 36-check source-attached regression, not two.
+- Final static inspection and CI run #52302238926 both report exactly 37 sequential checks in the current node_graph_cache_guards.c.
+- README and reconciliation notes have been corrected from 38 to 37. The earlier 38 count in the previous amendment was a bookkeeping error; no test assertion or implementation code was affected.
