@@ -603,10 +603,10 @@
  
  static ma_result ma_resource_manager_data_buffer_node_acquire_critical_section(ma_resource_manager* pResourceManager, const char* pFilePath, const wchar_t* pFilePathW, ma_uint32 hashedName32, ma_uint32 flags, const ma_resource_manager_data_supply* pExistingData, ma_fence* pInitFence, ma_fence* pDoneFence, ma_resource_manager_inline_notification* pInitNotification, ma_resource_manager_data_buffer_node** ppDataBufferNode)
  {
-@@ -996,13 +1124,13 @@
-         baseConfig.vtable = &g_my_data_source_vtable;
+@@ -71131,13 +71259,13 @@
+         ma_bool32 isDataOwnedByResourceManager = pDataBufferNode->isDataOwnedByResourceManager;
  
-         result = ma_data_source_init(&baseConfig, &pMyDataSource->base);
+         /* If we failed to initialize the data buffer we need to free it. */
 -        if (result != MA_SUCCESS) {
 -            if (nodeAlreadyExists == MA_FALSE) {
 -                ma_resource_manager_data_buffer_node_remove(pResourceManager, pDataBufferNode);
@@ -621,6 +621,6 @@
 +                pDataBufferNode = NULL;
 +            }
 +        }
-     }
  
-     void my_data_source_uninit(my_data_source* pMyDataSource)
+         /*
+         The init notification needs to be uninitialized. This will be used if the node does not already
