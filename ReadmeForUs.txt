@@ -17847,3 +17847,19 @@ PATCH 0026 AMENDMENT — REJECT FUZZED CONTEXT AND DIAGNOSE LOCAL-CLOCK CASE
 - Updated patch blob: e896d51b348a401fd55ff0f2d01145f26870b8d4.
 - Updated regression blob: 295b29b45a1229304f4421b009c3b252718da11b.
 - The exact current blobs need a new CI run. Patch 0026 remains IMPLEMENTED / PENDING CI; the failed exploratory run is not an acceptance run.
+
+
+
+PATCH 0026 REGRESSION AMENDMENT — DISTINGUISH SOURCE READ LIMIT FROM GRAPH SILENCE PADDING
+- The first local-time test expected the parent graph to return only 4 frames when its attached source node reached its own localTime ceiling. Inspection of ma_node_input_bus_read_pcm_frames() showed that this is not the intended graph contract: the input bus pads the unread tail with silence and reports the full requested frameCount to its parent.
+- Therefore a source node limited to 4 actual frames can still produce 8 output frames at the parent graph, with the remaining 4 silent. This is not an overflow and is deliberate input-bus behavior.
+- Revised local-time case:
+  1. Set graph time to 100 and source-node localTime to UINT64_MAX-4.
+  2. Request 8 graph frames. Assert graph returns 8; source has consumed only 4; source-node localTime is UINT64_MAX.
+  3. Request another 8 graph frames. Assert graph still returns 8 silence-padded frames and source consumption remains unchanged.
+  4. Directly call ma_node_read_pcm_frames() on the source node and assert it returns zero frames at the saturated local clock.
+- Global-time case remains different: when the graph endpoint's own global/local clock reaches UINT64_MAX, the graph read itself is limited to 4 frames from an 8-frame request, and the next graph read returns zero.
+- Added the direct source-node check; the test now contains 24 unique sequential checks in both build variants.
+- Current updated test blob: 0eb17aa8edbfdf54220e5d5a8a6140e735e439c0.
+- The current diagnostic NODE_GRAPH_LOCAL_CLOCK_DIAG remains immediately before check 17 so the next run records actual graph/source state.
+- A new full-header CI run is required for these corrected expectations; Patch 0026 remains pending acceptance.
