@@ -732,3 +732,33 @@ Acceptance — GitHub Actions run #52296628583:
 - Generated full-stack header SHA-256: `2791f1ff87c44033e70bdd766a9cf8909845652dac70df9fda3f1dc057df198b`.
 - Patch 0023 is ACCEPTED for the Ubuntu 24.04 x86_64/GCC full-header and focused-helper matrix only. Native VFS end-to-end, real threaded async job sequencing/fences/notifications, physical audio devices and native Windows/macOS/Android/BSD/ARM runtime are not covered.
 - Patch 0021 and Patch 0022 remain ACCEPTED within their documented test boundaries. REPAIR-004 remains OPEN for the remaining native-platform and end-to-end Resource Manager validation; REPAIR-005 remains DEFERRED.
+
+
+
+## Patch 0024 implementation — Node Graph processing cache and stack sizing
+
+Files:
+- Patch: `patches/0024-node-graph-processing-cache-and-stack-size-guards.patch`.
+- Regression: `tests/node_graph_cache_guards.c`.
+- Make target: `make node-graph-cache-guards`; included in `make check) and full-header CI.
+- Immutable `upstream/miniaudio.h` and patches 0001–0023 are unchanged.
+
+Implementation:
+- Added checked size_t addition and power-of-two alignment helpers for Node Graph internal layouts.
+- Added `ma_stack_get_allocation_size()` so `ma_stack_init()` checks fixed-header plus payload allocation before calling `ma_malloc()`.
+- Reworked `ma_stack_alloc()`: checked alignment, verifies remaining capacity via subtraction, and forms the allocation pointer only after proving the allocation fits. Defensive `ma_stack_free()` guards offset underflow.
+- Added checked helpers for processing-cache and default premix-stack sizes; Node Graph initialization now rejects null config, channels outside 1–255, and unrepresentable cache/stack sizes before node initialization and allocation.
+- `ma_node_translate_bus_counts()` now validates each input/output channel count in 1–255 rather than relying on debug-only assertions before the value is stored in `ma_uint8`.
+- Reworked node heap layout sizing: checked bus-array sizes, per-bus cache byte counts, cumulative cache size, alignment and total heap additions.
+- Reworked processing-cache copy/move arithmetic with checked byte sizes and checked sample offset before copying or moving cached floats.
+- No public struct layout or ABI changes.
+
+Focused regression:
+- 31 sequential checks cover checked addition/alignment, stack total-size boundaries, real stack allocation and free, failed over-capacity requests and invalid offsets, processing-cache/premix sizing, invalid channel limits, node heap layout, graph initialization validation and multiple sequential reads through the processing cache.
+- Default and `MA_NO_STDINT` variants use ASan/UBSan/float-cast-overflow; LeakSanitizer is disabled in line with the existing suite.
+- The regression defines `MA_NO_DEVICE_IO`: it validates software Node Graph processing/cache paths without a physical device or native audio backend.
+
+Validation status:
+- Patch 0024, regression, Makefile target and full-header workflow integration are implemented.
+- Full ordered patch application, no-fuzz status for all nine hunks, smoke and C89/C11/C++17/MinGW compile checks, and both 31-check sanitizer variants are pending GitHub Actions. Do not mark 0024 accepted until the complete logs are inspected.
+- Patch 0021, 0022 and 0023 remain ACCEPTED within their recorded Ubuntu 24.04 x86_64/GCC boundaries. REPAIR-004 remains OPEN for native-platform and full end-to-end validation; REPAIR-005 remains DEFERRED.
