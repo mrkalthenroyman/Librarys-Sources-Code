@@ -17362,3 +17362,56 @@ Status:
 ======================================================================
 END OF RESOURCE MANAGER FULL-DECODE AUDIT
 ======================================================================
+
+
+
+======================================================================
+PATCH 0022 ACCEPTANCE — DECODER FULL-DECODE GROWTH AND CLEANUP
+======================================================================
+
+Final successful CI:
+- Workflow: ma-fork patch-stack full-header validation.
+- Run: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52287647648
+- Job: 161703050640.
+- Tested commit: e9298b371d10101e59696c35dc39685d22422294.
+- The run concluded SUCCESS on 2026-12-28.
+- The current branch head after subsequent documentation-only commits is a descendant of this tested commit. A GitHub compare confirmed the later commits changed only ReadmeForUs.txt and RECONCILIATION_FIXED_V17.md; no patch/test/Makefile/workflow source changed after the tested commit.
+
+Patch application:
+- Immutable upstream SHA verification passed.
+- Ordered patch stack 0001–0022 applied successfully.
+- Patch 0022 has two hunks. Both succeeded without fuzz:
+  Hunk #1 at generated-header line 69579 (offset +1671 lines).
+  Hunk #2 at generated-header line 69625 (offset +1671 lines).
+- The workflow's find for build/*.rej emitted no reject path. build/miniaudio.h.orig was a normal patch backup, not a reject.
+- Earlier intermediate draft 0022 commit b55f0a729cc8a80156049070d3aadf7b5b05b759 had an incorrectly anchored second hunk and failed to apply. That draft was superseded; the final patch recorded here is blob 36d03972e07e0443be780c70885ab711a6e3850d, with the second hunk anchored to the actual implementation body. The final full-stack run above verifies the corrected patch.
+
+Final patch/test:
+- Patch: miniaudoi-fork_fixes/ma-fork/patches/0022-decoder-full-decode-buffer-growth-and-cleanup.patch
+- Patch blob SHA: 36d03972e07e0443be780c70885ab711a6e3850d
+- Test: miniaudoi-fork_fixes/ma-fork/tests/decoder_full_decode_growth.c
+- Test blob SHA: 339dd01ad5736449e5dfcb17035df21ba952b339
+- 26 sequential checks passed in default and MA_NO_STDINT:
+  DECODER_FULL_DECODE_GROWTH_RESULT=PASS checks=26
+- The checks cover ordinary initial/growth capacity, uint64 doubling overflow, zero/oversized BPF, exact/over MA_SIZE_MAX byte boundaries, initial and growth allocation failures, exactly-once backend/cache/output cleanup, propagated read errors, and successful EOF completion with a synthetic data source.
+- Both configurations ran under AddressSanitizer, UndefinedBehaviorSanitizer and float-cast-overflow. LeakSanitizer was disabled as in the existing test matrix.
+- The existing Resource Manager streaming page regression also passed: RESOURCE_MANAGER_STREAM_PAGE_BUFFER_RESULT=PASS checks=24 in default and MA_NO_STDINT.
+
+Full build validation:
+- Full smoke/header marker: ALL PASSED.
+- C89, C11 and C++17 compile checks passed.
+- MinGW cross-compilation of miniaudio.c and ma_ext.c passed (compile-only; no Windows runtime).
+- Existing non-fatal C89 warning remains at generated miniaudio.h:60625 for 0x7FFFFFFFULL in ma_pcm_rb_pointer_distance(); unrelated to Patch 0022.
+- Generated full-stack header SHA-256: 50629a6f9b7d00037496459b8e97472014094cdb74d5f05e2df9aaeca37dcdb2.
+
+Acceptance boundary:
+- Patch 0022 is ACCEPTED for Ubuntu 24.04 x86_64/GCC full-header and focused-helper validation only.
+- The regression uses a synthetic data source and MA_NO_DEVICE_IO. It does not prove production VFS integration, live audio hardware behavior, or native Windows/macOS/Android/BSD/ARM runtime.
+- Patch 0021 remains ACCEPTED within its own documented Linux matrix.
+- Resource Manager fully decoded-data findings remain separately documented under candidate Patch 0023; they were not mixed into 0022.
+- REPAIR-004 remains OPEN for Resource Manager decoded full-buffer fixes, Node Graph/Engine processing-cache review and native platform validation. REPAIR-005 remains DEFERRED.
+- main and immutable upstream/miniaudio.h were not modified. Patches 0001–0021 were not modified.
+
+======================================================================
+END OF PATCH 0022 ACCEPTANCE RECORD
+======================================================================
