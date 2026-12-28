@@ -255,6 +255,7 @@ static int test_node_heap_layout_and_processing_cache(void)
     test_source source;
     float framesOut[16];
     ma_uint64 framesRead;
+    ma_result expectedResult;
     ma_result result;
 
     MA_ZERO_OBJECT(&graph);
@@ -330,11 +331,8 @@ static int test_node_heap_layout_and_processing_cache(void)
     nodeConfig.pOutputChannels = maxOutputChannels;
 
     result = ma_node_get_heap_layout(&graph, &nodeConfig, &heapLayout);
-    if (sizeof(size_t) < 8) {
-        CHECK(37, result == MA_TOO_BIG);
-    } else {
-        CHECK(38, result == MA_SUCCESS && heapLayout.sizeInBytes > (size_t)0xFFFFFFFFU);
-    }
+    expectedResult = (sizeof(size_t) < 8) ? MA_TOO_BIG : MA_SUCCESS;
+    CHECK(37, result == expectedResult && (expectedResult != MA_SUCCESS || heapLayout.sizeInBytes > (size_t)0xFFFFFFFFU));
 
     return 0;
 }
