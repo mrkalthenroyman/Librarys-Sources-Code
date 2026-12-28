@@ -17678,3 +17678,54 @@ Acceptance boundary:
 ======================================================================
 END OF PATCH 0024 ACCEPTANCE RECORD
 ======================================================================
+
+
+
+======================================================================
+PATCH 0025 IMPLEMENTATION — ENGINE/SOUND TIME CONVERSION OVERFLOW
+======================================================================
+
+Files:
+- Patch: miniaudoi-fork_fixes/ma-fork/patches/0025-engine-time-conversion-overflow-guards.patch
+- Regression: miniaudoi-fork_fixes/ma-fork/tests/engine_time_conversion_guards.c
+- Make target: engine-time-conversion-guards, included in make check.
+- Full-header CI runs default and MA_NO_STDINT variants.
+- Immutable upstream/miniaudio.h and patches 0001–0024 have not been modified.
+
+Audit:
+The Engine/Sound layer contains multiple unsigned time-conversion expressions that multiply before dividing:
+- milliseconds * sampleRate / 1000 when deriving frame positions;
+- frameCount * 1000 / sampleRate when returning milliseconds;
+- gainSmoothTimeInMilliseconds * sampleRate / 1000 before narrowing to ma_uint32;
+- currentTimeInFrames + fadeLengthInFrames when scheduling a fade stop.
+The seconds-based Sound seek also cast a float product to ma_uint64 without checking negative, NaN, infinity or out-of-range values.
+
+Implementation:
+1. Added ma_engine_time_milliseconds_to_pcm_frames(): splits milliseconds into whole seconds and remainder, checks whole-seconds multiplication and final addition, preserving floor conversion semantics without an overflowing intermediate product.
+2. Added ma_engine_time_pcm_frames_to_milliseconds(): splits frames into whole seconds and remainder, checks the whole-second × 1000 result and final addition.
+3. Added ma_engine_time_seconds_to_pcm_frames(): rejects negative/NaN seconds, zero sample rate and values outside ma_uint64 before casting.
+4. Added ma_engine_get_gain_smooth_time_in_frames(): preserves the explicit frame override and 8 ms default; rejects computed values which cannot fit the ma_uint32 destination.
+5. ma_engine_init() now propagates invalid/oversized gain-smoothing configuration using its existing cleanup path.
+6. Engine millisecond getters saturate at ~(ma_uint64)0 when the converted result cannot fit; null engine or zero sample rate returns 0. Engine millisecond setter checks conversion before changing graph time and returns its error.
+7. Sound stop-with-fade checks the current-time plus fade-length addition before scheduling.
+8. Sound millisecond fade/start/stop setters convert all arguments before mutating state; failed conversions leave current settings unchanged. Error-returning Sound fade-stop returns the conversion error.
+9. Sound millisecond getter uses checked reverse conversion and saturates if required.
+10. ma_sound_seek_to_second() validates and converts seconds before casting to frame count.
+11. No public structure layout or API signature changes.
+
+Focused regression:
+- 39 sequential checks planned in default and MA_NO_STDINT variants.
+- Coverage: milliseconds↔frames exact conversion and rounding, UINT64_MAX overflow/saturation, zero sample rate, seconds NaN/infinity/negative/too-large cases, gain-smoothing default and explicit override, gain result narrowing, Engine init and time set/get, rejected Sound time changes leaving state unchanged, stop-time addition overflow, and Sound time getter saturation.
+- Uses MA_NO_DEVICE_IO and MA_NO_RESOURCE_MANAGER so the test validates software engine/graph time state without a device or native audio backend.
+- Both variants use ASan, UBSan and float-cast-overflow; LeakSanitizer remains disabled per existing test convention.
+
+Validation status:
+- Patch/test/Makefile/workflow integration is IMPLEMENTED.
+- Full ordered patch application, no-fuzz status for all 15 Patch 0025 hunks, C89/C11/C++17/MinGW compile checks and both 39-check sanitizer runs are PENDING CI.
+- No acceptance is claimed until complete logs are inspected.
+- Patches 0021–0024 remain ACCEPTED within their documented boundaries.
+- REPAIR-004 remains OPEN for native-platform and broader end-to-end validation. REPAIR-005 remains DEFERRED.
+
+======================================================================
+END OF PATCH 0025 IMPLEMENTATION — PENDING FULL CI
+======================================================================
