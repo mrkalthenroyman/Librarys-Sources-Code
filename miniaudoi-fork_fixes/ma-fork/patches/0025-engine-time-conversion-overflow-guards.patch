@@ -99,7 +99,7 @@
 +    if (result != MA_SUCCESS) {
 +        return result;
 +    }
-+    if (resultInFrames > (ma_uint64)(ma_uint32)-1) {
++    if (resultInFrames > (ma_uint64)((ma_uint32)-1)) {
 +        return MA_TOO_BIG;
 +    }
 +
