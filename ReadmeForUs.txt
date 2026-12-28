@@ -17601,3 +17601,11 @@ PATCH 0024 REGRESSION AMENDMENT — MAXIMUM NODE HEAP LAYOUT CASE
 - ma_node_get_heap_layout() does not allocate this heap; it only computes the layout. On 32-bit size_t, the cumulative cached PCM layout must return MA_TOO_BIG. On 64-bit it must succeed with total layout size greater than UINT32_MAX.
 - Check IDs were normalized; the regression now contains 38 unique sequential checks in default and MA_NO_STDINT.
 - This updates only the test and documentation; the Patch 0024 source patch remains unchanged. A successful CI run must include this latest test blob before acceptance.
+
+
+
+PATCH 0024 TEST FIX — EXPLICIT STRING HEADER
+- The synthetic data-source read callback uses memset() to fill the generated PCM frames.
+- Added the required #include <string.h> to node_graph_cache_guards.c.
+- This is a test-source-only correction; the Patch 0024 implementation and its 38 sequential checks are otherwise unchanged.
+- Final CI acceptance must use test blob 1ea293572a1cbb8991a525759919527f417428a4 or a newer descendant.
