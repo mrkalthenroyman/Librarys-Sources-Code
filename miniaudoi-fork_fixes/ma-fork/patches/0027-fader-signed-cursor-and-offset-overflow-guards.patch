@@ -1,0 +1,313 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -51521,98 +51521,103 @@
+     return MA_SUCCESS;
+ }
+ 
+-MA_API ma_result ma_fader_process_pcm_frames(ma_fader* pFader, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
+-{
+-    if (pFader == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    /* If the cursor is still negative we need to just copy the absolute number of those frames, but no more than frameCount. */
+-    if (pFader->cursorInFrames < 0) {
+-        ma_uint64 absCursorInFrames = (ma_uint64)0 - pFader->cursorInFrames;
+-        if (absCursorInFrames > frameCount) {
+-            absCursorInFrames = frameCount;
+-        }
+-
+-        ma_copy_pcm_frames(pFramesOut, pFramesIn, absCursorInFrames, pFader->config.format, pFader->config.channels);
+-
+-        pFader->cursorInFrames += absCursorInFrames;
+-        frameCount -= absCursorInFrames;
+-        pFramesOut  = ma_offset_ptr(pFramesOut, ma_get_bytes_per_frame(pFader->config.format, pFader->config.channels)*absCursorInFrames);
+-        pFramesIn   = ma_offset_ptr(pFramesIn,  ma_get_bytes_per_frame(pFader->config.format, pFader->config.channels)*absCursorInFrames);
+-    }
+-
+-    if (pFader->cursorInFrames >= 0) {
+-        /*
+-        For now we need to clamp frameCount so that the cursor never overflows 32-bits. This is required for
+-        the conversion to a float which we use for the linear interpolation. This might be changed later.
+-        */
+-        if (frameCount + pFader->cursorInFrames > UINT_MAX) {
+-            frameCount = UINT_MAX - pFader->cursorInFrames;
+-        }
+-
+-        /* Optimized path if volumeBeg and volumeEnd are equal. */
+-        if (pFader->volumeBeg == pFader->volumeEnd) {
+-            if (pFader->volumeBeg == 1) {
+-                /* Straight copy. */
+-                ma_copy_pcm_frames(pFramesOut, pFramesIn, frameCount, pFader->config.format, pFader->config.channels);
+-            } else {
+-                /* Copy with volume. */
+-                ma_copy_and_apply_volume_and_clip_pcm_frames(pFramesOut, pFramesIn, frameCount, pFader->config.format, pFader->config.channels, pFader->volumeBeg);
+-            }
+-        } else {
+-            /* Slower path. Volumes are different, so may need to do an interpolation. */
+-            if ((ma_uint64)pFader->cursorInFrames >= pFader->lengthInFrames) {
+-                /* Fast path. We've gone past the end of the fade period so just apply the end volume to all samples. */
+-                ma_copy_and_apply_volume_and_clip_pcm_frames(pFramesOut, pFramesIn, frameCount, pFader->config.format, pFader->config.channels, pFader->volumeEnd);
+-            } else {
+-                /* Slow path. This is where we do the actual fading. */
+-                ma_uint64 iFrame;
+-                ma_uint32 iChannel;
+-
+-                /* For now we only support f32. Support for other formats might be added later. */
+-                if (pFader->config.format == ma_format_f32) {
+-                    const float* pFramesInF32  = (const float*)pFramesIn;
+-                    /* */ float* pFramesOutF32 = (      float*)pFramesOut;
+-
+-                    for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
+-                        float a = (ma_uint32)ma_min(pFader->cursorInFrames + iFrame, pFader->lengthInFrames) / (float)((ma_uint32)pFader->lengthInFrames);   /* Safe cast due to the frameCount clamp at the top of this function. */
+-                        float volume = ma_mix_f32_fast(pFader->volumeBeg, pFader->volumeEnd, a);
+-
+-                        for (iChannel = 0; iChannel < pFader->config.channels; iChannel += 1) {
+-                            pFramesOutF32[iFrame*pFader->config.channels + iChannel] = pFramesInF32[iFrame*pFader->config.channels + iChannel] * volume;
+-                        }
+-                    }
+-                } else {
+-                    return MA_NOT_IMPLEMENTED;
+-                }
+-            }
+-        }
+-    }
+-
+-    pFader->cursorInFrames += frameCount;
+-
+-    return MA_SUCCESS;
+-}
+-
+-MA_API void ma_fader_get_data_format(const ma_fader* pFader, ma_format* pFormat, ma_uint32* pChannels, ma_uint32* pSampleRate)
+-{
+-    if (pFader == NULL) {
+-        return;
+-    }
+-
+-    if (pFormat != NULL) {
+-        *pFormat = pFader->config.format;
+-    }
+-
+-    if (pChannels != NULL) {
+-        *pChannels = pFader->config.channels;
+-    }
+-
+-    if (pSampleRate != NULL) {
+-        *pSampleRate = pFader->config.sampleRate;
+-    }
+-}
++MA_API ma_result ma_fader_process_pcm_frames(ma_fader* pFader, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
++{
++    if (pFader == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    /* If the cursor is still negative we need to just copy the absolute number of those frames, but no more than frameCount. */
++    if (pFader->cursorInFrames < 0) {
++        ma_uint64 absCursorInFrames = (ma_uint64)0 - pFader->cursorInFrames;
++        if (absCursorInFrames > frameCount) {
++            absCursorInFrames = frameCount;
++        }
++
++        ma_copy_pcm_frames(pFramesOut, pFramesIn, absCursorInFrames, pFader->config.format, pFader->config.channels);
++
++        pFader->cursorInFrames += absCursorInFrames;
++        frameCount -= absCursorInFrames;
++        pFramesOut  = ma_offset_ptr(pFramesOut, ma_get_bytes_per_frame(pFader->config.format, pFader->config.channels)*absCursorInFrames);
++        pFramesIn   = ma_offset_ptr(pFramesIn,  ma_get_bytes_per_frame(pFader->config.format, pFader->config.channels)*absCursorInFrames);
++    }
++
++    if (pFader->cursorInFrames >= 0) {
++        /*
++        For now we need to clamp frameCount so that the cursor never overflows 32-bits. This is required for
++        the conversion to a float which we use for the linear interpolation. This might be changed later.
++        */
++        if ((ma_uint64)pFader->cursorInFrames >= (ma_uint64)UINT_MAX) {
++            frameCount = 0;
++        } else {
++            ma_uint64 remainingCursorFrames = (ma_uint64)UINT_MAX - (ma_uint64)pFader->cursorInFrames;
++            if (frameCount > remainingCursorFrames) {
++                frameCount = remainingCursorFrames;
++            }
++        }
++
++        /* Optimized path if volumeBeg and volumeEnd are equal. */
++        if (pFader->volumeBeg == pFader->volumeEnd) {
++            if (pFader->volumeBeg == 1) {
++                /* Straight copy. */
++                ma_copy_pcm_frames(pFramesOut, pFramesIn, frameCount, pFader->config.format, pFader->config.channels);
++            } else {
++                /* Copy with volume. */
++                ma_copy_and_apply_volume_and_clip_pcm_frames(pFramesOut, pFramesIn, frameCount, pFader->config.format, pFader->config.channels, pFader->volumeBeg);
++            }
++        } else {
++            /* Slower path. Volumes are different, so may need to do an interpolation. */
++            if ((ma_uint64)pFader->cursorInFrames >= pFader->lengthInFrames) {
++                /* Fast path. We've gone past the end of the fade period so just apply the end volume to all samples. */
++                ma_copy_and_apply_volume_and_clip_pcm_frames(pFramesOut, pFramesIn, frameCount, pFader->config.format, pFader->config.channels, pFader->volumeEnd);
++            } else {
++                /* Slow path. This is where we do the actual fading. */
++                ma_uint64 iFrame;
++                ma_uint32 iChannel;
++
++                /* For now we only support f32. Support for other formats might be added later. */
++                if (pFader->config.format == ma_format_f32) {
++                    const float* pFramesInF32  = (const float*)pFramesIn;
++                    /* */ float* pFramesOutF32 = (      float*)pFramesOut;
++
++                    for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
++                        float a = (ma_uint32)ma_min(pFader->cursorInFrames + iFrame, pFader->lengthInFrames) / (float)((ma_uint32)pFader->lengthInFrames);   /* Safe cast due to the frameCount clamp at the top of this function. */
++                        float volume = ma_mix_f32_fast(pFader->volumeBeg, pFader->volumeEnd, a);
++
++                        for (iChannel = 0; iChannel < pFader->config.channels; iChannel += 1) {
++                            pFramesOutF32[iFrame*pFader->config.channels + iChannel] = pFramesInF32[iFrame*pFader->config.channels + iChannel] * volume;
++                        }
++                    }
++                } else {
++                    return MA_NOT_IMPLEMENTED;
++                }
++            }
++        }
++    }
++
++    pFader->cursorInFrames += frameCount;
++
++    return MA_SUCCESS;
++}
++
++MA_API void ma_fader_get_data_format(const ma_fader* pFader, ma_format* pFormat, ma_uint32* pChannels, ma_uint32* pSampleRate)
++{
++    if (pFader == NULL) {
++        return;
++    }
++
++    if (pFormat != NULL) {
++        *pFormat = pFader->config.format;
++    }
++
++    if (pChannels != NULL) {
++        *pChannels = pFader->config.channels;
++    }
++
++    if (pSampleRate != NULL) {
++        *pSampleRate = pFader->config.sampleRate;
++    }
++}
+ 
+ MA_API void ma_fader_set_fade(ma_fader* pFader, float volumeBeg, float volumeEnd, ma_uint64 lengthInFrames)
+ {
+@@ -51619,35 +51624,37 @@
+     ma_fader_set_fade_ex(pFader, volumeBeg, volumeEnd, lengthInFrames, 0);
+ }
+ 
+-MA_API void ma_fader_set_fade_ex(ma_fader* pFader, float volumeBeg, float volumeEnd, ma_uint64 lengthInFrames, ma_int64 startOffsetInFrames)
+-{
+-    if (pFader == NULL) {
+-        return;
+-    }
+-
+-    /* If the volume is negative, use current volume. */
+-    if (volumeBeg < 0) {
+-        volumeBeg = ma_fader_get_current_volume(pFader);
+-    }
+-
+-    /*
+-    The length needs to be clamped to 32-bits due to how we convert it to a float for linear
+-    interpolation reasons. I might change this requirement later, but for now it's not important.
+-    */
+-    if (lengthInFrames > UINT_MAX) {
+-        lengthInFrames = UINT_MAX;
+-    }
+-
+-    /* The start offset needs to be clamped to ensure it doesn't overflow a signed number. */
+-    if (startOffsetInFrames > INT_MAX) {
+-        startOffsetInFrames = INT_MAX;
+-    }
+-
+-    pFader->volumeBeg      = volumeBeg;
+-    pFader->volumeEnd      = volumeEnd;
+-    pFader->lengthInFrames = lengthInFrames;
+-    pFader->cursorInFrames = -startOffsetInFrames;
+-}
++MA_API void ma_fader_set_fade_ex(ma_fader* pFader, float volumeBeg, float volumeEnd, ma_uint64 lengthInFrames, ma_int64 startOffsetInFrames)
++{
++    if (pFader == NULL) {
++        return;
++    }
++
++    /* If the volume is negative, use current volume. */
++    if (volumeBeg < 0) {
++        volumeBeg = ma_fader_get_current_volume(pFader);
++    }
++
++    /*
++    The length needs to be clamped to 32-bits due to how we convert it to a float for linear
++    interpolation reasons. I might change this requirement later, but for now it's not important.
++    */
++    if (lengthInFrames > UINT_MAX) {
++        lengthInFrames = UINT_MAX;
++    }
++
++    /* Keep the offset symmetric so negating it for cursorInFrames is always representable. */
++    if (startOffsetInFrames > INT_MAX) {
++        startOffsetInFrames = INT_MAX;
++    } else if (startOffsetInFrames < -(ma_int64)INT_MAX) {
++        startOffsetInFrames = -(ma_int64)INT_MAX;
++    }
++
++    pFader->volumeBeg      = volumeBeg;
++    pFader->volumeEnd      = volumeEnd;
++    pFader->lengthInFrames = lengthInFrames;
++    pFader->cursorInFrames = -startOffsetInFrames;
++}
+ 
+ MA_API float ma_fader_get_current_volume(const ma_fader* pFader)
+ {
+@@ -76922,6 +76929,31 @@
+ }
+ 
+ 
++static ma_int64 ma_engine_node_get_fade_start_offset_in_frames(ma_uint64 fadeStartTimeInFrames, ma_uint64 currentTimeInFrames)
++{
++    ma_uint64 offsetInFrames;
++    ma_uint64 maxSignedOffset = (ma_uint64)INT_MAX;
++
++    /* UINT64_MAX is the sentinel for a fade which starts immediately. */
++    if (fadeStartTimeInFrames == ~(ma_uint64)0) {
++        return 0;
++    }
++
++    if (fadeStartTimeInFrames >= currentTimeInFrames) {
++        offsetInFrames = fadeStartTimeInFrames - currentTimeInFrames;
++        if (offsetInFrames > maxSignedOffset) {
++            return INT_MAX;
++        }
++        return (ma_int64)offsetInFrames;
++    }
++
++    offsetInFrames = currentTimeInFrames - fadeStartTimeInFrames;
++    if (offsetInFrames > maxSignedOffset) {
++        return -(ma_int64)INT_MAX;
++    }
++
++    return -(ma_int64)offsetInFrames;
++}
+ static void ma_engine_node_process_pcm_frames__general(ma_engine_node* pEngineNode, const float** ppFramesIn, ma_uint32* pFrameCountIn, float** ppFramesOut, ma_uint32* pFrameCountOut)
+ {
+     ma_uint32 frameCountIn;
+@@ -76952,12 +76984,9 @@
+         if (fadeLengthInFrames != ~(ma_uint64)0) {
+             float fadeVolumeBeg = ma_atomic_float_get(&pEngineNode->fadeSettings.volumeBeg);
+             float fadeVolumeEnd = ma_atomic_float_get(&pEngineNode->fadeSettings.volumeEnd);
+-            ma_int64 fadeStartOffsetInFrames = (ma_int64)ma_atomic_uint64_get(&pEngineNode->fadeSettings.absoluteGlobalTimeInFrames);
+-            if (fadeStartOffsetInFrames == (ma_int64)(~(ma_uint64)0)) {
+-                fadeStartOffsetInFrames = 0;
+-            } else {
+-                fadeStartOffsetInFrames -= ma_engine_get_time_in_pcm_frames(pEngineNode->pEngine);
+-            }
++            ma_uint64 fadeStartTimeInFrames = ma_atomic_uint64_get(&pEngineNode->fadeSettings.absoluteGlobalTimeInFrames);
++            ma_uint64 currentTimeInFrames = ma_engine_get_time_in_pcm_frames(pEngineNode->pEngine);
++            ma_int64 fadeStartOffsetInFrames = ma_engine_node_get_fade_start_offset_in_frames(fadeStartTimeInFrames, currentTimeInFrames);
+ 
+             ma_fader_set_fade_ex(&pEngineNode->fader, fadeVolumeBeg, fadeVolumeEnd, fadeLengthInFrames, fadeStartOffsetInFrames);
+ 
