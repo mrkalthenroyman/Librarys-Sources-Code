@@ -754,11 +754,11 @@ Implementation:
 - No public struct layout or ABI changes.
 
 Focused regression:
-- 38 sequential checks cover checked addition/alignment, stack total-size boundaries, real stack allocation and free, failed over-capacity requests and invalid offsets, processing-cache/premix sizing, invalid channel limits, node heap layout and graph initialization validation. A maximum-size 254-input/254-output bus layout at the 65535-frame cache cap exercises cumulative heap sizing (overflow on 32-bit; representable on 64-bit). A synthetic 64-frame data source is attached to the graph endpoint: the first 3-frame read fills the 64-frame processing cache, then a second 5-frame read consumes from the cached remainder (the test checks 61 then 56 frames remain).
+- 37 sequential checks cover checked addition/alignment, stack total-size boundaries, real stack allocation and free, failed over-capacity requests and invalid offsets, processing-cache/premix sizing, invalid channel limits, node heap layout and graph initialization validation. A maximum-size 254-input/254-output bus layout at the 65535-frame cache cap exercises cumulative heap sizing (overflow on 32-bit; representable on 64-bit). A synthetic 64-frame data source is attached to the graph endpoint: the first 3-frame read fills the 64-frame processing cache, then a second 5-frame read consumes from the cached remainder (the test checks 61 then 56 frames remain).
 - Default and `MA_NO_STDINT` variants use ASan/UBSan/float-cast-overflow; LeakSanitizer is disabled in line with the existing suite.
 - The regression defines `MA_NO_DEVICE_IO`: it validates software Node Graph processing/cache paths without a physical device or native audio backend.
 
 Validation status:
 - Patch 0024, regression, Makefile target and full-header workflow integration are implemented.
-- Full ordered patch application, no-fuzz status for all nine hunks, smoke and C89/C11/C++17/MinGW compile checks, and both 38-check sanitizer variants are pending GitHub Actions. Do not mark 0024 accepted until the complete logs are inspected.
+- Full ordered patch application, no-fuzz status for all nine hunks, smoke and C89/C11/C++17/MinGW compile checks, and both 37-check sanitizer variants are pending GitHub Actions. Do not mark 0024 accepted until the complete logs are inspected.
 - Patch 0021, 0022 and 0023 remain ACCEPTED within their recorded Ubuntu 24.04 x86_64/GCC boundaries. REPAIR-004 remains OPEN for native-platform and full end-to-end validation; REPAIR-005 remains DEFERRED.
