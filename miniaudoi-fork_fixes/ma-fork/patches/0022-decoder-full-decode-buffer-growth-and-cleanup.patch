@@ -53,7 +53,7 @@
  static ma_result ma_decoder__full_decode_and_uninit(ma_decoder* pDecoder, ma_decoder_config* pConfigOut, ma_uint64* pFrameCountOut, void** ppPCMFramesOut)
  {
      ma_result result;
-@@ -67908,84 +67954,84 @@
+@@ -67908,84 +67954,125 @@
  }
  
  
@@ -139,60 +139,96 @@
 +{
 +    ma_result result;
 +    ma_uint64 totalFrameCount;
-+    ma_uint64 bpf;
-+    ma_uint64 dataCapInFrames;
++    ma_uint64 bytesPerFrame;
++    ma_uint64 dataCapacityInFrames;
 +    void* pPCMFramesOut;
++
++    if (pDecoder == NULL) {
++        return MA_INVALID_ARGS;
++    }
 +
 +    MA_ASSERT(pDecoder != NULL);
 +
++    if (pFrameCountOut != NULL) {
++        *pFrameCountOut = 0;
++    }
++    if (ppPCMFramesOut != NULL) {
++        *ppPCMFramesOut = NULL;
++    }
++
 +    totalFrameCount = 0;
-+    bpf = ma_get_bytes_per_frame(pDecoder->outputFormat, pDecoder->outputChannels);
++    bytesPerFrame = ma_get_bytes_per_frame(pDecoder->outputFormat, pDecoder->outputChannels);
++    dataCapacityInFrames = 0;
++    pPCMFramesOut = NULL;
 +
 +    /* The frame count is unknown until we try reading. Thus, we just run in a loop. */
-+    dataCapInFrames = 0;
-+    pPCMFramesOut = NULL;
 +    for (;;) {
 +        ma_uint64 frameCountToTryReading;
 +        ma_uint64 framesJustRead;
++        ma_uint64 newDataCapacityInFrames;
++        size_t newDataCapacityInBytes;
++        size_t writeOffsetInBytes;
 +
 +        /* Make room if there's not enough. */
-+        if (totalFrameCount == dataCapInFrames) {
++        if (totalFrameCount == dataCapacityInFrames) {
 +            void* pNewPCMFramesOut;
-+            ma_uint64 newDataCapInFrames = dataCapInFrames*2;
-+            if (newDataCapInFrames == 0) {
-+                newDataCapInFrames = 4096;
++
++            result = ma_decoder_get_full_decode_buffer_capacity(
++                dataCapacityInFrames,
++                bytesPerFrame,
++                &newDataCapacityInFrames,
++                &newDataCapacityInBytes);
++            if (result != MA_SUCCESS) {
++                goto on_error;
 +            }
 +
-+            if ((newDataCapInFrames * bpf) > MA_SIZE_MAX) {
-+                ma_free(pPCMFramesOut, &pDecoder->allocationCallbacks);
-+                return MA_TOO_BIG;
-+            }
-+
-+            pNewPCMFramesOut = (void*)ma_realloc(pPCMFramesOut, (size_t)(newDataCapInFrames * bpf), &pDecoder->allocationCallbacks);
++            pNewPCMFramesOut = ma_realloc(pPCMFramesOut, newDataCapacityInBytes, &pDecoder->allocationCallbacks);
 +            if (pNewPCMFramesOut == NULL) {
-+                ma_free(pPCMFramesOut, &pDecoder->allocationCallbacks);
-+                return MA_OUT_OF_MEMORY;
++                result = MA_OUT_OF_MEMORY;
++                goto on_error;
 +            }
 +
-+            dataCapInFrames = newDataCapInFrames;
++            dataCapacityInFrames = newDataCapacityInFrames;
 +            pPCMFramesOut = pNewPCMFramesOut;
 +        }
 +
-+        frameCountToTryReading = dataCapInFrames - totalFrameCount;
-+        MA_ASSERT(frameCountToTryReading > 0);
++        if (totalFrameCount > dataCapacityInFrames) {
++            result = MA_INVALID_DATA;
++            goto on_error;
++        }
 +
-+        result = ma_decoder_read_pcm_frames(pDecoder, (ma_uint8*)pPCMFramesOut + (totalFrameCount * bpf), frameCountToTryReading, &framesJustRead);
++        frameCountToTryReading = dataCapacityInFrames - totalFrameCount;
++        if (frameCountToTryReading == 0) {
++            result = MA_INVALID_DATA;
++            goto on_error;
++        }
++
++        result = ma_get_array_size_in_bytes(totalFrameCount, (size_t)bytesPerFrame, &writeOffsetInBytes);
++        if (result != MA_SUCCESS) {
++            goto on_error;
++        }
++
++        result = ma_decoder_read_pcm_frames(pDecoder, ma_offset_ptr(pPCMFramesOut, writeOffsetInBytes), frameCountToTryReading, &framesJustRead);
++        if (framesJustRead > frameCountToTryReading) {
++            result = MA_INVALID_DATA;
++            goto on_error;
++        }
++
 +        totalFrameCount += framesJustRead;
 +
-+        if (result != MA_SUCCESS) {
++        if (result == MA_AT_END) {
++            /* End-of-stream is the normal termination condition for a full decode. */
++            result = MA_SUCCESS;
 +            break;
++        }
++        if (result != MA_SUCCESS) {
++            goto on_error;
 +        }
 +
 +        if (framesJustRead < frameCountToTryReading) {
 +            break;
 +        }
 +    }
-+
 +
 +    if (pConfigOut != NULL) {
 +        pConfigOut->format     = pDecoder->outputFormat;
@@ -212,6 +248,11 @@
 +
 +    ma_decoder_uninit(pDecoder);
 +    return MA_SUCCESS;
++
++on_error:
++    ma_free(pPCMFramesOut, &pDecoder->allocationCallbacks);
++    ma_decoder_uninit(pDecoder);
++    return result;
 +}
  
  MA_API ma_result ma_decode_from_vfs(ma_vfs* pVFS, const char* pFilePath, ma_decoder_config* pConfig, ma_uint64* pFrameCountOut, void** ppPCMFramesOut)
