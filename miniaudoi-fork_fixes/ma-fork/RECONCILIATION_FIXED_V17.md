@@ -629,16 +629,15 @@ Regression:
 
 Acceptance — GitHub Actions run #52287647648:
 - Run URL: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52287647648
-- Tested head: `e9298b371d10101e59696c35dc39685d22422294`. This successful commit is an ancestor of the current reconciliation branch head; the commits added after this tested head changed only `ReadmeForUs.txt` and `RECONCILIATION_FIXED_V17.md), not the patch, test, Makefile or workflow code.
+- Tested head: `e9298b371d10101e59696c35dc39685d22422294`. This successful commit is an ancestor of the current reconciliation branch head. Commits after it changed only documentation files (`README.md`, `ReadmeForUs.txt`, and `RECONCILIATION_FIXED_V17.md`); the patch, regression source, Makefile, and workflow code are unchanged.
 - Run and job concluded `success` on 2026-12-28. Immutable upstream hash verification passed.
-- Ordered patch stack 0001–0022 applied. Patch 0022's two hunks succeeded at generated-header lines 69579 and 69625 (both offset +1671 lines) with no fuzz. The workflow's `find build -name '*.rej'` emitted no reject path; `build/miniaudio.h.orig` was a normal patch backup, not a reject.
-- Focused results: `DECODER_FULL_DECODE_GROWTH_RESULT=PASS checks=26` in default and `MA_NO_STDINT); `RESOURCE_MANAGER_STREAM_PAGE_BUFFER_RESULT=PASS checks=24` in both variants. Focused targets used ASan/UBSan/float-cast-overflow; LeakSanitizer was disabled, consistent with the existing workflow convention.
-- Full smoke/header regression: `ALL PASSED). C89, C11 and C++17 compile checks passed. MinGW compiled the library and extension (compile-only; not a Windows runtime test).
+- Ordered patch stack 0001–0022 applied. Both Patch 0022 hunks succeeded at generated-header lines 69579 and 69625 (offset +1671 lines for each) with no fuzz. The workflow's `find build -name '*.rej'` emitted no reject path; `build/miniaudio.h.orig` was an ordinary patch backup, not a reject.
+- Focused results: `DECODER_FULL_DECODE_GROWTH_RESULT=PASS checks=26` in default and `MA_NO_STDINT`; `RESOURCE_MANAGER_STREAM_PAGE_BUFFER_RESULT=PASS checks=24` in both variants. Focused targets used ASan/UBSan/float-cast-overflow; LeakSanitizer was disabled, consistent with the existing workflow convention.
+- Full smoke/header regression: `ALL PASSED`. C89, C11 and C++17 compile checks passed. MinGW compiled the library and extension (compile-only; not a Windows runtime test).
 - The existing non-fatal C89 `-Wlong-long` warning at the `0x7FFFFFFFULL` PCM ring-buffer pointer-distance constant remains separately tracked.
 - Generated full-stack header SHA-256: `50629a6f9b7d00037496459b8e97472014094cdb74d5f05e2df9aaeca37dcdb2`.
 - Patch 0022 is ACCEPTED for the Ubuntu 24.04 x86_64/GCC full-header and focused-helper matrix only. Its synthetic regression defines `MA_NO_DEVICE_IO`; it does not validate physical audio hardware, production VFS file integration, or native Windows/macOS/Android/BSD/ARM runtime.
 - The separate Resource Manager decoded-data findings recorded under candidate Patch 0023 remain outside the scope of 0022. REPAIR-004 remains OPEN; REPAIR-005 remains DEFERRED.
-
 
 
 ## REPAIR-004 follow-up audit — Resource Manager fully decoded data path (candidate 0023; audit only)
