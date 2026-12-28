@@ -777,3 +777,34 @@ Acceptance — GitHub Actions run #52305231393:
 - Generated full-stack header SHA-256: `fefa5d6b0835b86f038a0707ea8cfb2661f0fe477da530ca82c2575e2d99b1f1`.
 - Patch 0024 is ACCEPTED for Ubuntu 24.04 x86_64/GCC full-header and focused software-Node-Graph validation only. The 32-bit runtime branch, physical audio devices, native Windows/macOS/Android/BSD/ARM runtime, and multithreaded device callback interaction are not covered.
 - Patches 0021, 0022 and 0023 remain ACCEPTED within their documented boundaries. REPAIR-004 remains OPEN for native-platform and broader end-to-end validation; REPAIR-005 remains DEFERRED.
+
+
+
+## Patch 0025 implementation — Engine and Sound time conversion overflow guards
+
+Files:
+- Patch: `patches/0025-engine-time-conversion-overflow-guards.patch`.
+- Regression: `tests/engine_time_conversion_guards.c`.
+- Make target: `make engine-time-conversion-guards`; included in `make check` and full-header CI.
+- Immutable `upstream/miniaudio.h` and patches 0001–0024 are unchanged.
+
+Implementation:
+- Added quotient/remainder conversion from milliseconds to PCM frames. It checks whole-second multiplication and final addition without evaluating the overflowing `milliseconds * sampleRate` expression.
+- Added quotient/remainder conversion from PCM frames to milliseconds. It checks the whole-second × 1000 portion and final addition without evaluating the overflowing `frameCount * 1000` expression.
+- Added a checked float-seconds-to-PCM-frames conversion: rejects negative/NaN values, rejects values outside the `ma_uint64` range before casting, and rejects zero sample rate.
+- Added checked gain-smoothing conversion. Explicit frame values retain priority; the 8 ms default remains unchanged. Millisecond-derived values that do not fit the engine's `ma_uint32` field now fail initialization with `MA_TOO_BIG` and follow the existing listener/Node Graph cleanup path.
+- Updated Engine time getters/setters. Getters return 0 for null/zero-rate engine and saturate to `MA_UINT64_MAX` if the mathematically converted result cannot fit the return type; setters return `MA_INVALID_ARGS` or `MA_TOO_BIG` before changing graph time.
+- Updated Sound millisecond fade/start/stop APIs to convert before writing state; void setters leave prior state untouched if conversion fails. Error-returning stop-with-fade reports conversion errors.
+- Checked `currentTime + fadeLength` in stop-with-fade-in-frames and return `MA_TOO_BIG` instead of wrapping.
+- Updated Sound time getters to use the checked reverse conversion and saturate on unrepresentable results.
+- No public structure layout or API signature changes.
+
+Focused regression:
+- 39 sequential checks cover conversion correctness/rounding, UINT64_MAX boundaries, zero sample rate, seconds NaN/infinity/negative/range validation, gain-smoothing default/override/narrowing, Engine initialization, Engine time read/write, no-partial-update behavior for Sound start/stop/fade setters, stop-time addition overflow, and saturating Sound time getters.
+- Default and `MA_NO_STDINT` variants use ASan/UBSan/float-cast-overflow; LeakSanitizer is disabled in line with the existing suite.
+- The test defines `MA_NO_DEVICE_IO` and `MA_NO_RESOURCE_MANAGER`: it tests engine/graph time state and Sound time-control functions without a physical audio device or native backend.
+
+Validation status:
+- Patch 0025, regression, Makefile target and full-header workflow integration are implemented.
+- Full ordered patch application, clean/no-fuzz status for all 15 hunks, C89/C11/C++17 and MinGW compile checks, and both 39-check sanitizer runs are pending GitHub Actions. Do not mark 0025 accepted until the complete logs are inspected.
+- Patches 0021–0024 remain ACCEPTED within their documented Linux validation boundaries. REPAIR-004 remains OPEN for native-platform and broader end-to-end validation; REPAIR-005 remains DEFERRED.
