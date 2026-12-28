@@ -17784,3 +17784,56 @@ Acceptance boundary:
 ======================================================================
 END OF PATCH 0025 ACCEPTANCE RECORD
 ======================================================================
+
+
+
+======================================================================
+PATCH 0026 IMPLEMENTATION — NODE GRAPH GLOBAL/LOCAL TIME OVERFLOW
+======================================================================
+
+Files:
+- Patch: miniaudoi-fork_fixes/ma-fork/patches/0026-node-graph-global-and-local-time-overflow-guards.patch
+- Regression: miniaudoi-fork_fixes/ma-fork/tests/node_graph_time_overflow.c
+- Make target: node-graph-time-overflow, included in make check.
+- Full-header CI runs default and MA_NO_STDINT variants.
+- Immutable upstream/miniaudio.h and patches 0001–0025 have not been modified.
+
+Audit findings:
+- ma_node_read_pcm_frames() formed globalTimeEnd with globalTime + frameCount without checking uint64 overflow. The wrapped end time could corrupt scheduled start/stop range checks and permit nested attachment reads outside the representable global timeline.
+- The same function advanced localTime with ma_atomic_fetch_add_64(), which could wrap at UINT64_MAX.
+- localTime is explicitly writable from another thread through ma_node_set_time(), so a one-time check followed by fetch-add would not be concurrency-safe.
+
+Implementation:
+1. Added ma_node_advance_local_time_saturating():
+   - Uses ma_atomic_compare_exchange_weak_64() in a retry loop.
+   - Re-reads the current localTime after failed compare-exchange attempts.
+   - Adds frameCount only when the sum is representable; otherwise writes UINT64_MAX.
+   - Concurrent ma_node_set_time() updates cannot cause an unchecked fetch-add wrap.
+2. Before forming globalTimeEnd, ma_node_read_pcm_frames() clamps frameCount against:
+   - UINT64_MAX - globalTime;
+   - UINT64_MAX - the node's current localTime.
+3. frameCount is reduced only when its original ma_uint32 request exceeds the available uint64 range; the narrowing cast is then within range.
+4. If the representable frame count becomes zero, the function returns MA_SUCCESS with pFramesRead already set to zero and does not touch input attachments or call node processing.
+5. globalTimeEnd is calculated only after the clipping, and nested input-bus reads use frame offsets contained within this clipped interval.
+6. Replaced the unchecked localTime fetch-add with the saturating compare-exchange helper.
+7. No public struct layout or API signature changes.
+
+Focused regression:
+- 23 unique sequential checks planned in default and MA_NO_STDINT.
+- A synthetic 64-frame source is attached to a two-channel Node Graph:
+  * Global-time case: graph time UINT64_MAX-4, request 8 frames, expect exactly 4 read/source-consumed, graph clock UINT64_MAX, and next request returns zero.
+  * Local-time case: source-node local clock UINT64_MAX-4 while graph global time is 100, request 8, expect exactly 4 source frames consumed, source local clock UINT64_MAX, and next request returns zero.
+  * Direct helper tests prove saturation at UINT64_MAX and no further wrap on another increment.
+- Both variants use AddressSanitizer, UndefinedBehaviorSanitizer and float-cast-overflow. LeakSanitizer is disabled according to existing suite convention.
+- Test uses MA_NO_DEVICE_IO and MA_NO_RESOURCE_MANAGER. It validates software Node Graph timing, not physical devices or native backends.
+
+Validation status:
+- Patch/test/Makefile/workflow integration is IMPLEMENTED.
+- Full ordered patch-stack application, no-fuzz status for all three Patch 0026 hunks, smoke/compile matrix and both 23-check sanitizer runs are PENDING CI.
+- No acceptance is claimed until complete logs are inspected.
+- Patches 0021–0025 remain ACCEPTED within their documented boundaries.
+- REPAIR-004 remains OPEN for native-platform and broader end-to-end validation. REPAIR-005 remains DEFERRED.
+
+======================================================================
+END OF PATCH 0026 IMPLEMENTATION — PENDING FULL CI
+======================================================================
