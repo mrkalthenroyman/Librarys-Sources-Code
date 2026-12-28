@@ -17121,3 +17121,11 @@ Current validation status:
 ======================================================================
 END OF PATCH 0021 IMPLEMENTATION — PENDING FULL CI VALIDATION
 ======================================================================
+
+
+
+PATCH 0021 TEST AMENDMENT — WIDENED PAGE-TWO OFFSET BOUNDARY
+- Added regression check 24: pageSizeInFrames=UINT32_MAX, pageIndex=1, relativeCursor=UINT32_MAX, bytesPerFrame=1.
+- On 64-bit size_t the expected offset is 8589934590 bytes; on 32-bit size_t the checked conversion must return MA_TOO_BIG and leave the caller's output unchanged.
+- This verifies the page-size multiplication plus relative-cursor addition is widened before byte conversion. README and reconciliation test counts are updated from 23 to 24.
+- Updated test blob is included in the next full-header Actions runs; Patch 0021 remains pending full CI acceptance.
