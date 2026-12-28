@@ -8,6 +8,7 @@
 typedef struct
 {
     ma_uint32 freeCount;
+    ma_uint32 backendUninitCount;
     ma_uint32 pageAllocationCount;
 } test_state;
 
@@ -45,19 +46,24 @@ static void test_tracked_free(void* p, void* pUserData)
     free(p);
 }
 
+static void test_backend_uninit(void* pUserData, ma_data_source* pBackend, const ma_allocation_callbacks* pAllocationCallbacks)
+{
+    test_state* pState = (test_state*)pUserData;
+    (void)pBackend;
+    (void)pAllocationCallbacks;
+    pState->backendUninitCount += 1;
+}
+
+static const ma_decoding_backend_vtable g_testDecoderBackendVTable =
+{
+    NULL, NULL, NULL, NULL, test_backend_uninit
+};
+
 static void* test_page_allocation_failure(size_t size, void* pUserData)
 {
     test_state* pState = (test_state*)pUserData;
     (void)size;
     pState->pageAllocationCount += 1;
-    return NULL;
-}
-
-static void* test_page_reallocation_failure(void* p, size_t size, void* pUserData)
-{
-    test_state* pState = (test_state*)pUserData;
-    (void)p;
-    (void)size;
     return NULL;
 }
 
@@ -86,7 +92,8 @@ static ma_result test_init_decoder(ma_resource_manager_data_stream* pDataStream,
     decoderCallbacks.onFree = test_tracked_free;
     pDataStream->decoder.allocationCallbacks = decoderCallbacks;
     pDataStream->decoder.pBackend = (ma_data_source*)pBackend;
-    pDataStream->decoder.pBackendVTable = NULL;
+    pDataStream->decoder.pBackendVTable = &g_testDecoderBackendVTable;
+    pDataStream->decoder.pBackendUserData = pState;
     pDataStream->decoder.outputFormat = ma_format_s16;
     pDataStream->decoder.outputChannels = 2;
     pDataStream->decoder.outputSampleRate = 44100;
@@ -177,7 +184,7 @@ static int test_decoder_length_failure_cleanup(void)
     stream.isDecoderInitialized = MA_FALSE;
     length = 0x12345678;
     result = ma_resource_manager_data_stream_get_decoder_length(&stream, &length);
-    CHECK(18, result == MA_ERROR && state.freeCount == 1 && stream.isDecoderInitialized == MA_FALSE);
+    CHECK(18, result == MA_ERROR && state.freeCount == 1 && state.backendUninitCount == 1 && stream.isDecoderInitialized == MA_FALSE);
 
     /* The free job must skip a decoder already released by the load job. */
     if (stream.isDecoderInitialized) ma_decoder_uninit(&stream.decoder);
@@ -199,13 +206,12 @@ static int test_page_allocation_failure_cleanup(void)
     MA_ZERO_OBJECT(&resourceManager);
     resourceManager.config.allocationCallbacks.pUserData = &state;
     resourceManager.config.allocationCallbacks.onMalloc = test_page_allocation_failure;
-    resourceManager.config.allocationCallbacks.onRealloc = test_page_reallocation_failure;
 
     result = test_init_decoder(&stream, &backend, &state);
     CHECK(20, result == MA_SUCCESS);
     stream.pResourceManager = &resourceManager;
     result = ma_resource_manager_data_stream_init_page_buffer(&stream);
-    CHECK(21, result == MA_OUT_OF_MEMORY && state.pageAllocationCount == 1 && state.freeCount == 1);
+    CHECK(21, result == MA_OUT_OF_MEMORY && state.pageAllocationCount == 1 && state.freeCount == 1 && state.backendUninitCount == 1);
     CHECK(22, stream.pPageData == NULL && stream.isDecoderInitialized == MA_FALSE);
 
     /* The free job must skip the decoder already released by the load job. */
