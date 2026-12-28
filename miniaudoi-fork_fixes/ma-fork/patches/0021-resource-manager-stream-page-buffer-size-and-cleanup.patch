@@ -1,0 +1,404 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -69529,6 +69529,94 @@
+ #ifndef MA_RESOURCE_MANAGER_PAGE_SIZE_IN_MILLISECONDS
+ #define MA_RESOURCE_MANAGER_PAGE_SIZE_IN_MILLISECONDS   1000
+ #endif
++
++/*
++Calculates the decoded two-page stream buffer size without narrowing intermediate values.
++The page frame count must fit the stream's 32-bit cursor model, and the complete buffer
++must be addressable through size_t before the caller allocates it.
++*/
++static MA_INLINE ma_result ma_resource_manager_data_stream_get_page_buffer_size(
++    ma_uint64 pageSizeInMilliseconds,
++    ma_uint32 sampleRate,
++    ma_uint64 bytesPerFrame,
++    ma_uint32* pPageSizeInFrames,
++    size_t* pPageBufferSizeInBytes)
++{
++    ma_uint64 pageSizeInFrames64;
++    ma_uint64 pageBufferFrameCount;
++    ma_uint32 pageSizeInFrames;
++    size_t pageBufferSizeInBytes;
++    ma_result result;
++
++    if (pPageSizeInFrames == NULL || pPageBufferSizeInBytes == NULL) {
++        return MA_INVALID_ARGS;
++    }
++    if (pageSizeInMilliseconds == 0 || sampleRate / 1000 == 0 || bytesPerFrame == 0) {
++        return MA_INVALID_DATA;
++    }
++    if (bytesPerFrame > (ma_uint64)MA_SIZE_MAX) {
++        return MA_TOO_BIG;
++    }
++
++    if (!ma_uint64_mul_checked(pageSizeInMilliseconds, (ma_uint64)(sampleRate / 1000), &pageSizeInFrames64)) {
++        return MA_TOO_BIG;
++    }
++    if (pageSizeInFrames64 == 0) {
++        return MA_INVALID_DATA;
++    }
++    if (pageSizeInFrames64 > (ma_uint64)((ma_uint32)-1)) {
++        return MA_TOO_BIG;
++    }
++
++    pageSizeInFrames = (ma_uint32)pageSizeInFrames64;
++    if (!ma_uint64_mul_checked(pageSizeInFrames64, 2, &pageBufferFrameCount)) {
++        return MA_TOO_BIG;
++    }
++
++    result = ma_get_array_size_in_bytes(pageBufferFrameCount, (size_t)bytesPerFrame, &pageBufferSizeInBytes);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    *pPageSizeInFrames = pageSizeInFrames;
++    *pPageBufferSizeInBytes = pageBufferSizeInBytes;
++    return MA_SUCCESS;
++}
++
++/*
++Calculates a page-buffer byte offset. Widen the page multiplication and cursor addition
++before converting the frame offset to bytes. relativeCursor may equal pageSizeInFrames
++for a one-past-page boundary, but may not move beyond the two-page allocation.
++*/
++static MA_INLINE ma_result ma_resource_manager_data_stream_get_page_offset_in_bytes(
++    ma_uint32 pageSizeInFrames,
++    ma_uint32 pageIndex,
++    ma_uint32 relativeCursor,
++    ma_uint64 bytesPerFrame,
++    size_t* pOffsetInBytes)
++{
++    ma_uint64 frameOffset;
++    size_t offsetInBytes;
++    ma_result result;
++
++    if (pOffsetInBytes == NULL || pageSizeInFrames == 0 || pageIndex > 1 || relativeCursor > pageSizeInFrames || bytesPerFrame == 0) {
++        return MA_INVALID_ARGS;
++    }
++    if (bytesPerFrame > (ma_uint64)MA_SIZE_MAX) {
++        return MA_TOO_BIG;
++    }
++
++    frameOffset = (ma_uint64)pageSizeInFrames * (ma_uint64)pageIndex;
++    frameOffset += (ma_uint64)relativeCursor;
++
++    result = ma_get_array_size_in_bytes(frameOffset, (size_t)bytesPerFrame, &offsetInBytes);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    *pOffsetInBytes = offsetInBytes;
++    return MA_SUCCESS;
++}
+ 
+ #ifndef MA_JOB_TYPE_RESOURCE_MANAGER_QUEUE_CAPACITY
+ #define MA_JOB_TYPE_RESOURCE_MANAGER_QUEUE_CAPACITY          1024
+@@ -72292,22 +72380,54 @@
+ }
+ 
+ 
+-static ma_uint32 ma_resource_manager_data_stream_get_page_size_in_frames(ma_resource_manager_data_stream* pDataStream)
+-{
+-    MA_ASSERT(pDataStream != NULL);
+-    MA_ASSERT(pDataStream->isDecoderInitialized == MA_TRUE);
+-
+-    return MA_RESOURCE_MANAGER_PAGE_SIZE_IN_MILLISECONDS * (pDataStream->decoder.outputSampleRate/1000);
+-}
+-
+-static void* ma_resource_manager_data_stream_get_page_data_pointer(ma_resource_manager_data_stream* pDataStream, ma_uint32 pageIndex, ma_uint32 relativeCursor)
+-{
+-    MA_ASSERT(pDataStream != NULL);
+-    MA_ASSERT(pDataStream->isDecoderInitialized == MA_TRUE);
+-    MA_ASSERT(pageIndex == 0 || pageIndex == 1);
+-
+-    return ma_offset_ptr(pDataStream->pPageData, ((ma_resource_manager_data_stream_get_page_size_in_frames(pDataStream) * pageIndex) + relativeCursor) * ma_get_bytes_per_frame(pDataStream->decoder.outputFormat, pDataStream->decoder.outputChannels));
+-}
++static ma_uint32 ma_resource_manager_data_stream_get_page_size_in_frames(ma_resource_manager_data_stream* pDataStream)
++{
++    ma_uint32 pageSizeInFrames;
++    size_t pageBufferSizeInBytes;
++    ma_result result;
++
++    MA_ASSERT(pDataStream != NULL);
++    MA_ASSERT(pDataStream->isDecoderInitialized == MA_TRUE);
++
++    result = ma_resource_manager_data_stream_get_page_buffer_size(
++        (ma_uint64)MA_RESOURCE_MANAGER_PAGE_SIZE_IN_MILLISECONDS,
++        pDataStream->decoder.outputSampleRate,
++        ma_get_bytes_per_frame(pDataStream->decoder.outputFormat, pDataStream->decoder.outputChannels),
++        &pageSizeInFrames,
++        &pageBufferSizeInBytes);
++    MA_ASSERT(result == MA_SUCCESS);
++    if (result != MA_SUCCESS) {
++        return 0;
++    }
++
++    return pageSizeInFrames;
++}
++
++static void* ma_resource_manager_data_stream_get_page_data_pointer(ma_resource_manager_data_stream* pDataStream, ma_uint32 pageIndex, ma_uint32 relativeCursor)
++{
++    ma_uint32 pageSizeInFrames;
++    ma_uint64 bytesPerFrame;
++    size_t offsetInBytes;
++    ma_result result;
++
++    MA_ASSERT(pDataStream != NULL);
++    MA_ASSERT(pDataStream->isDecoderInitialized == MA_TRUE);
++    MA_ASSERT(pageIndex == 0 || pageIndex == 1);
++
++    if (pDataStream == NULL || pageIndex > 1) {
++        return NULL;
++    }
++
++    pageSizeInFrames = ma_resource_manager_data_stream_get_page_size_in_frames(pDataStream);
++    bytesPerFrame = ma_get_bytes_per_frame(pDataStream->decoder.outputFormat, pDataStream->decoder.outputChannels);
++    result = ma_resource_manager_data_stream_get_page_offset_in_bytes(pageSizeInFrames, pageIndex, relativeCursor, bytesPerFrame, &offsetInBytes);
++    MA_ASSERT(result == MA_SUCCESS);
++    if (result != MA_SUCCESS) {
++        return NULL;
++    }
++
++    return ma_offset_ptr(pDataStream->pPageData, offsetInBytes);
++}
+ 
+ static void ma_resource_manager_data_stream_fill_page(ma_resource_manager_data_stream* pDataStream, ma_uint32 pageIndex)
+ {
+@@ -73447,95 +73567,146 @@
+     return MA_SUCCESS;
+ }
+ 
+-static ma_result ma_job_process__resource_manager__load_data_stream(ma_job* pJob)
+-{
+-    ma_result result = MA_SUCCESS;
+-    ma_decoder_config decoderConfig;
+-    ma_uint32 pageBufferSizeInBytes;
+-    ma_resource_manager* pResourceManager;
+-    ma_resource_manager_data_stream* pDataStream;
+-
+-    MA_ASSERT(pJob != NULL);
+-
+-    pDataStream = (ma_resource_manager_data_stream*)pJob->data.resourceManager.loadDataStream.pDataStream;
+-    MA_ASSERT(pDataStream != NULL);
+-
+-    pResourceManager = pDataStream->pResourceManager;
+-
+-    if (pJob->order != ma_atomic_load_32(&pDataStream->executionPointer)) {
+-        return ma_resource_manager_post_job(pResourceManager, pJob);    /* Out of order. */
+-    }
+-
+-    if (ma_resource_manager_data_stream_result(pDataStream) != MA_BUSY) {
+-        result = MA_INVALID_OPERATION;  /* Most likely the data stream is being uninitialized. */
+-        goto done;
+-    }
+-
+-    /* We need to initialize the decoder first so we can determine the size of the pages. */
+-    decoderConfig = ma_resource_manager__init_decoder_config(pResourceManager);
+-
+-    if (pJob->data.resourceManager.loadDataStream.pFilePath != NULL) {
+-        result = ma_decoder_init_vfs(pResourceManager->config.pVFS, pJob->data.resourceManager.loadDataStream.pFilePath, &decoderConfig, &pDataStream->decoder);
+-    } else {
+-        result = ma_decoder_init_vfs_w(pResourceManager->config.pVFS, pJob->data.resourceManager.loadDataStream.pFilePathW, &decoderConfig, &pDataStream->decoder);
+-    }
+-    if (result != MA_SUCCESS) {
+-        goto done;
+-    }
+-
+-    /* Retrieve the total length of the file before marking the decoder as loaded. */
+-    if ((pDataStream->flags & MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_UNKNOWN_LENGTH) == 0) {
+-        result = ma_decoder_get_length_in_pcm_frames(&pDataStream->decoder, &pDataStream->totalLengthInPCMFrames);
+-        if (result != MA_SUCCESS) {
+-            goto done;  /* Failed to retrieve the length. */
+-        }
+-    } else {
+-        pDataStream->totalLengthInPCMFrames = 0;
+-    }
+-
+-    /*
+-    Only mark the decoder as initialized when the length of the decoder has been retrieved because that can possibly require a scan over the whole file
+-    and we don't want to have another thread trying to access the decoder while it's scanning.
+-    */
+-    pDataStream->isDecoderInitialized = MA_TRUE;
+-
+-    /* We have the decoder so we can now initialize our page buffer. */
+-    pageBufferSizeInBytes = ma_resource_manager_data_stream_get_page_size_in_frames(pDataStream) * 2 * ma_get_bytes_per_frame(pDataStream->decoder.outputFormat, pDataStream->decoder.outputChannels);
+-
+-    pDataStream->pPageData = ma_malloc(pageBufferSizeInBytes, &pResourceManager->config.allocationCallbacks);
+-    if (pDataStream->pPageData == NULL) {
+-        ma_decoder_uninit(&pDataStream->decoder);
+-        result = MA_OUT_OF_MEMORY;
+-        goto done;
+-    }
+-
+-    /* Seek to our initial seek point before filling the initial pages. */
+-    ma_decoder_seek_to_pcm_frame(&pDataStream->decoder, pJob->data.resourceManager.loadDataStream.initialSeekPoint);
+-
+-    /* We have our decoder and our page buffer, so now we need to fill our pages. */
+-    ma_resource_manager_data_stream_fill_pages(pDataStream);
+-
+-    /* And now we're done. We want to make sure the result is MA_SUCCESS. */
+-    result = MA_SUCCESS;
+-
+-done:
+-    ma_free(pJob->data.resourceManager.loadDataStream.pFilePath,  &pResourceManager->config.allocationCallbacks);
+-    ma_free(pJob->data.resourceManager.loadDataStream.pFilePathW, &pResourceManager->config.allocationCallbacks);
+-
+-    /* We can only change the status away from MA_BUSY. If it's set to anything else it means an error has occurred somewhere or the uninitialization process has started (most likely). */
+-    ma_atomic_compare_and_swap_i32(&pDataStream->result, MA_BUSY, result);
+-
+-    /* Only signal the other threads after the result has been set just for cleanliness sake. */
+-    if (pJob->data.resourceManager.loadDataStream.pInitNotification != NULL) {
+-        ma_async_notification_signal(pJob->data.resourceManager.loadDataStream.pInitNotification);
+-    }
+-    if (pJob->data.resourceManager.loadDataStream.pInitFence != NULL) {
+-        ma_fence_release(pJob->data.resourceManager.loadDataStream.pInitFence);
+-    }
+-
+-    ma_atomic_fetch_add_32(&pDataStream->executionPointer, 1);
+-    return result;
+-}
++static void ma_resource_manager_data_stream_uninit_decoder(ma_resource_manager_data_stream* pDataStream)
++{
++    MA_ASSERT(pDataStream != NULL);
++
++    /* The decoder is still private to this load job, so publish the unavailable state before teardown. */
++    pDataStream->isDecoderInitialized = MA_FALSE;
++    ma_decoder_uninit(&pDataStream->decoder);
++}
++
++static ma_result ma_resource_manager_data_stream_get_decoder_length(ma_resource_manager_data_stream* pDataStream, ma_uint64* pLength)
++{
++    ma_result result;
++
++    MA_ASSERT(pDataStream != NULL);
++    MA_ASSERT(pLength != NULL);
++
++    result = ma_decoder_get_length_in_pcm_frames(&pDataStream->decoder, pLength);
++    if (result != MA_SUCCESS) {
++        ma_resource_manager_data_stream_uninit_decoder(pDataStream);
++    }
++
++    return result;
++}
++
++static ma_result ma_resource_manager_data_stream_init_page_buffer(ma_resource_manager_data_stream* pDataStream)
++{
++    ma_uint32 pageSizeInFrames;
++    size_t pageBufferSizeInBytes;
++    ma_result result;
++    ma_resource_manager* pResourceManager;
++
++    MA_ASSERT(pDataStream != NULL);
++    MA_ASSERT(pDataStream->pResourceManager != NULL);
++    MA_ASSERT(pDataStream->isDecoderInitialized == MA_FALSE);
++    MA_ASSERT(pDataStream->pPageData == NULL);
++
++    pResourceManager = pDataStream->pResourceManager;
++    result = ma_resource_manager_data_stream_get_page_buffer_size(
++        (ma_uint64)MA_RESOURCE_MANAGER_PAGE_SIZE_IN_MILLISECONDS,
++        pDataStream->decoder.outputSampleRate,
++        ma_get_bytes_per_frame(pDataStream->decoder.outputFormat, pDataStream->decoder.outputChannels),
++        &pageSizeInFrames,
++        &pageBufferSizeInBytes);
++    if (result != MA_SUCCESS) {
++        ma_resource_manager_data_stream_uninit_decoder(pDataStream);
++        return result;
++    }
++
++    pDataStream->pPageData = ma_malloc(pageBufferSizeInBytes, &pResourceManager->config.allocationCallbacks);
++    if (pDataStream->pPageData == NULL) {
++        ma_resource_manager_data_stream_uninit_decoder(pDataStream);
++        return MA_OUT_OF_MEMORY;
++    }
++
++    /* Publish decoder readiness only after length discovery and page-buffer allocation both succeeded. */
++    pDataStream->isDecoderInitialized = MA_TRUE;
++    return MA_SUCCESS;
++}
++
++static ma_result ma_job_process__resource_manager__load_data_stream(ma_job* pJob)
++{
++    ma_result result = MA_SUCCESS;
++    ma_decoder_config decoderConfig;
++    ma_resource_manager* pResourceManager;
++    ma_resource_manager_data_stream* pDataStream;
++
++    MA_ASSERT(pJob != NULL);
++
++    pDataStream = (ma_resource_manager_data_stream*)pJob->data.resourceManager.loadDataStream.pDataStream;
++    MA_ASSERT(pDataStream != NULL);
++
++    pResourceManager = pDataStream->pResourceManager;
++
++    if (pJob->order != ma_atomic_load_32(&pDataStream->executionPointer)) {
++        return ma_resource_manager_post_job(pResourceManager, pJob);    /* Out of order. */
++    }
++
++    if (ma_resource_manager_data_stream_result(pDataStream) != MA_BUSY) {
++        result = MA_INVALID_OPERATION;  /* Most likely the data stream is being uninitialized. */
++        goto done;
++    }
++
++    /* We need to initialize the decoder first so we can determine the size of the pages. */
++    decoderConfig = ma_resource_manager__init_decoder_config(pResourceManager);
++
++    if (pJob->data.resourceManager.loadDataStream.pFilePath != NULL) {
++        result = ma_decoder_init_vfs(pResourceManager->config.pVFS, pJob->data.resourceManager.loadDataStream.pFilePath, &decoderConfig, &pDataStream->decoder);
++    } else {
++        result = ma_decoder_init_vfs_w(pResourceManager->config.pVFS, pJob->data.resourceManager.loadDataStream.pFilePathW, &decoderConfig, &pDataStream->decoder);
++    }
++    if (result != MA_SUCCESS) {
++        goto done;
++    }
++
++    /* Retrieve the total length of the file before marking the decoder as loaded. */
++    if ((pDataStream->flags & MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_UNKNOWN_LENGTH) == 0) {
++        result = ma_resource_manager_data_stream_get_decoder_length(pDataStream, &pDataStream->totalLengthInPCMFrames);
++        if (result != MA_SUCCESS) {
++            goto done;  /* The decoder helper has already released the initialized decoder. */
++        }
++    } else {
++        pDataStream->totalLengthInPCMFrames = 0;
++    }
++
++    /*
++    The page-buffer helper validates the page geometry and allocation size, then publishes the decoder as
++    initialized only after allocation succeeds. The decoder remains private while length discovery is running.
++    */
++    result = ma_resource_manager_data_stream_init_page_buffer(pDataStream);
++    if (result != MA_SUCCESS) {
++        goto done;
++    }
++
++    /* Seek to our initial seek point before filling the initial pages. */
++    ma_decoder_seek_to_pcm_frame(&pDataStream->decoder, pJob->data.resourceManager.loadDataStream.initialSeekPoint);
++
++    /* We have our decoder and our page buffer, so now we need to fill our pages. */
++    ma_resource_manager_data_stream_fill_pages(pDataStream);
++
++    /* And now we're done. We want to make sure the result is MA_SUCCESS. */
++    result = MA_SUCCESS;
++
++done:
++    ma_free(pJob->data.resourceManager.loadDataStream.pFilePath,  &pResourceManager->config.allocationCallbacks);
++    ma_free(pJob->data.resourceManager.loadDataStream.pFilePathW, &pResourceManager->config.allocationCallbacks);
++
++    /* We can only change the status away from MA_BUSY. If it's set to anything else it means an error has occurred somewhere or the uninitialization process has started (most likely). */
++    ma_atomic_compare_and_swap_i32(&pDataStream->result, MA_BUSY, result);
++
++    /* Only signal the other threads after the result has been set just for cleanliness sake. */
++    if (pJob->data.resourceManager.loadDataStream.pInitNotification != NULL) {
++        ma_async_notification_signal(pJob->data.resourceManager.loadDataStream.pInitNotification);
++    }
++    if (pJob->data.resourceManager.loadDataStream.pInitFence != NULL) {
++        ma_fence_release(pJob->data.resourceManager.loadDataStream.pInitFence);
++    }
++
++    ma_atomic_fetch_add_32(&pDataStream->executionPointer, 1);
++    return result;
++}
+ 
+ static ma_result ma_job_process__resource_manager__free_data_stream(ma_job* pJob)
+ {
