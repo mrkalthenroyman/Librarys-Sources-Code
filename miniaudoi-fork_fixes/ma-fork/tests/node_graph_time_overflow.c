@@ -135,6 +135,7 @@ static int test_local_time_boundary(void)
     test_source source;
     float framesOut[16];
     ma_uint64 framesRead;
+    ma_uint32 sourceFramesRead;
     ma_uint64 maxValue = ~(ma_uint64)0;
     ma_result result;
 
@@ -170,14 +171,18 @@ static int test_local_time_boundary(void)
         (unsigned long long)source.remainingFrames,
         (unsigned long long)ma_node_get_time((ma_node*)&sourceNode),
         (unsigned long long)ma_node_graph_get_time(&graph));
-    CHECK(17, result == MA_SUCCESS && framesRead == 4);
+    CHECK(17, result == MA_SUCCESS && framesRead == 8); /* The graph pads the source's unavailable tail with silence. */
     CHECK(18, source.remainingFrames == 60);
     CHECK(19, ma_node_get_time((ma_node*)&sourceNode) == maxValue);
 
     framesRead = 99;
     result = ma_node_graph_read_pcm_frames(&graph, framesOut, 8, &framesRead);
-    CHECK(20, result == MA_SUCCESS && framesRead == 0);
+    CHECK(20, result == MA_SUCCESS && framesRead == 8); /* The parent graph continues with silence after the source clock saturates. */
     CHECK(21, source.remainingFrames == 60);
+
+    sourceFramesRead = 99;
+    result = ma_node_read_pcm_frames((ma_node*)&sourceNode, 0, framesOut, 8, &sourceFramesRead, ma_node_graph_get_time(&graph));
+    CHECK(22, result == MA_SUCCESS && sourceFramesRead == 0 && source.remainingFrames == 60);
 
     ma_data_source_node_uninit(&sourceNode, NULL);
     ma_data_source_uninit((ma_data_source*)&source);
@@ -193,10 +198,10 @@ static int test_saturating_local_clock_helper(void)
     MA_ZERO_OBJECT(&nodeBase);
     ma_node_set_time((ma_node*)&nodeBase, maxValue - 2);
     ma_node_advance_local_time_saturating(&nodeBase, 5);
-    CHECK(22, ma_node_get_time((ma_node*)&nodeBase) == maxValue);
+    CHECK(23, ma_node_get_time((ma_node*)&nodeBase) == maxValue);
 
     ma_node_advance_local_time_saturating(&nodeBase, 1);
-    CHECK(23, ma_node_get_time((ma_node*)&nodeBase) == maxValue);
+    CHECK(24, ma_node_get_time((ma_node*)&nodeBase) == maxValue);
     return 0;
 }
 
