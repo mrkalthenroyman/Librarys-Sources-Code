@@ -693,3 +693,33 @@ Status:
 - No Patch 0023 or code change was created.
 - Keep this Resource Manager path separate from Decoder full-decode Patch 0022.
 - Patch 0021 and Patch 0022 are ACCEPTED within their documented Ubuntu 24.04 x86_64/GCC validation boundaries. REPAIR-004 remains OPEN; REPAIR-005 remains DEFERRED.
+
+
+
+## Patch 0023 implementation — Resource Manager decoded-buffer sizing and cleanup
+
+Files:
+- Patch: `patches/0023-resource-manager-decoded-buffer-sizing-and-cleanup.patch`.
+- Regression: `tests/resource_manager_decoded_buffer_guards.c).
+- Make target: `make resource-manager-decoded-buffer-guards`; included in `make check` and full-header CI.
+- Immutable `upstream/miniaudio.h` and patches 0001–0022 are unchanged.
+
+Implementation:
+- Added a checked size helper for `ma_paged_audio_buffer_data_allocate_page()`: validates nonzero BPF, checks page-frame × BPF through `ma_get_array_size_in_bytes()`, then checks page-header addition before allocating.
+- Added a Resource Manager decoded-buffer sizing helper that validates BPF and checks total-frame × BPF before narrowing to `size_t).
+- Added checked Resource Manager page-duration × (sampleRate/1000) geometry using `ma_uint64_mul_checked()`; zero duration and output rates below 1000 Hz are rejected without modifying output.
+- Added a single decoder cleanup helper and routed the successful-init/get-length failure path through it. It uninitializes the decoder and frees its heap object exactly once.
+- Replaced decoded-page destination byte-offset multiplication with checked size conversion. Guarded decoded-frame counters and invalid decoder frame-count responses.
+- The paged read path now preserves data returned with `MA_AT_END`, propagates non-EOF errors, and allows successful partial pages to continue to the next page.
+- Synchronous node-acquire failure now calls `ma_resource_manager_data_buffer_node_free()` instead of freeing only the node struct, so already-owned flat decoded PCM or attached paged pages are released.
+- No public structure layout or ABI changes.
+
+Focused regression:
+- 26 sequential checks cover page-allocation byte size, public allocator overflow/output reset, decoded-buffer byte sizing, zero/overflow page geometry, decoder length-error cleanup (counted backend uninit, cache release and heap-object free), and flat/paged node-owned buffer cleanup.
+- Default and `MA_NO_STDINT` variants use ASan/UBSan/float-cast-overflow; LeakSanitizer is disabled following the existing workflow convention.
+- Tests call the internal sizing/cleanup helpers and node-free owner directly. They do not execute a production VFS load end-to-end, the complete synchronous acquisition path with injected I/O failure, or threaded async job-order/fence/notification sequences. Those remain validation follow-ups.
+
+Validation status:
+- Patch 0023, focused regression, Makefile target and workflow command are implemented.
+- Full ordered patch application, clean/no-fuzz application of all six hunks, smoke/C89/C11/C++17/MinGW compile checks, and both 26-check sanitizer results are pending GitHub Actions. Do not mark 0023 accepted before inspecting the complete run logs.
+- Patch 0021 and 0022 remain ACCEPTED within their recorded Ubuntu 24.04 x86_64/GCC validation boundaries. Patch 0023 remains pending. REPAIR-004 stays OPEN until native platform and end-to-end Resource Manager validation are completed; REPAIR-005 remains DEFERRED.
