@@ -17422,3 +17422,55 @@ PATCH 0022 ACCEPTANCE DIFF CLARIFICATION — FINAL BRANCH HEAD
 - Tested CI commit: e9298b371d10101e59696c35dc39685d22422294.
 - A final compare against current branch head 09ea5303e09ce907d4546bab5d9ae477a3ea8eac confirms all 3 later changed files are documentation only: ReadmeForUs.txt, miniaudoi-fork_fixes/ma-fork/README.md, miniaudoi-fork_fixes/ma-fork/RECONCILIATION_FIXED_V17.md.
 - No patch, regression source, Makefile or GitHub Actions workflow file changed after the tested commit. The successful CI evidence for code and tests therefore remains applicable to the current branch.
+
+
+
+======================================================================
+PATCH 0023 IMPLEMENTATION — RESOURCE MANAGER DECODED BUFFER SIZING
+======================================================================
+
+Files:
+- Patch: miniaudoi-fork_fixes/ma-fork/patches/0023-resource-manager-decoded-buffer-sizing-and-cleanup.patch
+- Test: miniaudoi-fork_fixes/ma-fork/tests/resource_manager_decoded_buffer_guards.c
+- Make target: resource-manager-decoded-buffer-guards, included in make check.
+- Workflow: full-header patch-stack job runs default and MA_NO_STDINT regression targets.
+- Immutable upstream/miniaudio.h and patches 0001–0022 have not been modified.
+
+Code:
+1. Paged PCM allocation:
+   - Added ma_paged_audio_buffer_data_get_page_allocation_size().
+   - Checks pageSizeInFrames × bytesPerFrame through ma_get_array_size_in_bytes().
+   - Checks addition of sizeof(page) before allocation.
+   - The helper is placed in the implementation section immediately before the page allocation implementation, not among public declarations.
+2. Fully decoded Resource Manager storage:
+   - Added ma_resource_manager_data_buffer_node_get_decoded_buffer_size() using ma_get_array_size_in_bytes(), rejecting zero/unrepresentable BPF.
+   - Uses size_t for allocation and checked byte offsets.
+3. Decoder cleanup:
+   - Added ma_resource_manager__uninit_and_free_decoder().
+   - Added ma_resource_manager__get_decoder_length_or_cleanup() so a length-query failure after successful decoder initialization tears down backend/VFS/converter/cache resources and frees the heap-allocated decoder.
+4. Page geometry:
+   - Added checked uint64 multiplication for page duration × (sampleRate/1000).
+   - Rejects zero duration and sample rates under 1000 Hz.
+5. Page reads:
+   - Checks decoded byte offsets and decoder-reported frames against requested frames.
+   - Checks decoded page frame-count addition for overflow.
+   - Retains valid partial frame data returned with MA_AT_END; propagates read errors; a partial successful page remains a successful page so a later page can be requested.
+6. Synchronous partial node cleanup:
+   - On node acquisition failure, calls ma_resource_manager_data_buffer_node_free() rather than freeing only the node struct.
+   - This releases owned flat PCM data or accumulated paged-data pages.
+7. No public structure or ABI changes.
+
+Test coverage:
+- 26 sequential focused checks.
+- Checks the helper allocation sizes and invalid/overflow bounds, public paged allocator overflow and NULL output reset, decoded-buffer sizing, invalid/overflow page geometry, exactly-once decoder backend uninit + input-cache free + heap object free, and node-owned flat/paged allocation release.
+- Default and MA_NO_STDINT run with AddressSanitizer, UndefinedBehaviorSanitizer and float-cast-overflow. LeakSanitizer remains disabled consistent with existing test targets.
+
+Validation status:
+- Patch/test/Makefile/workflow wiring is IMPLEMENTED.
+- Full patch-stack apply, no-fuzz checks for the six 0023 hunks, full smoke/compile checks and both 26-check sanitizer variants are PENDING CI.
+- Focused tests call the internal sizing/cleanup helpers and node-free owner directly. They do not validate production VFS initialization end-to-end, full synchronous acquisition with injected mid-read failure, or threaded async ordering/notifications/fences. Those remain explicitly unverified.
+- Patch 0021 and 0022 remain ACCEPTED within their documented Linux matrices. Candidate Patch 0023 is pending CI. REPAIR-004 remains OPEN; REPAIR-005 remains DEFERRED.
+
+======================================================================
+END OF PATCH 0023 IMPLEMENTATION — PENDING FULL CI
+======================================================================
