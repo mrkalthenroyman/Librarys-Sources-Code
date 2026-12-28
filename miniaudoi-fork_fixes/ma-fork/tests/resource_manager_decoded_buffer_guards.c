@@ -156,6 +156,24 @@ static int test_page_allocation_size(void)
     return 0;
 }
 
+static int test_paged_allocator_rejects_overflow(void)
+{
+    ma_paged_audio_buffer_data data;
+    ma_paged_audio_buffer_page* pPage;
+    ma_paged_audio_buffer_page sentinelPage;
+    ma_result result;
+
+    result = ma_paged_audio_buffer_data_init(ma_format_s16, 2, &data);
+    CHECK(5, result == MA_SUCCESS);
+
+    pPage = &sentinelPage;
+    result = ma_paged_audio_buffer_data_allocate_page(&data, (ma_uint64)-1, NULL, NULL, &pPage);
+    CHECK(6, result == MA_TOO_BIG && pPage == NULL);
+
+    ma_paged_audio_buffer_data_uninit(&data, NULL);
+    return 0;
+}
+
 static int test_resource_manager_size_helpers(void)
 {
     size_t dataSize;
@@ -164,30 +182,30 @@ static int test_resource_manager_size_helpers(void)
 
     dataSize = 0;
     result = ma_resource_manager_data_buffer_node_get_decoded_buffer_size(44100, 4, &dataSize);
-    CHECK(5, result == MA_SUCCESS && dataSize == (size_t)176400);
+    CHECK(7, result == MA_SUCCESS && dataSize == (size_t)176400);
 
     dataSize = (size_t)0x12345678;
     result = ma_resource_manager_data_buffer_node_get_decoded_buffer_size((ma_uint64)-1, 4, &dataSize);
-    CHECK(6, result == MA_TOO_BIG && dataSize == (size_t)0x12345678);
+    CHECK(8, result == MA_TOO_BIG && dataSize == (size_t)0x12345678);
 
     result = ma_resource_manager_data_buffer_node_get_decoded_buffer_size(100, 0, &dataSize);
-    CHECK(7, result == MA_INVALID_DATA && dataSize == (size_t)0x12345678);
+    CHECK(9, result == MA_INVALID_DATA && dataSize == (size_t)0x12345678);
 
     result = ma_resource_manager_data_buffer_node_get_page_size_in_frames(1000, 44100, &pageFrames);
-    CHECK(8, result == MA_SUCCESS && pageFrames == 44000);
+    CHECK(10, result == MA_SUCCESS && pageFrames == 44000);
 
     pageFrames = 0x12345678;
     result = ma_resource_manager_data_buffer_node_get_page_size_in_frames(0, 44100, &pageFrames);
-    CHECK(9, result == MA_INVALID_DATA && pageFrames == 0x12345678);
+    CHECK(11, result == MA_INVALID_DATA && pageFrames == 0x12345678);
 
     result = ma_resource_manager_data_buffer_node_get_page_size_in_frames(1000, 999, &pageFrames);
-    CHECK(10, result == MA_INVALID_DATA && pageFrames == 0x12345678);
+    CHECK(12, result == MA_INVALID_DATA && pageFrames == 0x12345678);
 
     result = ma_resource_manager_data_buffer_node_get_page_size_in_frames((ma_uint64)-1, 44100, &pageFrames);
-    CHECK(11, result == MA_TOO_BIG && pageFrames == 0x12345678);
+    CHECK(13, result == MA_TOO_BIG && pageFrames == 0x12345678);
 
     result = ma_resource_manager_data_buffer_node_get_page_size_in_frames(1000, (ma_uint32)-1, &pageFrames);
-    CHECK(12, result == MA_SUCCESS && pageFrames == (ma_uint64)4294967000ULL);
+    CHECK(14, result == MA_SUCCESS && pageFrames == (ma_uint64)4294967000ULL);
     return 0;
 }
 
@@ -207,11 +225,11 @@ static int test_decoder_length_failure_cleanup(void)
     resourceManager.config.allocationCallbacks.onFree = test_free;
 
     result = test_init_heap_decoder(&resourceManager, &pDecoder, &state);
-    CHECK(13, result == MA_SUCCESS);
+    CHECK(15, result == MA_SUCCESS);
 
     length = 123;
     result = ma_resource_manager__get_decoder_length_or_cleanup(&resourceManager, pDecoder, &length);
-    CHECK(14, result == MA_ERROR && state.backendUninitCount == 1 && state.cacheFreeCount == 1 && state.objectFreeCount == 1);
+    CHECK(16, result == MA_ERROR && state.backendUninitCount == 1 && state.cacheFreeCount == 1 && state.objectFreeCount == 1);
     return 0;
 }
 
@@ -229,15 +247,15 @@ static int test_node_free_releases_partial_flat_data(void)
     resourceManager.config.allocationCallbacks.onFree = test_free;
 
     pNode = (ma_resource_manager_data_buffer_node*)ma_malloc(sizeof(*pNode), &resourceManager.config.allocationCallbacks);
-    CHECK(15, pNode != NULL);
+    CHECK(17, pNode != NULL);
     MA_ZERO_OBJECT(pNode);
     pNode->isDataOwnedByResourceManager = MA_TRUE;
     pNode->data.backend.decoded.pData = ma_malloc(64, &resourceManager.config.allocationCallbacks);
-    CHECK(16, pNode->data.backend.decoded.pData != NULL);
+    CHECK(18, pNode->data.backend.decoded.pData != NULL);
     pNode->data.type = ma_resource_manager_data_supply_type_decoded;
 
     ma_resource_manager_data_buffer_node_free(&resourceManager, pNode);
-    CHECK(17, state.objectFreeCount == 2);
+    CHECK(19, state.objectFreeCount == 2);
     return 0;
 }
 
@@ -257,25 +275,25 @@ static int test_node_free_releases_partial_paged_data(void)
     resourceManager.config.allocationCallbacks.onFree = test_free;
 
     pNode = (ma_resource_manager_data_buffer_node*)ma_malloc(sizeof(*pNode), &resourceManager.config.allocationCallbacks);
-    CHECK(18, pNode != NULL);
+    CHECK(20, pNode != NULL);
     MA_ZERO_OBJECT(pNode);
     pNode->isDataOwnedByResourceManager = MA_TRUE;
     result = ma_paged_audio_buffer_data_init(ma_format_s16, 2, &pNode->data.backend.decodedPaged.data);
-    CHECK(19, result == MA_SUCCESS);
+    CHECK(21, result == MA_SUCCESS);
     pNode->data.backend.decodedPaged.decodedFrameCount = 0;
     pNode->data.type = ma_resource_manager_data_supply_type_decoded_paged;
 
     result = ma_paged_audio_buffer_data_allocate_page(&pNode->data.backend.decodedPaged.data, 100, NULL, &resourceManager.config.allocationCallbacks, &pPage);
-    CHECK(20, result == MA_SUCCESS && pPage != NULL);
-    result = ma_paged_audio_buffer_data_append_page(&pNode->data.backend.decodedPaged.data, pPage);
-    CHECK(21, result == MA_SUCCESS);
-    result = ma_paged_audio_buffer_data_allocate_page(&pNode->data.backend.decodedPaged.data, 200, NULL, &resourceManager.config.allocationCallbacks, &pPage);
     CHECK(22, result == MA_SUCCESS && pPage != NULL);
     result = ma_paged_audio_buffer_data_append_page(&pNode->data.backend.decodedPaged.data, pPage);
     CHECK(23, result == MA_SUCCESS);
+    result = ma_paged_audio_buffer_data_allocate_page(&pNode->data.backend.decodedPaged.data, 200, NULL, &resourceManager.config.allocationCallbacks, &pPage);
+    CHECK(24, result == MA_SUCCESS && pPage != NULL);
+    result = ma_paged_audio_buffer_data_append_page(&pNode->data.backend.decodedPaged.data, pPage);
+    CHECK(25, result == MA_SUCCESS);
 
     ma_resource_manager_data_buffer_node_free(&resourceManager, pNode);
-    CHECK(24, state.objectFreeCount == 3);
+    CHECK(26, state.objectFreeCount == 3);
     return 0;
 }
 
@@ -283,6 +301,8 @@ int main(void)
 {
     int result;
     result = test_page_allocation_size();
+    if (result != 0) return result;
+    result = test_paged_allocator_rejects_overflow();
     if (result != 0) return result;
     result = test_resource_manager_size_helpers();
     if (result != 0) return result;
