@@ -17129,3 +17129,51 @@ PATCH 0021 TEST AMENDMENT — WIDENED PAGE-TWO OFFSET BOUNDARY
 - On 64-bit size_t the expected offset is 8589934590 bytes; on 32-bit size_t the checked conversion must return MA_TOO_BIG and leave the caller's output unchanged.
 - This verifies the page-size multiplication plus relative-cursor addition is widened before byte conversion. README and reconciliation test counts are updated from 23 to 24.
 - Updated test blob is included in the next full-header Actions runs; Patch 0021 remains pending full CI acceptance.
+
+
+
+======================================================================
+PATCH 0021 ACCEPTANCE — RESOURCE MANAGER STREAM PAGE BUFFER
+======================================================================
+
+Final CI:
+- Workflow: ma-fork patch-stack full-header validation.
+- Run: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52283472940
+- Run ID: 52283472940; Job ID: 161689123835.
+- Tested commit: a0cca1d31e3891f49ab7d4215c4b49ee6424c77d.
+- The tested commit exactly matched the branch head reconcile/fixed-v17-s1-s45 at verification.
+- Final run and job both concluded SUCCESS on 2026-12-28.
+
+Patch application:
+- Immutable upstream/miniaudio.h checksum verification passed.
+- Ordered patch stack 0001–0021 applied successfully.
+- Patch 0021 has exactly three hunks. All succeeded without fuzz:
+  Hunk #1 at generated-header line 71217 (offset +1688 lines).
+  Hunk #2 at generated-header line 74103 (offset +1723 lines).
+  Hunk #3 at generated-header line 75304 (offset +1737 lines).
+- The workflow's find for build/*.rej produced no reject path. build/miniaudio.h.orig was produced as an ordinary patch backup; it is not a .rej file.
+- Earlier patches have their own historical fuzz notices in the overall stack log; none belong to Patch 0021.
+
+Patch/test identity:
+- Patch file: miniaudoi-fork_fixes/ma-fork/patches/0021-resource-manager-stream-page-buffer-size-and-cleanup.patch
+- Patch blob SHA: b4f2fc8c2495edbc851a43045451baead77a52f4
+- Regression: miniaudoi-fork_fixes/ma-fork/tests/resource_manager_stream_page_buffer.c
+- Final test blob SHA: feaa761466963687e57a60547027ed17b1ef6409
+- Regression emitted RESOURCE_MANAGER_STREAM_PAGE_BUFFER_RESULT=PASS checks=24 in default and MA_NO_STDINT.
+- Focused binaries ran with AddressSanitizer, UndefinedBehaviorSanitizer and float-cast-overflow. LeakSanitizer was disabled, consistent with existing targets.
+- Overall smoke/full-header regression marker: ALL PASSED.
+- C89, C11 and C++17 compile checks passed.
+- MinGW cross-compilation of miniaudio.c and ma_ext.c passed. This is compile-only; it is not a Windows runtime test.
+- Existing non-fatal C89 warning remains at generated miniaudio.h:60625 for 0x7FFFFFFFULL in ma_pcm_rb_pointer_distance(); it is separate from Patch 0021.
+- Generated header for the complete ordered patch stack: SHA256 9b2a38be5e2aef410fd96c8dcc4eda837188a776847fde77d2bec7fb47d105d2.
+
+Acceptance boundary:
+- Patch 0021 is ACCEPTED for Ubuntu 24.04 x86_64/GCC full-header and focused-helper validation only.
+- The focused regression uses MA_NO_DEVICE_IO. It tests shared arithmetic helpers and decoder cleanup transitions with a custom test data-source/backend fixture; it does not exercise physical audio hardware or prove real custom-VFS end-to-end streaming.
+- Native custom-VFS/decoder integration, 32-bit runtime behavior, Windows runtime, macOS/CoreAudio, Android/OpenSL/AAudio, BSD and ARM/NEON runtime remain unverified.
+- REPAIR-004 remains OPEN for remaining Resource Manager, Node Graph/Engine processing-cache, Decoder full-decode growth and native platform validation. REPAIR-005 remains DEFERRED.
+- main and immutable upstream/miniaudio.h were not changed. Patches 0001–0020 were not modified.
+
+======================================================================
+END OF PATCH 0021 ACCEPTANCE RECORD
+======================================================================
