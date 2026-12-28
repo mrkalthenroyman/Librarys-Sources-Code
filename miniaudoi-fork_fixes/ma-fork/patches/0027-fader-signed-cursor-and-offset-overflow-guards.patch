@@ -111,7 +111,12 @@
 +
 +        ma_copy_pcm_frames(pFramesOut, pFramesIn, absCursorInFrames, pFader->config.format, pFader->config.channels);
 +
-+        pFader->cursorInFrames += absCursorInFrames;
++        if (absCursorInFrames == ((ma_uint64)0 - (ma_uint64)pFader->cursorInFrames)) {
++            pFader->cursorInFrames = 0;
++        } else {
++            /* The cast is safe because absCursorInFrames is now strictly below the original negative magnitude. */
++            pFader->cursorInFrames += (ma_int64)absCursorInFrames;
++        }
 +        frameCount -= absCursorInFrames;
 +        pFramesOut  = ma_offset_ptr(pFramesOut, ma_get_bytes_per_frame(pFader->config.format, pFader->config.channels)*absCursorInFrames);
 +        pFramesIn   = ma_offset_ptr(pFramesIn,  ma_get_bytes_per_frame(pFader->config.format, pFader->config.channels)*absCursorInFrames);
@@ -122,13 +127,8 @@
 +        For now we need to clamp frameCount so that the cursor never overflows 32-bits. This is required for
 +        the conversion to a float which we use for the linear interpolation. This might be changed later.
 +        */
-+        if ((ma_uint64)pFader->cursorInFrames >= (ma_uint64)UINT_MAX) {
-+            frameCount = 0;
-+        } else {
-+            ma_uint64 remainingCursorFrames = (ma_uint64)UINT_MAX - (ma_uint64)pFader->cursorInFrames;
-+            if (frameCount > remainingCursorFrames) {
-+                frameCount = remainingCursorFrames;
-+            }
++        if (frameCount + pFader->cursorInFrames > UINT_MAX) {
++            frameCount = UINT_MAX - pFader->cursorInFrames;
 +        }
 +
 +        /* Optimized path if volumeBeg and volumeEnd are equal. */
