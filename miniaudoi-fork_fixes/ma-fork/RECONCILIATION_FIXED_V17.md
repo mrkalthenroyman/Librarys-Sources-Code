@@ -627,12 +627,17 @@ Regression:
 - 26 checks cover normal initial/growth capacity, zero BPF, uint64 doubling overflow, exact and over-`MA_SIZE_MAX` byte boundaries, BPF representability, injected initial allocation failure, injected growth realloc failure, backend/cache exactly-once cleanup, propagated read error cleanup, and normal successful full decode with EOF handling.
 - Synthetic data source and allocation callbacks are used; both default and `MA_NO_STDINT` variants use ASan/UBSan/float-cast-overflow with LeakSanitizer disabled, following the existing test convention.
 
-Validation status:
-- Patch 0022, its focused test and build/workflow wiring are implemented.
-- Full ordered patch application, no-fuzz status for both 0022 hunks, smoke/compile checks and the two 26-check sanitizer markers are pending GitHub Actions. Do not mark Patch 0022 accepted until the full run and logs are inspected.
-- The synthetic test defines `MA_NO_DEVICE_IO` and does not validate physical hardware or native backend runtime.
-- The separate Resource Manager decoded-data path `ma_resource_manager_data_buffer_node_init_supply_decoded()` remains an audit finding for a later dedicated patch; it is not included in 0022.
-- Patch 0021 remains ACCEPTED within its recorded Ubuntu 24.04 x86_64/GCC validation boundary. REPAIR-004 remains OPEN; REPAIR-005 remains DEFERRED.
+Acceptance — GitHub Actions run #52287647648:
+- Run URL: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52287647648
+- Tested head: `e9298b371d10101e59696c35dc39685d22422294`. This successful commit is an ancestor of the current reconciliation branch head; the commits added after this tested head changed only `ReadmeForUs.txt` and `RECONCILIATION_FIXED_V17.md), not the patch, test, Makefile or workflow code.
+- Run and job concluded `success` on 2026-12-28. Immutable upstream hash verification passed.
+- Ordered patch stack 0001–0022 applied. Patch 0022's two hunks succeeded at generated-header lines 69579 and 69625 (both offset +1671 lines) with no fuzz. The workflow's `find build -name '*.rej'` emitted no reject path; `build/miniaudio.h.orig` was a normal patch backup, not a reject.
+- Focused results: `DECODER_FULL_DECODE_GROWTH_RESULT=PASS checks=26` in default and `MA_NO_STDINT); `RESOURCE_MANAGER_STREAM_PAGE_BUFFER_RESULT=PASS checks=24` in both variants. Focused targets used ASan/UBSan/float-cast-overflow; LeakSanitizer was disabled, consistent with the existing workflow convention.
+- Full smoke/header regression: `ALL PASSED). C89, C11 and C++17 compile checks passed. MinGW compiled the library and extension (compile-only; not a Windows runtime test).
+- The existing non-fatal C89 `-Wlong-long` warning at the `0x7FFFFFFFULL` PCM ring-buffer pointer-distance constant remains separately tracked.
+- Generated full-stack header SHA-256: `50629a6f9b7d00037496459b8e97472014094cdb74d5f05e2df9aaeca37dcdb2`.
+- Patch 0022 is ACCEPTED for the Ubuntu 24.04 x86_64/GCC full-header and focused-helper matrix only. Its synthetic regression defines `MA_NO_DEVICE_IO`; it does not validate physical audio hardware, production VFS file integration, or native Windows/macOS/Android/BSD/ARM runtime.
+- The separate Resource Manager decoded-data findings recorded under candidate Patch 0023 remain outside the scope of 0022. REPAIR-004 remains OPEN; REPAIR-005 remains DEFERRED.
 
 
 
