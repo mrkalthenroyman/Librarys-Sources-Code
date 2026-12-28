@@ -17177,3 +17177,78 @@ Acceptance boundary:
 ======================================================================
 END OF PATCH 0021 ACCEPTANCE RECORD
 ======================================================================
+
+
+
+======================================================================
+REPAIR-004 AUDIT — DECODER FULL-DECODE BUFFER GROWTH (CANDIDATE 0022)
+======================================================================
+
+Audit source:
+- Immutable upstream/miniaudio.h blob: b8f61372d97c88b54b97227a5d1d60902726b8e4.
+- ma_decoder__full_decode_and_uninit(): source lines 67911–67989.
+- Related Resource Manager decoded-data initializer: ma_resource_manager_data_buffer_node_init_supply_decoded(), source lines 70675–70766.
+- This is an audit record only. No patch 0022 or code change was created.
+
+A. ma_decoder__full_decode_and_uninit() — confirmed findings
+
+1. Unchecked capacity doubling:
+   newDataCapInFrames = dataCapInFrames * 2;
+   The multiplication is uint64 but is not checked. If it wraps to zero, the existing code resets capacity to 4096. That loses the monotonic-growth invariant rather than returning MA_TOO_BIG.
+
+2. Unchecked capacity × bytes-per-frame:
+   if ((newDataCapInFrames * bpf) > MA_SIZE_MAX)
+   The multiplication takes place before the MA_SIZE_MAX comparison. Patch 0011 widened bpf to ma_uint64 but did not make this product safe. In a sufficiently large case it can wrap in uint64, pass the comparison, and be narrowed to size_t for ma_realloc(), potentially yielding a smaller allocation than the requested PCM frame capacity requires.
+
+3. Unchecked write offset:
+   ma_decoder_read_pcm_frames() receives a destination computed from:
+   (ma_uint8*)pPCMFramesOut + (totalFrameCount * bpf)
+   The byte offset is also multiplied in uint64 without an explicit checked size_t conversion. It currently relies on the buffer-capacity invariant; that invariant can fail if the preceding product wraps.
+
+4. Decoder leak on early allocation/size failure:
+   The MA_TOO_BIG branch frees pPCMFramesOut and returns directly. The MA_OUT_OF_MEMORY branch also frees pPCMFramesOut and returns directly. Neither branch calls ma_decoder_uninit(pDecoder), although the decoder was already initialized by ma_decode_from_vfs()/ma_decode_memory(). The backend, VFS, converter and decoder input-cache resources can therefore remain allocated.
+
+5. Separate read-error behavior:
+   The loop breaks whenever ma_decoder_read_pcm_frames() returns non-MA_SUCCESS, then the function continues to commit output counts and unconditionally returns MA_SUCCESS. MA_AT_END is normal end-of-stream; other failures such as I/O/backend errors are currently hidden as successful partial decodes. This should be tested and decided deliberately. It is related to the full-decode helper but is a behavioral correction distinct from arithmetic/cleanup hardening.
+
+B. Related Resource Manager decoded-buffer path — separate scope
+
+- ma_resource_manager_data_buffer_node_init_supply_decoded() initializes and allocates pDecoder first.
+- If ma_decoder_get_length_in_pcm_frames() fails, it returns directly without ma_decoder_uninit(pDecoder) and without freeing the heap object pDecoder. This is an initialization cleanup leak.
+- For known-length decoded data, it calculates:
+  dataSizeInBytes = totalFrameCount * ma_get_bytes_per_frame(...)
+  in ma_uint64 and then compares the already-computed result with MA_SIZE_MAX. The multiplication itself is not checked and may wrap before the limit test, enabling an undersized allocation.
+- This code is not part of the streaming two-page code changed in 0021 and should receive a separate patch review rather than being silently bundled with the standalone decoder full-decode patch.
+
+Existing patch coverage:
+- Patch 0011 widens ma_get_bytes_per_frame() to ma_uint64 but does not modify ma_decoder__full_decode_and_uninit() or guard its allocation product.
+- Patch 0018 adds ma_get_array_size_in_bytes(), suitable for checked capacity × element-size conversion in a new patch.
+- A source inspection of patches 0001, 0011 and 0018 found no modification to ma_decoder__full_decode_and_uninit().
+- No patch through 0021 addresses the standalone decoder full-decode growth path.
+
+Candidate Patch 0022:
+- Add an internal next-capacity helper with checked uint64 doubling and size_t byte sizing through ma_get_array_size_in_bytes().
+- Validate nonzero BPF and BPF representability by size_t.
+- Check the destination byte offset before pointer arithmetic.
+- Refactor early exits so partial PCM storage is freed and ma_decoder_uninit() runs once on all post-init failures.
+- Preserve transactional output semantics: set frame count and PCM pointer only after successful decode; keep caller-initialized zero/null outputs on error.
+- Decide/test error propagation separately: treat MA_AT_END as normal completion, but do not silently convert unrelated read errors to MA_SUCCESS.
+- Avoid public ABI/layout changes.
+
+Focused regression plan:
+- Unit-test 4096 initial capacity, ordinary growth, doubling overflow, zero BPF, BPF > MA_SIZE_MAX, exact and over-limit array sizes, and transactional outputs.
+- Test with a custom backend whose onUninit callback is counted and a tracked pInputCache allocation.
+- Inject first allocation failure and second/growth reallocation failure; assert the output buffer is released and decoder/backend/cache are uninitialized exactly once.
+- Drive one normal growth cycle with a small synthetic source and verify EOF handling. Add an I/O-error propagation case.
+- Run default and MA_NO_STDINT under ASan/UBSan/float-cast-overflow and then the full ordered patch-stack CI.
+
+Status:
+- The arithmetic and cleanup defects above are confirmed statically. No crafted-file exploit or runtime out-of-bounds reproduction is claimed.
+- Candidate patch 0022 is not implemented. No code files were modified during this audit.
+- Separately, the Resource Manager decoded-data initializer needs a later dedicated follow-up.
+- Patch 0021 remains ACCEPTED within its documented Ubuntu 24.04 x86_64/GCC validation boundary.
+- REPAIR-004 remains OPEN; REPAIR-005 remains DEFERRED.
+
+======================================================================
+END OF DECODER FULL-DECODE GROWTH AUDIT
+======================================================================
