@@ -780,31 +780,45 @@ Acceptance — GitHub Actions run #52305231393:
 
 
 
-## Patch 0025 implementation — Engine and Sound time conversion overflow guards
+## Patch 0025 — Engine and Sound time conversion overflow guards
 
 Files:
 - Patch: `patches/0025-engine-time-conversion-overflow-guards.patch`.
 - Regression: `tests/engine_time_conversion_guards.c`.
 - Make target: `make engine-time-conversion-guards`; included in `make check` and full-header CI.
-- Immutable `upstream/miniaudio.h` and patches 0001–0024 are unchanged.
+- Patch blob SHA: `4a8f9bb51c9181859be767630131809fb6eb3331`.
+- Regression blob SHA: `5dbae0f542d5f8b46ac86d7da42a99b671d95713`.
+- Immutable upstream snapshot: `b8f61372d97c88b54b97227a5d1d60902726b8e4`; unchanged. Patches 0001–0024 are unchanged.
 
 Implementation:
-- Added quotient/remainder conversion from milliseconds to PCM frames. It checks whole-second multiplication and final addition without evaluating the overflowing `milliseconds * sampleRate` expression.
-- Added quotient/remainder conversion from PCM frames to milliseconds. It checks the whole-second × 1000 portion and final addition without evaluating the overflowing `frameCount * 1000` expression.
-- Added a checked float-seconds-to-PCM-frames conversion: rejects negative/NaN values, rejects values outside the `ma_uint64` range before casting, and rejects zero sample rate.
+- Added quotient/remainder conversion from milliseconds to PCM frames; checks whole-second multiplication and final addition without evaluating the overflowing `milliseconds * sampleRate` expression.
+- Added quotient/remainder conversion from PCM frames to milliseconds; checks the whole-second × 1000 portion and final addition without evaluating the overflowing `frameCount * 1000` expression.
+- Added checked float-seconds-to-PCM-frames conversion: rejects negative/NaN values, rejects values outside the `ma_uint64` range before casting, and rejects zero sample rate.
 - Added checked gain-smoothing conversion. Explicit frame values retain priority; the 8 ms default remains unchanged. Millisecond-derived values that do not fit the engine's `ma_uint32` field now fail initialization with `MA_TOO_BIG` and follow the existing listener/Node Graph cleanup path.
 - Updated Engine time getters/setters. Getters return 0 for null/zero-rate engine and saturate to `MA_UINT64_MAX` if the mathematically converted result cannot fit the return type; setters return `MA_INVALID_ARGS` or `MA_TOO_BIG` before changing graph time.
 - Updated Sound millisecond fade/start/stop APIs to convert before writing state; void setters leave prior state untouched if conversion fails. Error-returning stop-with-fade reports conversion errors.
 - Checked `currentTime + fadeLength` in stop-with-fade-in-frames and return `MA_TOO_BIG` instead of wrapping.
 - Updated Sound time getters to use the checked reverse conversion and saturate on unrepresentable results.
+- Updated `ma_sound_seek_to_second()` to validate and convert seconds before casting to frame count.
 - No public structure layout or API signature changes.
 
 Focused regression:
-- 39 sequential checks cover conversion correctness/rounding, UINT64_MAX boundaries, zero sample rate, seconds NaN/infinity/negative/range validation, gain-smoothing default/override/narrowing, Engine initialization, Engine time read/write, no-partial-update behavior for Sound start/stop/fade setters, stop-time addition overflow, and saturating Sound time getters.
-- Default and `MA_NO_STDINT` variants use ASan/UBSan/float-cast-overflow; LeakSanitizer is disabled in line with the existing suite.
-- The test defines `MA_NO_DEVICE_IO` and `MA_NO_RESOURCE_MANAGER`: it tests engine/graph time state and Sound time-control functions without a physical audio device or native backend.
+- 39 sequential checks passed in both default and `MA_NO_STDINT`.
+- Coverage includes milliseconds↔frames conversion/rounding, `UINT64_MAX) boundaries, zero sample rate, seconds NaN/infinity/negative/range validation, gain-smoothing default/override/narrowing, Engine initialization/time APIs, rejected Sound time changes leaving state unchanged, stop-time addition overflow, and Sound time getter saturation.
+- Both variants use ASan, UBSan and float-cast-overflow. LeakSanitizer is disabled in line with the existing suite convention.
+- The test defines `MA_NO_DEVICE_IO` and `MA_NO_RESOURCE_MANAGER`: it exercises Engine/graph time state and Sound time-control functions without a physical audio device or native backend.
 
-Validation status:
-- Patch 0025, regression, Makefile target and full-header workflow integration are implemented.
-- Full ordered patch application, clean/no-fuzz status for all 15 hunks, C89/C11/C++17 and MinGW compile checks, and both 39-check sanitizer runs are pending GitHub Actions. Do not mark 0025 accepted until the complete logs are inspected.
-- Patches 0021–0024 remain ACCEPTED within their documented Linux validation boundaries. REPAIR-004 remains OPEN for native-platform and broader end-to-end validation; REPAIR-005 remains DEFERRED.
+Acceptance — GitHub Actions run #52315807364:
+- Run URL: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52315807364
+- Job: `161797647510`; tested head: `429b2cd3eaff92e3678ba430375ae8e14c530002`. Run and job concluded `success` on 2026-12-28.
+- Immutable upstream snapshot verification passed.
+- Ordered patch stack 0001–0025 applied. All 15 Patch 0025 hunks succeeded without fuzz at generated-header lines 79983, 80315, 80570, 80579, 80594, 80603, 81437, 81455, 81901, 81933, 81970, 81994, 82026, 82063 and 82144.
+- The pre-build `find build -maxdepth 1 -type f -name '*.rej' -print` emitted no reject path. The uploaded diagnostic ZIP contains `miniaudio.h`, `miniaudio.h.orig) and `patch.log`; no `.rej) file was present. The `.orig) file is the normal patch backup, not a reject.
+- A fuzz-1 notice exists for an earlier hunk in patch 0010 in the ordered stack; no Patch 0025 hunk used fuzz.
+- Results: `ENGINE_TIME_CONVERSION_GUARDS_RESULT=PASS checks=39` in default and `MA_NO_STDINT).
+- Related results in this same run: Node Graph cache guards 37 checks in both variants; Resource Manager streaming page 24 checks in both; decoder full-decode growth 26 checks in both; Resource Manager decoded-buffer guards 26 checks in both.
+- Full smoke/header regression: `ALL PASSED). C89, C11 and C++17 compile checks passed. MinGW cross-compilation of the library and extension passed (compile-only).
+- The pre-existing non-fatal C89 `-Wlong-long` warning at `0x7FFFFFFFULL` in `ma_pcm_rb_pointer_distance()` remains unrelated to Patch 0025.
+- Generated full-stack header SHA-256: `dab59b365ee30fcd6a714fec2b574befd82c4658e06319b981607272977990fd`.
+- Patch 0025 is ACCEPTED for Ubuntu 24.04 x86_64/GCC full-header and focused software Engine/Sound time-conversion validation only. Physical audio devices, native Windows/macOS/Android/BSD/ARM runtime, and device callback concurrency are not covered.
+- Patches 0021–0024 remain ACCEPTED within their documented boundaries. REPAIR-004 remains OPEN for native-platform and broader end-to-end validation; REPAIR-005 remains DEFERRED.
