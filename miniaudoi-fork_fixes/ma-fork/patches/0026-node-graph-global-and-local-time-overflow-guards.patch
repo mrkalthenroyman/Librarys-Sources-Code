@@ -1,0 +1,72 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -73759,6 +73759,29 @@
+ #define MA_DEFAULT_PREMIX_STACK_SIZE_PER_CHANNEL    524288
+ #endif
+ 
++static void ma_node_advance_local_time_saturating(ma_node_base* pNodeBase, ma_uint64 frameCount)
++{
++    ma_uint64 localTime;
++    ma_uint64 newLocalTime;
++    ma_uint64 maxValue = ~(ma_uint64)0;
++
++    if (pNodeBase == NULL || frameCount == 0) {
++        return;
++    }
++
++    localTime = ma_atomic_load_64(&pNodeBase->localTime);
++    for (;;) {
++        if (localTime > maxValue - frameCount) {
++            newLocalTime = maxValue;
++        } else {
++            newLocalTime = localTime + frameCount;
++        }
++
++        if (ma_atomic_compare_exchange_weak_64(&pNodeBase->localTime, &localTime, newLocalTime)) {
++            break;
++        }
++    }
++}
+ static ma_result ma_node_read_pcm_frames(ma_node* pNode, ma_uint32 outputBusIndex, float* pFramesOut, ma_uint32 frameCount, ma_uint32* pFramesRead, ma_uint64 globalTime);
+ 
+ MA_API void ma_debug_fill_pcm_frames_with_sine_wave(float* pFramesOut, ma_uint32 frameCount, ma_format format, ma_uint32 channels, ma_uint32 sampleRate)
+@@ -75358,8 +75381,28 @@
+         return MA_INVALID_ARGS; /* Invalid output bus index. */
+     }
+ 
+-    globalTimeBeg = globalTime;
+-    globalTimeEnd = globalTime + frameCount;
++    {
++        ma_uint64 maxValue = ~(ma_uint64)0;
++        ma_uint64 availableGlobalFrames = maxValue - globalTime;
++        ma_uint64 localTime = ma_node_get_time(pNode);
++        ma_uint64 availableLocalFrames = maxValue - localTime;
++
++        /* The node must not read beyond either its global scheduling clock or its local clock. */
++        if ((ma_uint64)frameCount > availableGlobalFrames) {
++            frameCount = (ma_uint32)availableGlobalFrames;
++        }
++        if ((ma_uint64)frameCount > availableLocalFrames) {
++            frameCount = (ma_uint32)availableLocalFrames;
++        }
++    }
++
++    /* A zero-length range is safe and must not touch the node or its input attachments. */
++    if (frameCount == 0) {
++        return MA_SUCCESS;
++    }
++
++    globalTimeBeg = globalTime;
++    globalTimeEnd = globalTime + (ma_uint64)frameCount;
+ 
+     /* Don't do anything if we're in a stopped state. */
+     if (ma_node_get_state_by_time_range(pNode, globalTimeBeg, globalTimeEnd) != ma_node_state_started) {
+@@ -75685,7 +75728,7 @@
+     ma_apply_volume_factor_f32(pFramesOut, totalFramesRead * ma_node_get_output_channels(pNodeBase, outputBusIndex), ma_node_output_bus_get_volume(&pNodeBase->pOutputBuses[outputBusIndex]));
+ 
+     /* Advance our local time forward. */
+-    ma_atomic_fetch_add_64(&pNodeBase->localTime, (ma_uint64)totalFramesRead);
++    ma_node_advance_local_time_saturating(pNodeBase, (ma_uint64)totalFramesRead);
+ 
+     *pFramesRead = totalFramesRead + timeOffsetBeg; /* Must include the silenced section at the start of the buffer. */
+     return result;
