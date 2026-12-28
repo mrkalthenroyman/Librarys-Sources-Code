@@ -17863,3 +17863,60 @@ PATCH 0026 REGRESSION AMENDMENT — DISTINGUISH SOURCE READ LIMIT FROM GRAPH SIL
 - Current updated test blob: 0eb17aa8edbfdf54220e5d5a8a6140e735e439c0.
 - The current diagnostic NODE_GRAPH_LOCAL_CLOCK_DIAG remains immediately before check 17 so the next run records actual graph/source state.
 - A new full-header CI run is required for these corrected expectations; Patch 0026 remains pending acceptance.
+
+
+
+======================================================================
+PATCH 0026 ACCEPTANCE — NODE GRAPH GLOBAL/LOCAL CLOCK OVERFLOW GUARDS
+======================================================================
+
+Final successful CI:
+- Workflow: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52321373464
+- Job: 161816718579
+- Tested commit: 3d3e968c699d60c9505b20c0275b904d83be6e1a
+- Date: 2026-12-28; run and job conclusion SUCCESS.
+- Immutable upstream snapshot verification passed; upstream blob remains b8f61372d97c88b54b97227a5d1d60902726b8e4.
+
+Patch/test identity:
+- Patch: miniaudoi-fork_fixes/ma-fork/patches/0026-node-graph-global-and-local-time-overflow-guards.patch
+- Patch blob SHA: e896d51b348a401fd55ff0f2d01145f26870b8d4
+- Regression: miniaudoi-fork_fixes/ma-fork/tests/node_graph_time_overflow.c
+- Regression blob SHA: 0eb17aa8edbfdf54220e5d5a8a6140e735e439c0
+- Both blobs are part of tested commit 3d3e968c699d60c9505b20c0275b904d83be6e1a.
+
+Patch application:
+- Ordered patch stack 0001–0026 applied successfully.
+- All three Patch 0026 hunks succeeded without fuzz:
+  Hunk #1: generated-header line 75929 (offset +2167).
+  Hunk #2: generated-header line 77619 (offset +2238).
+  Hunk #3: generated-header line 77966 (offset +2238).
+- The workflow's find for build/*.rej emitted no reject path.
+- The downloaded diagnostic ZIP contains exactly miniaudio.h, miniaudio.h.orig and patch.log; it contains no .rej. The .orig is an ordinary patch backup, not a reject.
+- Earlier patches in the ordered stack have fuzz-1 notices; no Patch 0026 hunk used fuzz.
+
+Focused regression:
+- NODE_GRAPH_TIME_OVERFLOW_RESULT=PASS checks=24 in default and MA_NO_STDINT.
+- Both variants used AddressSanitizer, UndefinedBehaviorSanitizer and float-cast-overflow. LeakSanitizer remains disabled consistently with the existing suite.
+- Global-time case: graph time UINT64_MAX-4; an 8-frame request returns exactly 4; source consumes 4; graph reaches UINT64_MAX; next graph read returns zero.
+- Source-local-time case: graph time remains ordinary while source localTime is UINT64_MAX-4. Source consumes exactly 4 and reaches UINT64_MAX; the parent graph still returns 8 because the bus fills the unavailable tail with silence. Direct subsequent source-node read returns zero.
+- Diagnostic emitted: result=0 (MA_SUCCESS), framesRead=8, sourceRemaining=60, sourceLocalTime=18446744073709551615, graphTime=108.
+- Helper tests prove local-time advancement saturates instead of wrapping, including another increment after saturation.
+
+Full build validation:
+- Full smoke/header marker: ALL PASSED.
+- C89, C11 and C++17 compile checks passed.
+- MinGW cross-compilation of miniaudio.c and ma_ext.c passed (compile-only).
+- Related tests in the same run: Node Graph cache 37 x2; Engine time conversions 39 x2; Resource Manager decoded buffer 26 x2; decoder full-decode growth 26 x2; Resource Manager stream pages 24 x2.
+- Generated full-stack header SHA-256: d63c56537f8854f225d1e9724734f8eedb5753b57e06786965fc68679757b737.
+- Existing non-fatal C89 -Wlong-long warning at 0x7FFFFFFFULL in ma_pcm_rb_pointer_distance() remains separate and unrelated.
+
+Acceptance boundary:
+- Patch 0026 is ACCEPTED for Ubuntu 24.04 x86_64/GCC full-header and focused software Node Graph time validation only.
+- No 32-bit execution, physical audio-device runtime, native Windows/macOS/Android/BSD/ARM runtime or live audio callback stress test is claimed.
+- Patches 0021–0025 remain ACCEPTED within their documented boundaries.
+- REPAIR-004 remains OPEN for native-platform and broader end-to-end validation. REPAIR-005 remains DEFERRED.
+- main, immutable upstream and patches 0001–0025 were not modified by Patch 0026.
+
+======================================================================
+END OF PATCH 0026 ACCEPTANCE RECORD
+======================================================================
