@@ -202,7 +202,7 @@
  static ma_result ma_resource_manager__init_decoder(ma_resource_manager* pResourceManager, const char* pFilePath, const wchar_t* pFilePathW, ma_decoder* pDecoder)
  {
      ma_result result;
-@@ -70672,97 +70781,79 @@
+@@ -70672,97 +70781,81 @@
      return MA_SUCCESS;
  }
  
@@ -355,6 +355,7 @@
 +        pDataBufferNode->data.backend.decoded.decodedFrameCount = 0;
 +        pDataBufferNode->data.backend.decoded.format = pDecoder->outputFormat;
 +        pDataBufferNode->data.backend.decoded.channels = pDecoder->outputChannels;
++        pDataBufferNode->data.backend.decoded.sampleRate = pDecoder->outputSampleRate;
 +        ma_resource_manager_data_buffer_node_set_data_supply_type(pDataBufferNode, ma_resource_manager_data_supply_type_decoded);
 +    } else {
 +        result = ma_paged_audio_buffer_data_init(pDecoder->outputFormat, pDecoder->outputChannels, &pDataBufferNode->data.backend.decodedPaged.data);
@@ -363,6 +364,7 @@
 +            return result;
 +        }
 +
++        pDataBufferNode->data.backend.decodedPaged.sampleRate = pDecoder->outputSampleRate;
 +        pDataBufferNode->data.backend.decodedPaged.decodedFrameCount = 0;
 +        ma_resource_manager_data_buffer_node_set_data_supply_type(pDataBufferNode, ma_resource_manager_data_supply_type_decoded_paged);
 +    }
@@ -373,7 +375,7 @@
  
  static ma_result ma_resource_manager_data_buffer_node_decode_next_page(ma_resource_manager* pResourceManager, ma_resource_manager_data_buffer_node* pDataBufferNode, ma_decoder* pDecoder)
  {
-@@ -70764,99 +70855,136 @@
+@@ -70764,99 +70857,136 @@
      return MA_SUCCESS;
  }
  
@@ -603,7 +605,7 @@
  
  static ma_result ma_resource_manager_data_buffer_node_acquire_critical_section(ma_resource_manager* pResourceManager, const char* pFilePath, const wchar_t* pFilePathW, ma_uint32 hashedName32, ma_uint32 flags, const ma_resource_manager_data_supply* pExistingData, ma_fence* pInitFence, ma_fence* pDoneFence, ma_resource_manager_inline_notification* pInitNotification, ma_resource_manager_data_buffer_node** ppDataBufferNode)
  {
-@@ -71131,13 +71259,13 @@
+@@ -71131,13 +71261,13 @@
          ma_bool32 isDataOwnedByResourceManager = pDataBufferNode->isDataOwnedByResourceManager;
  
          /* If we failed to initialize the data buffer we need to free it. */
