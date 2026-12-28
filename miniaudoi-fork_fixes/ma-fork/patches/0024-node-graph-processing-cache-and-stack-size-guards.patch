@@ -1,0 +1,912 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -73691,6 +73691,39 @@
+ 
+ #ifndef MA_NO_NODE_GRAPH
+ 
++static MA_INLINE ma_result ma_node_graph_size_add_checked(size_t a, size_t b, size_t* pResult)
++{
++    if (pResult == NULL) {
++        return MA_INVALID_ARGS;
++    }
++    if (a > (size_t)MA_SIZE_MAX - b) {
++        return MA_TOO_BIG;
++    }
++    *pResult = a + b;
++    return MA_SUCCESS;
++}
++
++static MA_INLINE ma_result ma_node_graph_size_align_checked(size_t value, size_t alignment, size_t* pResult)
++{
++    if (pResult == NULL || alignment == 0 || (alignment & (alignment - 1)) != 0) {
++        return MA_INVALID_ARGS;
++    }
++    if (value > (size_t)MA_SIZE_MAX - (alignment - 1)) {
++        return MA_TOO_BIG;
++    }
++    *pResult = (value + (alignment - 1)) & ~(alignment - 1);
++    return MA_SUCCESS;
++}
++
++static MA_INLINE ma_result ma_stack_get_allocation_size(size_t sizeInBytes, size_t* pAllocationSizeInBytes)
++{
++    size_t stackHeaderSize;
++    if (pAllocationSizeInBytes == NULL || sizeInBytes == 0) {
++        return MA_INVALID_ARGS;
++    }
++    stackHeaderSize = sizeof(ma_stack) - sizeof(((ma_stack*)0)->_data);
++    return ma_node_graph_size_add_checked(stackHeaderSize, sizeInBytes, pAllocationSizeInBytes);
++}
+ static ma_stack* ma_stack_init(size_t sizeInBytes, const ma_allocation_callbacks* pAllocationCallbacks)
+ {
+     ma_stack* pStack;
+@@ -73691,24 +73724,23 @@
+ 
+ #ifndef MA_NO_NODE_GRAPH
+ 
+-static ma_stack* ma_stack_init(size_t sizeInBytes, const ma_allocation_callbacks* pAllocationCallbacks)
+-{
+-    ma_stack* pStack;
+-
+-    if (sizeInBytes == 0) {
+-        return NULL;
+-    }
+-
+-    pStack = (ma_stack*)ma_malloc(sizeof(*pStack) - sizeof(pStack->_data) + sizeInBytes, pAllocationCallbacks);
+-    if (pStack == NULL) {
+-        return NULL;
+-    }
+-
+-    pStack->offset = 0;
+-    pStack->sizeInBytes = sizeInBytes;
+-
+-    return pStack;
+-}
++static ma_stack* ma_stack_init(size_t sizeInBytes, const ma_allocation_callbacks* pAllocationCallbacks)
++{
++    ma_stack* pStack;
++    size_t allocationSizeInBytes;
++    ma_result result;
++    result = ma_stack_get_allocation_size(sizeInBytes, &allocationSizeInBytes);
++    if (result != MA_SUCCESS) {
++        return NULL;
++    }
++    pStack = (ma_stack*)ma_malloc(allocationSizeInBytes, pAllocationCallbacks);
++    if (pStack == NULL) {
++        return NULL;
++    }
++    pStack->offset = 0;
++    pStack->sizeInBytes = sizeInBytes;
++    return pStack;
++}
+ 
+ static void ma_stack_uninit(ma_stack* pStack, const ma_allocation_callbacks* pAllocationCallbacks)
+ {
+@@ -73719,22 +73751,31 @@
+     ma_free(pStack, pAllocationCallbacks);
+ }
+ 
+-static void* ma_stack_alloc(ma_stack* pStack, size_t sz)
+-{
+-    /* The size of the allocation is stored in the memory directly before the pointer. This needs to include padding to keep it aligned to ma_uintptr */
+-    void* p = (void*)((char*)pStack->_data + pStack->offset);
+-    size_t* pSize = (size_t*)p;
+-
+-    sz = (sz + (sizeof(ma_uintptr) - 1)) & ~(sizeof(ma_uintptr) - 1);  /* Padding. */
+-    if (pStack->offset + sz + sizeof(size_t) > pStack->sizeInBytes) {
+-        return NULL;    /* Out of memory. */
+-    }
+-
+-    pStack->offset += sz + sizeof(size_t);
+-
+-    *pSize = sz;
+-    return (void*)((char*)p + sizeof(size_t));
+-}
++static void* ma_stack_alloc(ma_stack* pStack, size_t sz)
++{
++    void* p;
++    size_t* pSize;
++    size_t alignedSizeInBytes;
++    size_t remainingSizeInBytes;
++    ma_result result;
++    if (pStack == NULL || pStack->offset > pStack->sizeInBytes) {
++        return NULL;
++    }
++    result = ma_node_graph_size_align_checked(sz, sizeof(ma_uintptr), &alignedSizeInBytes);
++    if (result != MA_SUCCESS) {
++        return NULL;
++    }
++    remainingSizeInBytes = pStack->sizeInBytes - pStack->offset;
++    if (remainingSizeInBytes < sizeof(size_t) || alignedSizeInBytes > remainingSizeInBytes - sizeof(size_t)) {
++        return NULL;
++    }
++    /* Compute the pointer only after proving the offset and allocation fit within the stack. */
++    p = (void*)((char*)pStack->_data + pStack->offset);
++    pSize = (size_t*)p;
++    pStack->offset += alignedSizeInBytes + sizeof(size_t);
++    *pSize = alignedSizeInBytes;
++    return (void*)((char*)p + sizeof(size_t));
++}
+ 
+ static void ma_stack_free(ma_stack* pStack, void* p)
+ {
+@@ -73736,17 +73777,18 @@
+     return (void*)((char*)p + sizeof(size_t));
+ }
+ 
+-static void ma_stack_free(ma_stack* pStack, void* p)
+-{
+-    size_t* pSize;
+-
+-    if (p == NULL) {
+-        return;
+-    }
+-
+-    pSize = (size_t*)p - 1;
+-    pStack->offset -= *pSize + sizeof(size_t);
+-}
++static void ma_stack_free(ma_stack* pStack, void* p)
++{
++    size_t* pSize;
++    if (pStack == NULL || p == NULL || pStack->offset > pStack->sizeInBytes) {
++        return;
++    }
++    pSize = (size_t*)p - 1;
++    if (*pSize > pStack->offset || sizeof(size_t) > pStack->offset - *pSize) {
++        return;
++    }
++    pStack->offset -= *pSize + sizeof(size_t);
++}
+ 
+ 
+ 
+@@ -73760,6 +73802,23 @@
+ #endif
+ 
+ static ma_result ma_node_read_pcm_frames(ma_node* pNode, ma_uint32 outputBusIndex, float* pFramesOut, ma_uint32 frameCount, ma_uint32* pFramesRead, ma_uint64 globalTime);
++static ma_result ma_node_graph_get_processing_cache_size(ma_uint32 processingSizeInFrames, ma_uint32 channels, size_t* pSizeInBytes)
++{
++    size_t bytesPerFrame;
++    if (pSizeInBytes == NULL || channels == 0 || channels >= 256) {
++        return MA_INVALID_ARGS;
++    }
++    bytesPerFrame = (size_t)channels * sizeof(float);
++    return ma_get_array_size_in_bytes(processingSizeInFrames, bytesPerFrame, pSizeInBytes);
++}
++
++static ma_result ma_node_graph_get_default_pre_mix_stack_size(ma_uint32 channels, size_t* pSizeInBytes)
++{
++    if (pSizeInBytes == NULL || channels == 0 || channels >= 256) {
++        return MA_INVALID_ARGS;
++    }
++    return ma_get_array_size_in_bytes(channels, (size_t)MA_DEFAULT_PREMIX_STACK_SIZE_PER_CHANNEL, pSizeInBytes);
++}
+ 
+ MA_API void ma_debug_fill_pcm_frames_with_sine_wave(float* pFramesOut, ma_uint32 frameCount, ma_format format, ma_uint32 channels, ma_uint32 sampleRate)
+ {
+@@ -73874,78 +73933,74 @@
+     MA_NODE_FLAG_PASSTHROUGH    /* Flags. The endpoint is a passthrough. */
+ };
+ 
+-MA_API ma_result ma_node_graph_init(const ma_node_graph_config* pConfig, const ma_allocation_callbacks* pAllocationCallbacks, ma_node_graph* pNodeGraph)
+-{
+-    ma_result result;
+-    ma_node_config baseConfig;
+-    ma_node_config endpointConfig;
+-
+-    if (pNodeGraph == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    MA_ZERO_OBJECT(pNodeGraph);
+-    pNodeGraph->processingSizeInFrames = pConfig->processingSizeInFrames;
+-
+-    /* Base node so we can use the node graph as a node into another graph. */
+-    baseConfig = ma_node_config_init();
+-    baseConfig.vtable = &g_node_graph_node_vtable;
+-    baseConfig.pOutputChannels = &pConfig->channels;
+-
+-    result = ma_node_init(pNodeGraph, &baseConfig, pAllocationCallbacks, &pNodeGraph->base);
+-    if (result != MA_SUCCESS) {
+-        return result;
+-    }
+-
+-
+-    /* Endpoint. */
+-    endpointConfig = ma_node_config_init();
+-    endpointConfig.vtable          = &g_node_graph_endpoint_vtable;
+-    endpointConfig.pInputChannels  = &pConfig->channels;
+-    endpointConfig.pOutputChannels = &pConfig->channels;
+-
+-    result = ma_node_init(pNodeGraph, &endpointConfig, pAllocationCallbacks, &pNodeGraph->endpoint);
+-    if (result != MA_SUCCESS) {
+-        ma_node_uninit(&pNodeGraph->base, pAllocationCallbacks);
+-        return result;
+-    }
+-
+-
+-    /* Processing cache. */
+-    if (pConfig->processingSizeInFrames > 0) {
+-        pNodeGraph->pProcessingCache = (float*)ma_malloc(pConfig->processingSizeInFrames * pConfig->channels * sizeof(float), pAllocationCallbacks);
+-        if (pNodeGraph->pProcessingCache == NULL) {
+-            ma_node_uninit(&pNodeGraph->endpoint, pAllocationCallbacks);
+-            ma_node_uninit(&pNodeGraph->base, pAllocationCallbacks);
+-            return MA_OUT_OF_MEMORY;
+-        }
+-    }
+-
+-
+-    /*
+-    We need a pre-mix stack. The size of this stack is configurable via the config. The default value depends on the channel count.
+-    */
+-    {
+-        size_t preMixStackSizeInBytes = pConfig->preMixStackSizeInBytes;
+-        if (preMixStackSizeInBytes == 0) {
+-            preMixStackSizeInBytes = pConfig->channels * MA_DEFAULT_PREMIX_STACK_SIZE_PER_CHANNEL;
+-        }
+-
+-        pNodeGraph->pPreMixStack = ma_stack_init(preMixStackSizeInBytes, pAllocationCallbacks);
+-        if (pNodeGraph->pPreMixStack == NULL) {
+-            ma_node_uninit(&pNodeGraph->endpoint, pAllocationCallbacks);
+-            ma_node_uninit(&pNodeGraph->base, pAllocationCallbacks);
+-            if (pNodeGraph->pProcessingCache != NULL) {
+-                ma_free(pNodeGraph->pProcessingCache, pAllocationCallbacks);
+-            }
+-
+-            return MA_OUT_OF_MEMORY;
+-        }
+-    }
+-
+-
+-    return MA_SUCCESS;
+-}
++MA_API ma_result ma_node_graph_init(const ma_node_graph_config* pConfig, const ma_allocation_callbacks* pAllocationCallbacks, ma_node_graph* pNodeGraph)
++{
++    ma_result result;
++    ma_node_config baseConfig;
++    ma_node_config endpointConfig;
++    size_t processingCacheSizeInBytes = 0;
++    size_t preMixStackSizeInBytes;
++    size_t preMixStackAllocationSizeInBytes;
++    if (pConfig == NULL || pNodeGraph == NULL) {
++        return MA_INVALID_ARGS;
++    }
++    if (pConfig->channels == 0 || pConfig->channels >= 256) {
++        return MA_INVALID_ARGS;
++    }
++    if (pConfig->processingSizeInFrames > 0) {
++        result = ma_node_graph_get_processing_cache_size(pConfig->processingSizeInFrames, pConfig->channels, &processingCacheSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++    }
++    preMixStackSizeInBytes = pConfig->preMixStackSizeInBytes;
++    if (preMixStackSizeInBytes == 0) {
++        result = ma_node_graph_get_default_pre_mix_stack_size(pConfig->channels, &preMixStackSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++    }
++    result = ma_stack_get_allocation_size(preMixStackSizeInBytes, &preMixStackAllocationSizeInBytes);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++    (void)preMixStackAllocationSizeInBytes; /* ma_stack_init() repeats the checked calculation before allocating. */
++    MA_ZERO_OBJECT(pNodeGraph);
++    pNodeGraph->processingSizeInFrames = pConfig->processingSizeInFrames;
++    baseConfig = ma_node_config_init();
++    baseConfig.vtable = &g_node_graph_node_vtable;
++    baseConfig.pOutputChannels = &pConfig->channels;
++    result = ma_node_init(pNodeGraph, &baseConfig, pAllocationCallbacks, &pNodeGraph->base);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++    endpointConfig = ma_node_config_init();
++    endpointConfig.vtable          = &g_node_graph_endpoint_vtable;
++    endpointConfig.pInputChannels  = &pConfig->channels;
++    endpointConfig.pOutputChannels = &pConfig->channels;
++    result = ma_node_init(pNodeGraph, &endpointConfig, pAllocationCallbacks, &pNodeGraph->endpoint);
++    if (result != MA_SUCCESS) {
++        ma_node_uninit(&pNodeGraph->base, pAllocationCallbacks);
++        return result;
++    }
++    if (processingCacheSizeInBytes > 0) {
++        pNodeGraph->pProcessingCache = (float*)ma_malloc(processingCacheSizeInBytes, pAllocationCallbacks);
++        if (pNodeGraph->pProcessingCache == NULL) {
++            ma_node_uninit(&pNodeGraph->endpoint, pAllocationCallbacks);
++            ma_node_uninit(&pNodeGraph->base, pAllocationCallbacks);
++            return MA_OUT_OF_MEMORY;
++        }
++    }
++    pNodeGraph->pPreMixStack = ma_stack_init(preMixStackSizeInBytes, pAllocationCallbacks);
++    if (pNodeGraph->pPreMixStack == NULL) {
++        ma_node_uninit(&pNodeGraph->endpoint, pAllocationCallbacks);
++        ma_node_uninit(&pNodeGraph->base, pAllocationCallbacks);
++        ma_free(pNodeGraph->pProcessingCache, pAllocationCallbacks);
++        pNodeGraph->pProcessingCache = NULL;
++        return MA_OUT_OF_MEMORY;
++    }
++    return MA_SUCCESS;
++}
+ 
+ MA_API void ma_node_graph_uninit(ma_node_graph* pNodeGraph, const ma_allocation_callbacks* pAllocationCallbacks)
+ {
+@@ -73976,107 +74031,128 @@
+     return &pNodeGraph->endpoint;
+ }
+ 
+-MA_API ma_result ma_node_graph_read_pcm_frames(ma_node_graph* pNodeGraph, void* pFramesOut, ma_uint64 frameCount, ma_uint64* pFramesRead)
+-{
+-    ma_result result = MA_SUCCESS;
+-    ma_uint64 totalFramesRead;
+-    ma_uint32 channels;
+-
+-    if (pFramesRead != NULL) {
+-        *pFramesRead = 0;   /* Safety. */
+-    }
+-
+-    if (pNodeGraph == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    channels = ma_node_get_output_channels(&pNodeGraph->endpoint, 0);
+-
+-
+-    /* We'll be nice and try to do a full read of all frameCount frames. */
+-    totalFramesRead = 0;
+-    while (totalFramesRead < frameCount) {
+-        ma_uint32 framesJustRead;
+-        ma_uint64 framesToRead;
+-        float* pRunningFramesOut;
+-
+-        framesToRead = frameCount - totalFramesRead;
+-        if (framesToRead > 0xFFFFFFFF) {
+-            framesToRead = 0xFFFFFFFF;
+-        }
+-
+-        pRunningFramesOut = (float*)ma_offset_pcm_frames_ptr(pFramesOut, totalFramesRead, ma_format_f32, channels);
+-
+-        /* If there's anything in the cache, consume that first. */
+-        if (pNodeGraph->processingCacheFramesRemaining > 0) {
+-            ma_uint32 framesToReadFromCache;
+-
+-            framesToReadFromCache = (ma_uint32)framesToRead;
+-            if (framesToReadFromCache > pNodeGraph->processingCacheFramesRemaining) {
+-                framesToReadFromCache = pNodeGraph->processingCacheFramesRemaining;
+-            }
+-
+-            MA_COPY_MEMORY(pRunningFramesOut, pNodeGraph->pProcessingCache, framesToReadFromCache * channels * sizeof(float));
+-            MA_MOVE_MEMORY(pNodeGraph->pProcessingCache, pNodeGraph->pProcessingCache + (framesToReadFromCache * channels), (pNodeGraph->processingCacheFramesRemaining - framesToReadFromCache) * channels * sizeof(float));
+-            pNodeGraph->processingCacheFramesRemaining -= framesToReadFromCache;
+-
+-            totalFramesRead += framesToReadFromCache;
+-            continue;
+-        } else {
+-            /*
+-            If processingSizeInFrames is non-zero, we need to make sure we always read in chunks of that size. If the frame count is less than
+-            that, we need to read into the cache and then continue on.
+-            */
+-            float* pReadDst = pRunningFramesOut;
+-
+-            if (pNodeGraph->processingSizeInFrames > 0) {
+-                if (framesToRead < pNodeGraph->processingSizeInFrames) {
+-                    pReadDst = pNodeGraph->pProcessingCache;    /* We need to read into the cache because otherwise we'll overflow the output buffer. */
+-                }
+-
+-                framesToRead = pNodeGraph->processingSizeInFrames;
+-            }
+-
+-            ma_node_graph_set_is_reading(pNodeGraph, MA_TRUE);
+-            {
+-                result = ma_node_read_pcm_frames(&pNodeGraph->endpoint, 0, pReadDst, (ma_uint32)framesToRead, &framesJustRead, ma_node_get_time(&pNodeGraph->endpoint));
+-            }
+-            ma_node_graph_set_is_reading(pNodeGraph, MA_FALSE);
+-
+-            /*
+-            Do not increment the total frames read counter if we read into the cache. We use this to determine how many frames have
+-            been written to the final output buffer.
+-            */
+-            if (pReadDst == pNodeGraph->pProcessingCache) {
+-                /* We read into the cache. */
+-                pNodeGraph->processingCacheFramesRemaining = framesJustRead;
+-            } else {
+-                /* We read straight into the output buffer. */
+-                totalFramesRead += framesJustRead;
+-            }
+-
+-            if (result != MA_SUCCESS) {
+-                break;
+-            }
+-
+-            /* Abort if we weren't able to read any frames or else we risk getting stuck in a loop. */
+-            if (framesJustRead == 0) {
+-                break;
+-            }
+-        }
+-    }
+-
+-    /* Let's go ahead and silence any leftover frames just for some added safety to ensure the caller doesn't try emitting garbage out of the speakers. */
+-    if (totalFramesRead < frameCount) {
+-        ma_silence_pcm_frames(ma_offset_pcm_frames_ptr(pFramesOut, totalFramesRead, ma_format_f32, channels), (frameCount - totalFramesRead), ma_format_f32, channels);
+-    }
+-
+-    if (pFramesRead != NULL) {
+-        *pFramesRead = totalFramesRead;
+-    }
+-
+-    return result;
+-}
++MA_API ma_result ma_node_graph_read_pcm_frames(ma_node_graph* pNodeGraph, void* pFramesOut, ma_uint64 frameCount, ma_uint64* pFramesRead)
++{
++    ma_result result = MA_SUCCESS;
++    ma_uint64 totalFramesRead;
++    ma_uint32 channels;
++
++    if (pFramesRead != NULL) {
++        *pFramesRead = 0;   /* Safety. */
++    }
++
++    if (pNodeGraph == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    channels = ma_node_get_output_channels(&pNodeGraph->endpoint, 0);
++
++
++    /* We'll be nice and try to do a full read of all frameCount frames. */
++    totalFramesRead = 0;
++    while (totalFramesRead < frameCount) {
++        ma_uint32 framesJustRead;
++        ma_uint64 framesToRead;
++        float* pRunningFramesOut;
++
++        framesToRead = frameCount - totalFramesRead;
++        if (framesToRead > 0xFFFFFFFF) {
++            framesToRead = 0xFFFFFFFF;
++        }
++
++        pRunningFramesOut = (float*)ma_offset_pcm_frames_ptr(pFramesOut, totalFramesRead, ma_format_f32, channels);
++
++        /* If there's anything in the cache, consume that first. */
++        if (pNodeGraph->processingCacheFramesRemaining > 0) {
++            ma_uint32 framesToReadFromCache;
++
++            framesToReadFromCache = (ma_uint32)framesToRead;
++            if (framesToReadFromCache > pNodeGraph->processingCacheFramesRemaining) {
++                framesToReadFromCache = pNodeGraph->processingCacheFramesRemaining;
++            }
++
++            {
++                size_t bytesPerFrame;
++                size_t copySizeInBytes;
++                size_t moveSizeInBytes;
++                size_t sampleOffset;
++                ma_uint32 framesRemainingInCache;
++                bytesPerFrame = (size_t)channels * sizeof(float);
++                framesRemainingInCache = pNodeGraph->processingCacheFramesRemaining - framesToReadFromCache;
++                result = ma_get_array_size_in_bytes(framesToReadFromCache, bytesPerFrame, &copySizeInBytes);
++                if (result != MA_SUCCESS) {
++                    break;
++                }
++                result = ma_get_array_size_in_bytes(framesRemainingInCache, bytesPerFrame, &moveSizeInBytes);
++                if (result != MA_SUCCESS) {
++                    break;
++                }
++                result = ma_get_array_size_in_bytes(framesToReadFromCache, channels, &sampleOffset);
++                if (result != MA_SUCCESS) {
++                    break;
++                }
++                MA_COPY_MEMORY(pRunningFramesOut, pNodeGraph->pProcessingCache, copySizeInBytes);
++                MA_MOVE_MEMORY(pNodeGraph->pProcessingCache, pNodeGraph->pProcessingCache + sampleOffset, moveSizeInBytes);
++                pNodeGraph->processingCacheFramesRemaining = framesRemainingInCache;
++            }
++
++            totalFramesRead += framesToReadFromCache;
++            continue;
++        } else {
++            /*
++            If processingSizeInFrames is non-zero, we need to make sure we always read in chunks of that size. If the frame count is less than
++            that, we need to read into the cache and then continue on.
++            */
++            float* pReadDst = pRunningFramesOut;
++
++            if (pNodeGraph->processingSizeInFrames > 0) {
++                if (framesToRead < pNodeGraph->processingSizeInFrames) {
++                    pReadDst = pNodeGraph->pProcessingCache;    /* We need to read into the cache because otherwise we'll overflow the output buffer. */
++                }
++
++                framesToRead = pNodeGraph->processingSizeInFrames;
++            }
++
++            ma_node_graph_set_is_reading(pNodeGraph, MA_TRUE);
++            {
++                result = ma_node_read_pcm_frames(&pNodeGraph->endpoint, 0, pReadDst, (ma_uint32)framesToRead, &framesJustRead, ma_node_get_time(&pNodeGraph->endpoint));
++            }
++            ma_node_graph_set_is_reading(pNodeGraph, MA_FALSE);
++
++            /*
++            Do not increment the total frames read counter if we read into the cache. We use this to determine how many frames have
++            been written to the final output buffer.
++            */
++            if (pReadDst == pNodeGraph->pProcessingCache) {
++                /* We read into the cache. */
++                pNodeGraph->processingCacheFramesRemaining = framesJustRead;
++            } else {
++                /* We read straight into the output buffer. */
++                totalFramesRead += framesJustRead;
++            }
++
++            if (result != MA_SUCCESS) {
++                break;
++            }
++
++            /* Abort if we weren't able to read any frames or else we risk getting stuck in a loop. */
++            if (framesJustRead == 0) {
++                break;
++            }
++        }
++    }
++
++    /* Let's go ahead and silence any leftover frames just for some added safety to ensure the caller doesn't try emitting garbage out of the speakers. */
++    if (totalFramesRead < frameCount) {
++        ma_silence_pcm_frames(ma_offset_pcm_frames_ptr(pFramesOut, totalFramesRead, ma_format_f32, channels), (frameCount - totalFramesRead), ma_format_f32, channels);
++    }
++
++    if (pFramesRead != NULL) {
++        *pFramesRead = totalFramesRead;
++    }
++
++    return result;
++}
+ 
+ MA_API ma_uint32 ma_node_graph_get_channels(const ma_node_graph* pNodeGraph)
+ {
+@@ -74672,65 +74748,78 @@
+     ma_uint32 outputBusCount;   /* So it doesn't have to be calculated twice. */
+ } ma_node_heap_layout;
+ 
+-static ma_result ma_node_translate_bus_counts(const ma_node_config* pConfig, ma_uint32* pInputBusCount, ma_uint32* pOutputBusCount)
+-{
+-    ma_uint32 inputBusCount;
+-    ma_uint32 outputBusCount;
+-
+-    MA_ASSERT(pConfig != NULL);
+-    MA_ASSERT(pInputBusCount  != NULL);
+-    MA_ASSERT(pOutputBusCount != NULL);
+-
+-    /* Bus counts are determined by the vtable, unless they're set to `MA_NODE_BUS_COUNT_UNKNWON`, in which case they're taken from the config. */
+-    if (pConfig->vtable->inputBusCount == MA_NODE_BUS_COUNT_UNKNOWN) {
+-        inputBusCount = pConfig->inputBusCount;
+-    } else {
+-        inputBusCount = pConfig->vtable->inputBusCount;
+-
+-        if (pConfig->inputBusCount != MA_NODE_BUS_COUNT_UNKNOWN && pConfig->inputBusCount != pConfig->vtable->inputBusCount) {
+-            return MA_INVALID_ARGS; /* Invalid configuration. You must not specify a conflicting bus count between the node's config and the vtable. */
+-        }
+-    }
+-
+-    if (pConfig->vtable->outputBusCount == MA_NODE_BUS_COUNT_UNKNOWN) {
+-        outputBusCount = pConfig->outputBusCount;
+-    } else {
+-        outputBusCount = pConfig->vtable->outputBusCount;
+-
+-        if (pConfig->outputBusCount != MA_NODE_BUS_COUNT_UNKNOWN && pConfig->outputBusCount != pConfig->vtable->outputBusCount) {
+-            return MA_INVALID_ARGS; /* Invalid configuration. You must not specify a conflicting bus count between the node's config and the vtable. */
+-        }
+-    }
+-
+-    /* Bus counts must be within limits. */
+-    if (inputBusCount > MA_MAX_NODE_BUS_COUNT || outputBusCount > MA_MAX_NODE_BUS_COUNT) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-
+-    /* We must have channel counts for each bus. */
+-    if ((inputBusCount > 0 && pConfig->pInputChannels == NULL) || (outputBusCount > 0 && pConfig->pOutputChannels == NULL)) {
+-        return MA_INVALID_ARGS; /* You must specify channel counts for each input and output bus. */
+-    }
+-
+-
+-    /* Some special rules for passthrough nodes. */
+-    if ((pConfig->vtable->flags & MA_NODE_FLAG_PASSTHROUGH) != 0) {
+-        if ((inputBusCount != 0 && inputBusCount != 1) || outputBusCount != 1) {
+-            return MA_INVALID_ARGS; /* Passthrough nodes must have exactly 1 output bus and either 0 or 1 input bus. */
+-        }
+-
+-        if (inputBusCount > 0 && pConfig->pInputChannels[0] != pConfig->pOutputChannels[0]) {
+-            return MA_INVALID_ARGS; /* Passthrough nodes must have the same number of channels between input and output nodes. */
+-        }
+-    }
+-
+-
+-    *pInputBusCount  = inputBusCount;
+-    *pOutputBusCount = outputBusCount;
+-
+-    return MA_SUCCESS;
+-}
++static ma_result ma_node_translate_bus_counts(const ma_node_config* pConfig, ma_uint32* pInputBusCount, ma_uint32* pOutputBusCount)
++{
++    ma_uint32 inputBusCount;
++    ma_uint32 outputBusCount;
++
++    MA_ASSERT(pConfig != NULL);
++    MA_ASSERT(pInputBusCount  != NULL);
++    MA_ASSERT(pOutputBusCount != NULL);
++
++    /* Bus counts are determined by the vtable, unless they're set to `MA_NODE_BUS_COUNT_UNKNWON`, in which case they're taken from the config. */
++    if (pConfig->vtable->inputBusCount == MA_NODE_BUS_COUNT_UNKNOWN) {
++        inputBusCount = pConfig->inputBusCount;
++    } else {
++        inputBusCount = pConfig->vtable->inputBusCount;
++
++        if (pConfig->inputBusCount != MA_NODE_BUS_COUNT_UNKNOWN && pConfig->inputBusCount != pConfig->vtable->inputBusCount) {
++            return MA_INVALID_ARGS; /* Invalid configuration. You must not specify a conflicting bus count between the node's config and the vtable. */
++        }
++    }
++
++    if (pConfig->vtable->outputBusCount == MA_NODE_BUS_COUNT_UNKNOWN) {
++        outputBusCount = pConfig->outputBusCount;
++    } else {
++        outputBusCount = pConfig->vtable->outputBusCount;
++
++        if (pConfig->outputBusCount != MA_NODE_BUS_COUNT_UNKNOWN && pConfig->outputBusCount != pConfig->vtable->outputBusCount) {
++            return MA_INVALID_ARGS; /* Invalid configuration. You must not specify a conflicting bus count between the node's config and the vtable. */
++        }
++    }
++
++    /* Bus counts must be within limits. */
++    if (inputBusCount > MA_MAX_NODE_BUS_COUNT || outputBusCount > MA_MAX_NODE_BUS_COUNT) {
++        return MA_INVALID_ARGS;
++    }
++
++
++    /* We must have valid channel counts for each bus. */
++    if ((inputBusCount > 0 && pConfig->pInputChannels == NULL) || (outputBusCount > 0 && pConfig->pOutputChannels == NULL)) {
++        return MA_INVALID_ARGS; /* You must specify channel counts for each input and output bus. */
++    }
++    {
++        ma_uint32 iBus;
++        for (iBus = 0; iBus < inputBusCount; iBus += 1) {
++            if (pConfig->pInputChannels[iBus] == 0 || pConfig->pInputChannels[iBus] >= 256) {
++                return MA_INVALID_ARGS;
++            }
++        }
++        for (iBus = 0; iBus < outputBusCount; iBus += 1) {
++            if (pConfig->pOutputChannels[iBus] == 0 || pConfig->pOutputChannels[iBus] >= 256) {
++                return MA_INVALID_ARGS;
++            }
++        }
++    }
++
++
++    /* Some special rules for passthrough nodes. */
++    if ((pConfig->vtable->flags & MA_NODE_FLAG_PASSTHROUGH) != 0) {
++        if ((inputBusCount != 0 && inputBusCount != 1) || outputBusCount != 1) {
++            return MA_INVALID_ARGS; /* Passthrough nodes must have exactly 1 output bus and either 0 or 1 input bus. */
++        }
++
++        if (inputBusCount > 0 && pConfig->pInputChannels[0] != pConfig->pOutputChannels[0]) {
++            return MA_INVALID_ARGS; /* Passthrough nodes must have the same number of channels between input and output nodes. */
++        }
++    }
++
++
++    *pInputBusCount  = inputBusCount;
++    *pOutputBusCount = outputBusCount;
++
++    return MA_SUCCESS;
++}
+ 
+ static ma_result ma_node_get_heap_layout(ma_node_graph* pNodeGraph, const ma_node_config* pConfig, ma_node_heap_layout* pHeapLayout)
+ {
+@@ -74732,96 +74821,120 @@
+     return MA_SUCCESS;
+ }
+ 
+-static ma_result ma_node_get_heap_layout(ma_node_graph* pNodeGraph, const ma_node_config* pConfig, ma_node_heap_layout* pHeapLayout)
+-{
+-    ma_result result;
+-    ma_uint32 inputBusCount;
+-    ma_uint32 outputBusCount;
+-
+-    MA_ASSERT(pHeapLayout != NULL);
+-
+-    MA_ZERO_OBJECT(pHeapLayout);
+-
+-    if (pConfig == NULL || pConfig->vtable == NULL || pConfig->vtable->onProcess == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    result = ma_node_translate_bus_counts(pConfig, &inputBusCount, &outputBusCount);
+-    if (result != MA_SUCCESS) {
+-        return result;
+-    }
+-
+-    pHeapLayout->sizeInBytes = 0;
+-
+-    /* Input buses. */
+-    if (inputBusCount > MA_MAX_NODE_LOCAL_BUS_COUNT) {
+-        pHeapLayout->inputBusOffset = pHeapLayout->sizeInBytes;
+-        pHeapLayout->sizeInBytes += ma_align_64(sizeof(ma_node_input_bus) * inputBusCount);
+-    } else {
+-        pHeapLayout->inputBusOffset = MA_SIZE_MAX;  /* MA_SIZE_MAX indicates that no heap allocation is required for the input bus. */
+-    }
+-
+-    /* Output buses. */
+-    if (outputBusCount > MA_MAX_NODE_LOCAL_BUS_COUNT) {
+-        pHeapLayout->outputBusOffset = pHeapLayout->sizeInBytes;
+-        pHeapLayout->sizeInBytes += ma_align_64(sizeof(ma_node_output_bus) * outputBusCount);
+-    } else {
+-        pHeapLayout->outputBusOffset = MA_SIZE_MAX;
+-    }
+-
+-    /*
+-    Cached audio data.
+-
+-    We need to allocate memory for caching both input and output data. We have an optimization
+-    where no caching is necessary for specific conditions:
+-
+-        - The node has 0 inputs and 1 output.
+-
+-    When a node meets the above conditions, no cache is allocated.
+-
+-    The size choice for this buffer is a little bit finicky. We don't want to be too wasteful by
+-    allocating too much, but at the same time we want it be large enough so that enough frames can
+-    be processed for each call to ma_node_read_pcm_frames() so that it keeps things efficient. For
+-    now I'm going with 10ms @ 48K which is 480 frames per bus. This is configurable at compile
+-    time. It might also be worth investigating whether or not this can be configured at run time.
+-    */
+-    if (inputBusCount == 0 && outputBusCount == 1) {
+-        /* Fast path. No cache needed. */
+-        pHeapLayout->cachedDataOffset = MA_SIZE_MAX;
+-    } else {
+-        /* Slow path. Cache needed. */
+-        size_t cachedDataSizeInBytes = 0;
+-        ma_uint32 cacheCapInFrames;
+-        ma_uint32 iBus;
+-
+-        /* The capacity of the cache is based on our callback processing size. */
+-        cacheCapInFrames = ma_node_config_get_cache_size_in_frames(pConfig, pNodeGraph);
+-
+-        for (iBus = 0; iBus < inputBusCount; iBus += 1) {
+-            cachedDataSizeInBytes += cacheCapInFrames * ma_get_bytes_per_frame(ma_format_f32, pConfig->pInputChannels[iBus]);
+-        }
+-
+-        for (iBus = 0; iBus < outputBusCount; iBus += 1) {
+-            cachedDataSizeInBytes += cacheCapInFrames * ma_get_bytes_per_frame(ma_format_f32, pConfig->pOutputChannels[iBus]);
+-        }
+-
+-        pHeapLayout->cachedDataOffset = pHeapLayout->sizeInBytes;
+-        pHeapLayout->sizeInBytes += ma_align_64(cachedDataSizeInBytes);
+-    }
+-
+-
+-    /*
+-    Not technically part of the heap, but we can output the input and output bus counts so we can
+-    avoid a redundant call to ma_node_translate_bus_counts().
+-    */
+-    pHeapLayout->inputBusCount  = inputBusCount;
+-    pHeapLayout->outputBusCount = outputBusCount;
+-
+-    /* Make sure allocation size is aligned. */
+-    pHeapLayout->sizeInBytes = ma_align_64(pHeapLayout->sizeInBytes);
+-
+-    return MA_SUCCESS;
+-}
++static ma_result ma_node_get_heap_layout(ma_node_graph* pNodeGraph, const ma_node_config* pConfig, ma_node_heap_layout* pHeapLayout)
++{
++    ma_result result;
++    ma_uint32 inputBusCount;
++    ma_uint32 outputBusCount;
++    size_t allocationSizeInBytes;
++    size_t alignedSizeInBytes;
++    size_t newTotalSizeInBytes;
++    MA_ASSERT(pHeapLayout != NULL);
++    if (pHeapLayout == NULL) {
++        return MA_INVALID_ARGS;
++    }
++    MA_ZERO_OBJECT(pHeapLayout);
++    if (pConfig == NULL || pConfig->vtable == NULL || pConfig->vtable->onProcess == NULL || pNodeGraph == NULL) {
++        return MA_INVALID_ARGS;
++    }
++    result = ma_node_translate_bus_counts(pConfig, &inputBusCount, &outputBusCount);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++    pHeapLayout->sizeInBytes = 0;
++    if (inputBusCount > MA_MAX_NODE_LOCAL_BUS_COUNT) {
++        result = ma_get_array_size_in_bytes(inputBusCount, sizeof(ma_node_input_bus), &allocationSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++        result = ma_node_graph_size_align_checked(allocationSizeInBytes, 8, &alignedSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++        pHeapLayout->inputBusOffset = pHeapLayout->sizeInBytes;
++        result = ma_node_graph_size_add_checked(pHeapLayout->sizeInBytes, alignedSizeInBytes, &newTotalSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++        pHeapLayout->sizeInBytes = newTotalSizeInBytes;
++    } else {
++        pHeapLayout->inputBusOffset = MA_SIZE_MAX;
++    }
++    if (outputBusCount > MA_MAX_NODE_LOCAL_BUS_COUNT) {
++        result = ma_get_array_size_in_bytes(outputBusCount, sizeof(ma_node_output_bus), &allocationSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++        result = ma_node_graph_size_align_checked(allocationSizeInBytes, 8, &alignedSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++        pHeapLayout->outputBusOffset = pHeapLayout->sizeInBytes;
++        result = ma_node_graph_size_add_checked(pHeapLayout->sizeInBytes, alignedSizeInBytes, &newTotalSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++        pHeapLayout->sizeInBytes = newTotalSizeInBytes;
++    } else {
++        pHeapLayout->outputBusOffset = MA_SIZE_MAX;
++    }
++    if (inputBusCount == 0 && outputBusCount == 1) {
++        pHeapLayout->cachedDataOffset = MA_SIZE_MAX;
++    } else {
++        size_t cachedDataSizeInBytes = 0;
++        size_t busCacheSizeInBytes;
++        ma_uint64 bytesPerFrame;
++        ma_uint32 cacheCapInFrames;
++        ma_uint32 iBus;
++        cacheCapInFrames = ma_node_config_get_cache_size_in_frames(pConfig, pNodeGraph);
++        for (iBus = 0; iBus < inputBusCount; iBus += 1) {
++            bytesPerFrame = ma_get_bytes_per_frame(ma_format_f32, pConfig->pInputChannels[iBus]);
++            if (bytesPerFrame > (ma_uint64)MA_SIZE_MAX) {
++                return MA_TOO_BIG;
++            }
++            result = ma_get_array_size_in_bytes(cacheCapInFrames, (size_t)bytesPerFrame, &busCacheSizeInBytes);
++            if (result != MA_SUCCESS) {
++                return result;
++            }
++            result = ma_node_graph_size_add_checked(cachedDataSizeInBytes, busCacheSizeInBytes, &cachedDataSizeInBytes);
++            if (result != MA_SUCCESS) {
++                return result;
++            }
++        }
++        for (iBus = 0; iBus < outputBusCount; iBus += 1) {
++            bytesPerFrame = ma_get_bytes_per_frame(ma_format_f32, pConfig->pOutputChannels[iBus]);
++            if (bytesPerFrame > (ma_uint64)MA_SIZE_MAX) {
++                return MA_TOO_BIG;
++            }
++            result = ma_get_array_size_in_bytes(cacheCapInFrames, (size_t)bytesPerFrame, &busCacheSizeInBytes);
++            if (result != MA_SUCCESS) {
++                return result;
++            }
++            result = ma_node_graph_size_add_checked(cachedDataSizeInBytes, busCacheSizeInBytes, &cachedDataSizeInBytes);
++            if (result != MA_SUCCESS) {
++                return result;
++            }
++        }
++        result = ma_node_graph_size_align_checked(cachedDataSizeInBytes, 8, &alignedSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++        pHeapLayout->cachedDataOffset = pHeapLayout->sizeInBytes;
++        result = ma_node_graph_size_add_checked(pHeapLayout->sizeInBytes, alignedSizeInBytes, &newTotalSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++        pHeapLayout->sizeInBytes = newTotalSizeInBytes;
++    }
++    pHeapLayout->inputBusCount  = inputBusCount;
++    pHeapLayout->outputBusCount = outputBusCount;
++    result = ma_node_graph_size_align_checked(pHeapLayout->sizeInBytes, 8, &alignedSizeInBytes);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++    pHeapLayout->sizeInBytes = alignedSizeInBytes;
++    return MA_SUCCESS;
++}
+ 
+ MA_API ma_result ma_node_get_heap_size(ma_node_graph* pNodeGraph, const ma_node_config* pConfig, size_t* pHeapSizeInBytes)
+ {
