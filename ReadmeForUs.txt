@@ -17616,3 +17616,65 @@ PATCH 0024 REGRESSION COUNT CORRECTION
 - The 254-input/254-output maximum heap-layout case adds one check to the 36-check source-attached regression, not two.
 - Final static inspection and CI run #52302238926 both report exactly 37 sequential checks in the current node_graph_cache_guards.c.
 - README and reconciliation notes have been corrected from 38 to 37. The earlier 38 count in the previous amendment was a bookkeeping error; no test assertion or implementation code was affected.
+
+
+
+======================================================================
+PATCH 0024 ACCEPTANCE — NODE GRAPH PROCESSING CACHE AND STACK GUARDS
+======================================================================
+
+Final successful CI:
+- Workflow run: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52305231393
+- Job: 161761811182
+- Tested commit: 84ceba262a2dc4284af56a6d1df92680c10eb1ef
+- Date: 2026-12-28; run and job conclusion SUCCESS.
+- Immutable upstream snapshot verification passed; upstream blob remains b8f61372d97c88b54b97227a5d1d60902726b8e4.
+
+Patch/test identity:
+- Patch path: miniaudoi-fork_fixes/ma-fork/patches/0024-node-graph-processing-cache-and-stack-size-guards.patch
+- Patch blob SHA: 490ae040affeb2522284998115b96146d47d5e15
+- Regression path: miniaudoi-fork_fixes/ma-fork/tests/node_graph_cache_guards.c
+- Regression blob SHA: 1bf9984140a3fb79c7e587070cc65b15fafff412
+- Both are the exact blobs in tested commit 84ceba262a2dc4284af56a6d1df92680c10eb1ef.
+
+Patch application:
+- Ordered patch stack 0001–0024 applied in full.
+- All nine Patch 0024 hunks succeeded without fuzz:
+  Hunk #1: generated-header line 75816.
+  Hunk #2: generated-header line 75849.
+  Hunk #3: generated-header line 75876.
+  Hunk #4: generated-header line 75902.
+  Hunk #5: generated-header line 75927.
+  Hunk #6: generated-header line 76058.
+  Hunk #7: generated-header line 76156.
+  Hunk #8: generated-header line 76873.
+  Hunk #9: generated-header line 76946.
+- The CI search for build/*.rej returned no paths. build/miniaudio.h.orig is an ordinary patch backup, not a reject.
+- The workflow has a fuzz-1 notice on an earlier hunk in patch 0010. That is pre-existing in the ordered stack and is not one of Patch 0024's nine hunks.
+
+Focused test:
+- NODE_GRAPH_CACHE_GUARDS_RESULT=PASS checks=37 in default and MA_NO_STDINT.
+- Checks cover checked size_t addition/alignment, stack allocation-size overflow, actual stack allocate/free, over-capacity allocation and invalid offset handling, processing-cache and default premix-stack sizing, bus-channel validation, node heap layout, and Node Graph initialization validation.
+- The attached synthetic source has 64 frames, two f32 channels. The first graph request is 3 frames: the graph reads 64 frames into the processing cache and leaves 61. The next request consumes 5 cached frames and leaves 56. Explicit assertions verify this state transition.
+- A maximum 254-input/254-output bus layout at 65535 cache frames checks cumulative heap sizing. The current CI runs on x86_64; the 32-bit overflow branch exists in the test but was not executed on a 32-bit runner.
+- Both test variants use AddressSanitizer, UndefinedBehaviorSanitizer and float-cast-overflow. LeakSanitizer is disabled consistent with the existing suite.
+- Test uses MA_NO_DEVICE_IO: this is a software Node Graph regression, not a hardware/device runtime test.
+
+Full build validation:
+- Full smoke/header marker: ALL PASSED.
+- C89, C11, C++17 compile checks passed.
+- MinGW cross-compilation of miniaudio.c and ma_ext.c passed (compile-only).
+- Related tests in the same run passed: resource-manager stream pages (24 checks x2), decoder full-decode growth (26 x2), Resource Manager decoded-buffer guards (26 x2).
+- Generated full-stack header SHA-256: fefa5d6b0835b86f038a0707ea8cfb2661f0fe477da530ca82c2575e2d99b1f1.
+- The pre-existing non-fatal C89 warning at 0x7FFFFFFFULL in ma_pcm_rb_pointer_distance() remains separate and unrelated.
+
+Acceptance boundary:
+- Patch 0024 is ACCEPTED for Ubuntu 24.04 x86_64/GCC full-header and focused software Node Graph validation only.
+- Not validated: 32-bit runtime branch, physical audio devices, native Windows/macOS/Android/BSD/ARM runtime, or threaded device-callback interactions. The broader end-to-end validation remains open.
+- Patches 0021–0023 remain ACCEPTED within their own documented boundaries.
+- REPAIR-004 remains OPEN for native-platform and broader end-to-end validation; REPAIR-005 remains DEFERRED.
+- main, immutable upstream and patches 0001–0023 were not changed by Patch 0024.
+
+======================================================================
+END OF PATCH 0024 ACCEPTANCE RECORD
+======================================================================
