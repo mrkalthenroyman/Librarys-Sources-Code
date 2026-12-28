@@ -17415,3 +17415,10 @@ Acceptance boundary:
 ======================================================================
 END OF PATCH 0022 ACCEPTANCE RECORD
 ======================================================================
+
+
+
+PATCH 0022 ACCEPTANCE DIFF CLARIFICATION — FINAL BRANCH HEAD
+- Tested CI commit: e9298b371d10101e59696c35dc39685d22422294.
+- A final compare against current branch head 09ea5303e09ce907d4546bab5d9ae477a3ea8eac confirms all 3 later changed files are documentation only: ReadmeForUs.txt, miniaudoi-fork_fixes/ma-fork/README.md, miniaudoi-fork_fixes/ma-fork/RECONCILIATION_FIXED_V17.md.
+- No patch, regression source, Makefile or GitHub Actions workflow file changed after the tested commit. The successful CI evidence for code and tests therefore remains applicable to the current branch.
