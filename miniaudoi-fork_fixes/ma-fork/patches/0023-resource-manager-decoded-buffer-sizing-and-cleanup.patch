@@ -569,7 +569,7 @@
 +                }
 +
 +                    pDataBufferNode->data.backend.decodedPaged.decodedFrameCount += framesRead;
-+                    if (readResult == MA_AT_END || framesRead < framesToTryReading) {
++                    if (readResult == MA_AT_END) {
 +                        result = MA_AT_END;
 +                    } else {
 +                        result = MA_SUCCESS;
