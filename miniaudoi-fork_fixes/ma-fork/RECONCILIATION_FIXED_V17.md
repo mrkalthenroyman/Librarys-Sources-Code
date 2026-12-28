@@ -842,7 +842,7 @@ Implementation:
 - No public structure layout or API signature changes.
 
 Focused regression:
-- 23 unique sequential checks planned in default and `MA_NO_STDINT`.
+- 24 unique sequential checks planned in default and `MA_NO_STDINT`.
 - A synthetic 64-frame source is attached to a two-channel Node Graph. With graph time set to `UINT64_MAX-4), an 8-frame request must read exactly 4, consume only 4 source frames, advance the graph clock to `UINT64_MAX), and return zero on a subsequent request.
 - A second case sets the source node's local clock to `UINT64_MAX-4) while global graph time remains ordinary; an 8-frame request must again consume exactly 4 and saturate the source node's local clock.
 - A direct helper test verifies that an increment which crosses the maximum saturates, and another increment leaves it at the maximum.
