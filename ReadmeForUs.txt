@@ -17298,3 +17298,67 @@ Validation status:
 ======================================================================
 END OF PATCH 0022 IMPLEMENTATION — PENDING FULL CI
 ======================================================================
+
+
+
+======================================================================
+REPAIR-004 AUDIT — RESOURCE MANAGER FULLY DECODED DATA (CANDIDATE 0023)
+======================================================================
+
+Source reviewed:
+- Immutable upstream/miniaudio.h blob b8f61372d97c88b54b97227a5d1d60902726b8e4.
+- ma_resource_manager_data_buffer_node_init_supply_decoded(): lines 70675–70766.
+- ma_resource_manager_data_buffer_node_decode_next_page(): starts line 70767.
+- ma_resource_manager_data_buffer_node_acquire() synchronous decode path: lines 71087–71210.
+- ma_resource_manager_data_buffer_node_free(): lines 70031–70069.
+- ma_job_process__resource_manager__page_data_buffer_node(): starts line 73239.
+- Audit only. No Patch 0023 was created and no code changed.
+
+Confirmed defects:
+
+1. Decoder length-query failure:
+   - init_supply_decoded() allocates pDecoder and ma_resource_manager__init_decoder() succeeds.
+   - ma_decoder_get_length_in_pcm_frames() failure returns at line 70701 without ma_decoder_uninit(pDecoder) or freeing pDecoder.
+   - The caller receives no decoder pointer and cannot clean it. This can retain backend/VFS/converter/input-cache allocations plus the pDecoder object.
+
+2. Known decoded buffer byte-size multiplication:
+   - dataSizeInBytes = totalFrameCount * ma_get_bytes_per_frame(...) is performed in ma_uint64 before checking dataSizeInBytes > MA_SIZE_MAX.
+   - The product may wrap before the check. If it wraps to zero or a small value, a very small buffer can be allocated while silence-fill and the later decoder page fill assume totalFrameCount frames.
+   - Patch 0011 widened BPF but did not check the multiplication. Patch 0018's ma_get_array_size_in_bytes() is reusable here.
+
+3. Synchronous partial data cleanup:
+   - ma_resource_manager_data_buffer_node_acquire() performs full synchronous decoding by calling init_supply_decoded(), looping decode_next_page(), and then uninitializing/freeing pDecoder.
+   - If a later page decode fails, execution reaches done with result != MA_SUCCESS. The error branch removes the node and directly ma_free()s pDataBufferNode.
+   - That bypasses ma_resource_manager_data_buffer_node_free(), which releases the already allocated flat decoded.pData or decodedPaged page list when the node owns its data. As a result, a mid-decode synchronous failure can leak the PCM output allocation or previously accumulated decoded pages.
+   - Async page decode differs: the page job cleans up its decoder on a terminal result, and the node's data lifetime is subsequently handled by its free job. Preserve this sequencing and don't blindly replace all free paths.
+
+4. Decoded-page geometry:
+   - decode_next_page() computes pageSizeInFrames from MA_RESOURCE_MANAGER_PAGE_SIZE_IN_MILLISECONDS * (outputSampleRate/1000) before assigning to ma_uint64.
+   - With the default 1000-ms page and a uint32 sample rate this product is below UINT32_MAX, but a user override of the duration can overflow the intermediate expression.
+   - A zero page size is not rejected before page allocation/reading. Validate with wide intermediates and a checked page-size helper consistent with the intent of accepted Patch 0021.
+
+Candidate Patch 0023 scope:
+- Check totalFrameCount × BPF with ma_get_array_size_in_bytes() and keep the decoded data-supply state transactional.
+- Add single-owner cleanup for pDecoder on get-length failure.
+- Make synchronous partial-decode errors release owned flat PCM or paged content before freeing the node.
+- Validate decoded-page geometry for zero/overflow and handle allocation-size boundaries.
+- Do not change public struct layout/ABI. Keep asynchronous job ordering, node refcounts, notifications and fences intact. Do not touch the accepted stream page logic in 0021 or the standalone decoder full-decode helper in 0022.
+
+Test plan:
+- Custom decoder/VFS fixture where length query errors after successful initialization; assert exactly-once backend onUninit and input-cache free.
+- Test exact and overflow totalFrameCount × BPF / MA_SIZE_MAX boundaries and transactional node state.
+- Inject first-page and later-page allocation/read errors in synchronous decode, then assert partial flat PCM and paged pages are freed.
+- Test async initialization failure status and notification/fence signaling with its existing job order.
+- Test default/overridden duration, sampleRate <1000, zero page geometry and maximum sample rate.
+- Run default and MA_NO_STDINT under ASan/UBSan/float-cast-overflow followed by full patch-stack CI.
+
+Status:
+- Findings are static source/control-flow and arithmetic findings; no end-to-end overwrite reproduction is claimed.
+- Candidate Patch 0023 is not implemented.
+- Patch 0021 accepted for the documented Ubuntu 24.04 x86_64/GCC matrix.
+- Patch 0022 is implemented and pending the full CI run/log review.
+- REPAIR-004 OPEN; REPAIR-005 DEFERRED.
+
+======================================================================
+END OF RESOURCE MANAGER FULL-DECODE AUDIT
+======================================================================
