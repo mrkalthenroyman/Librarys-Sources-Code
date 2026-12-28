@@ -1,0 +1,539 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -77740,6 +77740,108 @@
+ 
+     return config;
+ }
++static ma_result ma_engine_time_milliseconds_to_pcm_frames(ma_uint64 milliseconds, ma_uint32 sampleRate, ma_uint64* pFrameCount)
++{
++    ma_uint64 wholeMilliseconds;
++    ma_uint64 remainingMilliseconds;
++    ma_uint64 wholeFrames;
++    ma_uint64 remainingFrames;
++    ma_uint64 maxValue = ~(ma_uint64)0;
++
++    if (pFrameCount == NULL || sampleRate == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    wholeMilliseconds = milliseconds / 1000;
++    remainingMilliseconds = milliseconds % 1000;
++    if (wholeMilliseconds > maxValue / sampleRate) {
++        return MA_TOO_BIG;
++    }
++
++    wholeFrames = wholeMilliseconds * sampleRate;
++    remainingFrames = (remainingMilliseconds * sampleRate) / 1000;
++    if (wholeFrames > maxValue - remainingFrames) {
++        return MA_TOO_BIG;
++    }
++
++    *pFrameCount = wholeFrames + remainingFrames;
++    return MA_SUCCESS;
++}
++
++static ma_result ma_engine_time_pcm_frames_to_milliseconds(ma_uint64 frameCount, ma_uint32 sampleRate, ma_uint64* pMilliseconds)
++{
++    ma_uint64 wholeSeconds;
++    ma_uint64 remainingFrames;
++    ma_uint64 wholeMilliseconds;
++    ma_uint64 remainingMilliseconds;
++    ma_uint64 maxValue = ~(ma_uint64)0;
++
++    if (pMilliseconds == NULL || sampleRate == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    wholeSeconds = frameCount / sampleRate;
++    remainingFrames = frameCount % sampleRate;
++    if (wholeSeconds > maxValue / 1000) {
++        return MA_TOO_BIG;
++    }
++
++    wholeMilliseconds = wholeSeconds * 1000;
++    remainingMilliseconds = (remainingFrames * 1000) / sampleRate;
++    if (wholeMilliseconds > maxValue - remainingMilliseconds) {
++        return MA_TOO_BIG;
++    }
++
++    *pMilliseconds = wholeMilliseconds + remainingMilliseconds;
++    return MA_SUCCESS;
++}
++
++static ma_result ma_engine_time_seconds_to_pcm_frames(float seconds, ma_uint32 sampleRate, ma_uint64* pFrameCount)
++{
++    double frameCount;
++
++    if (pFrameCount == NULL || sampleRate == 0 || !(seconds >= 0)) {
++        return MA_INVALID_ARGS;
++    }
++
++    frameCount = (double)seconds * sampleRate;
++    if (!(frameCount >= 0) || frameCount >= (double)(~(ma_uint64)0)) {
++        return MA_TOO_BIG;
++    }
++
++    *pFrameCount = (ma_uint64)frameCount;
++    return MA_SUCCESS;
++}
++
++static ma_result ma_engine_get_gain_smooth_time_in_frames(ma_uint32 gainSmoothTimeInFrames, ma_uint32 gainSmoothTimeInMilliseconds, ma_uint32 sampleRate, ma_uint32* pResultInFrames)
++{
++    ma_uint64 resultInFrames;
++    ma_result result;
++
++    if (pResultInFrames == NULL || sampleRate == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (gainSmoothTimeInFrames > 0) {
++        *pResultInFrames = gainSmoothTimeInFrames;
++        return MA_SUCCESS;
++    }
++
++    if (gainSmoothTimeInMilliseconds == 0) {
++        gainSmoothTimeInMilliseconds = 8;
++    }
++
++    result = ma_engine_time_milliseconds_to_pcm_frames(gainSmoothTimeInMilliseconds, sampleRate, &resultInFrames);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++    if (resultInFrames > (ma_uint64)(ma_uint32)-1) {
++        return MA_TOO_BIG;
++    }
++
++    *pResultInFrames = (ma_uint32)resultInFrames;
++    return MA_SUCCESS;
++}
+ 
+ 
+ #if !defined(MA_NO_DEVICE_IO)
+@@ -77969,16 +78071,11 @@
+     }
+ 
+ 
+-    /* Gain smoothing for spatialized sounds. */
+-    pEngine->gainSmoothTimeInFrames = engineConfig.gainSmoothTimeInFrames;
+-    if (pEngine->gainSmoothTimeInFrames == 0) {
+-        ma_uint32 gainSmoothTimeInMilliseconds = engineConfig.gainSmoothTimeInMilliseconds;
+-        if (gainSmoothTimeInMilliseconds == 0) {
+-            gainSmoothTimeInMilliseconds = 8;
+-        }
+-
+-        pEngine->gainSmoothTimeInFrames = (gainSmoothTimeInMilliseconds * ma_engine_get_sample_rate(pEngine)) / 1000;  /* 8ms by default. */
+-    }
++    /* Gain smoothing for spatialized sounds. */
++    result = ma_engine_get_gain_smooth_time_in_frames(engineConfig.gainSmoothTimeInFrames, engineConfig.gainSmoothTimeInMilliseconds, ma_engine_get_sample_rate(pEngine), &pEngine->gainSmoothTimeInFrames);
++    if (result != MA_SUCCESS) {
++        goto on_error_2;
++    }
+ 
+ 
+     /* We need a resource manager. */
+@@ -78220,10 +78317,14 @@
+     return ma_node_graph_get_endpoint(&pEngine->nodeGraph);
+ }
+ 
+-MA_API ma_uint64 ma_engine_get_time_in_pcm_frames(const ma_engine* pEngine)
+-{
+-    return ma_node_graph_get_time(&pEngine->nodeGraph);
+-}
++MA_API ma_uint64 ma_engine_get_time_in_pcm_frames(const ma_engine* pEngine)
++{
++    if (pEngine == NULL) {
++        return 0;
++    }
++
++    return ma_node_graph_get_time(&pEngine->nodeGraph);
++}
+ 
+ MA_API ma_uint64 ma_engine_get_time_in_milliseconds(const ma_engine* pEngine)
+ {
+@@ -78225,10 +78326,20 @@
+     return ma_node_graph_get_time(&pEngine->nodeGraph);
+ }
+ 
+-MA_API ma_uint64 ma_engine_get_time_in_milliseconds(const ma_engine* pEngine)
+-{
+-    return ma_engine_get_time_in_pcm_frames(pEngine) * 1000 / ma_engine_get_sample_rate(pEngine);
+-}
++MA_API ma_uint64 ma_engine_get_time_in_milliseconds(const ma_engine* pEngine)
++{
++    ma_uint64 resultInMilliseconds;
++
++    if (pEngine == NULL || pEngine->sampleRate == 0) {
++        return 0;
++    }
++
++    if (ma_engine_time_pcm_frames_to_milliseconds(ma_engine_get_time_in_pcm_frames(pEngine), pEngine->sampleRate, &resultInMilliseconds) != MA_SUCCESS) {
++        return ~(ma_uint64)0; /* Saturate because this getter has no error return. */
++    }
++
++    return resultInMilliseconds;
++}
+ 
+ MA_API ma_result ma_engine_set_time_in_pcm_frames(ma_engine* pEngine, ma_uint64 globalTime)
+ {
+@@ -78230,10 +78341,14 @@
+     return ma_engine_get_time_in_pcm_frames(pEngine) * 1000 / ma_engine_get_sample_rate(pEngine);
+ }
+ 
+-MA_API ma_result ma_engine_set_time_in_pcm_frames(ma_engine* pEngine, ma_uint64 globalTime)
+-{
+-    return ma_node_graph_set_time(&pEngine->nodeGraph, globalTime);
+-}
++MA_API ma_result ma_engine_set_time_in_pcm_frames(ma_engine* pEngine, ma_uint64 globalTime)
++{
++    if (pEngine == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    return ma_node_graph_set_time(&pEngine->nodeGraph, globalTime);
++}
+ 
+ MA_API ma_result ma_engine_set_time_in_milliseconds(ma_engine* pEngine, ma_uint64 globalTime)
+ {
+@@ -78235,10 +78350,22 @@
+     return ma_node_graph_set_time(&pEngine->nodeGraph, globalTime);
+ }
+ 
+-MA_API ma_result ma_engine_set_time_in_milliseconds(ma_engine* pEngine, ma_uint64 globalTime)
+-{
+-    return ma_engine_set_time_in_pcm_frames(pEngine, globalTime * ma_engine_get_sample_rate(pEngine) / 1000);
+-}
++MA_API ma_result ma_engine_set_time_in_milliseconds(ma_engine* pEngine, ma_uint64 globalTime)
++{
++    ma_uint64 frameCount;
++    ma_result result;
++
++    if (pEngine == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    result = ma_engine_time_milliseconds_to_pcm_frames(globalTime, pEngine->sampleRate, &frameCount);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    return ma_engine_set_time_in_pcm_frames(pEngine, frameCount);
++}
+ 
+ MA_API ma_uint64 ma_engine_get_time(const ma_engine* pEngine)
+ {
+@@ -79057,17 +79184,23 @@
+     return MA_SUCCESS;
+ }
+ 
+-MA_API ma_result ma_sound_stop_with_fade_in_pcm_frames(ma_sound* pSound, ma_uint64 fadeLengthInFrames)
+-{
+-    if (pSound == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    /* Stopping with a fade out requires us to schedule the stop into the future by the fade length. */
+-    ma_sound_set_stop_time_with_fade_in_pcm_frames(pSound, ma_engine_get_time_in_pcm_frames(ma_sound_get_engine(pSound)) + fadeLengthInFrames, fadeLengthInFrames);
+-
+-    return MA_SUCCESS;
+-}
++MA_API ma_result ma_sound_stop_with_fade_in_pcm_frames(ma_sound* pSound, ma_uint64 fadeLengthInFrames)
++{
++    ma_uint64 currentTimeInFrames;
++
++    if (pSound == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    /* Stopping with a fade out requires scheduling the stop after the fade has completed. */
++    currentTimeInFrames = ma_engine_get_time_in_pcm_frames(ma_sound_get_engine(pSound));
++    if (fadeLengthInFrames > (~(ma_uint64)0) - currentTimeInFrames) {
++        return MA_TOO_BIG;
++    }
++
++    ma_sound_set_stop_time_with_fade_in_pcm_frames(pSound, currentTimeInFrames + fadeLengthInFrames, fadeLengthInFrames);
++    return MA_SUCCESS;
++}
+ 
+ MA_API ma_result ma_sound_stop_with_fade_in_milliseconds(ma_sound* pSound, ma_uint64 fadeLengthInMilliseconds)
+ {
+@@ -79069,18 +79202,22 @@
+     return MA_SUCCESS;
+ }
+ 
+-MA_API ma_result ma_sound_stop_with_fade_in_milliseconds(ma_sound* pSound, ma_uint64 fadeLengthInMilliseconds)
+-{
+-    ma_uint64 sampleRate;
+-
+-    if (pSound == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    sampleRate = ma_engine_get_sample_rate(ma_sound_get_engine(pSound));
+-
+-    return ma_sound_stop_with_fade_in_pcm_frames(pSound, (fadeLengthInMilliseconds * sampleRate) / 1000);
+-}
++MA_API ma_result ma_sound_stop_with_fade_in_milliseconds(ma_sound* pSound, ma_uint64 fadeLengthInMilliseconds)
++{
++    ma_uint64 fadeLengthInFrames;
++    ma_result result;
++
++    if (pSound == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    result = ma_engine_time_milliseconds_to_pcm_frames(fadeLengthInMilliseconds, ma_engine_get_sample_rate(ma_sound_get_engine(pSound)), &fadeLengthInFrames);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    return ma_sound_stop_with_fade_in_pcm_frames(pSound, fadeLengthInFrames);
++}
+ 
+ MA_API void ma_sound_reset_start_time(ma_sound* pSound)
+ {
+@@ -79511,14 +79648,20 @@
+     ma_sound_set_fade_start_in_pcm_frames(pSound, volumeBeg, volumeEnd, fadeLengthInFrames, (~(ma_uint64)0));
+ }
+ 
+-MA_API void ma_sound_set_fade_in_milliseconds(ma_sound* pSound, float volumeBeg, float volumeEnd, ma_uint64 fadeLengthInMilliseconds)
+-{
+-    if (pSound == NULL) {
+-        return;
+-    }
+-
+-    ma_sound_set_fade_in_pcm_frames(pSound, volumeBeg, volumeEnd, (fadeLengthInMilliseconds * pSound->engineNode.fader.config.sampleRate) / 1000);
+-}
++MA_API void ma_sound_set_fade_in_milliseconds(ma_sound* pSound, float volumeBeg, float volumeEnd, ma_uint64 fadeLengthInMilliseconds)
++{
++    ma_uint64 fadeLengthInFrames;
++
++    if (pSound == NULL) {
++        return;
++    }
++
++    if (ma_engine_time_milliseconds_to_pcm_frames(fadeLengthInMilliseconds, pSound->engineNode.fader.config.sampleRate, &fadeLengthInFrames) != MA_SUCCESS) {
++        return; /* Leave the current fade unchanged when the requested time is not representable. */
++    }
++
++    ma_sound_set_fade_in_pcm_frames(pSound, volumeBeg, volumeEnd, fadeLengthInFrames);
++}
+ 
+ MA_API void ma_sound_set_fade_start_in_pcm_frames(ma_sound* pSound, float volumeBeg, float volumeEnd, ma_uint64 fadeLengthInFrames, ma_uint64 absoluteGlobalTimeInFrames)
+ {
+@@ -79537,18 +79680,24 @@
+     ma_atomic_uint64_set(&pSound->engineNode.fadeSettings.absoluteGlobalTimeInFrames, absoluteGlobalTimeInFrames);
+ }
+ 
+-MA_API void ma_sound_set_fade_start_in_milliseconds(ma_sound* pSound, float volumeBeg, float volumeEnd, ma_uint64 fadeLengthInMilliseconds, ma_uint64 absoluteGlobalTimeInMilliseconds)
+-{
+-    ma_uint32 sampleRate;
+-
+-    if (pSound == NULL) {
+-        return;
+-    }
+-
+-    sampleRate = ma_engine_get_sample_rate(ma_sound_get_engine(pSound));
+-
+-    ma_sound_set_fade_start_in_pcm_frames(pSound, volumeBeg, volumeEnd, (fadeLengthInMilliseconds * sampleRate) / 1000, (absoluteGlobalTimeInMilliseconds * sampleRate) / 1000);
+-}
++MA_API void ma_sound_set_fade_start_in_milliseconds(ma_sound* pSound, float volumeBeg, float volumeEnd, ma_uint64 fadeLengthInMilliseconds, ma_uint64 absoluteGlobalTimeInMilliseconds)
++{
++    ma_uint32 sampleRate;
++    ma_uint64 fadeLengthInFrames;
++    ma_uint64 absoluteGlobalTimeInFrames;
++
++    if (pSound == NULL) {
++        return;
++    }
++
++    sampleRate = ma_engine_get_sample_rate(ma_sound_get_engine(pSound));
++    if (ma_engine_time_milliseconds_to_pcm_frames(fadeLengthInMilliseconds, sampleRate, &fadeLengthInFrames) != MA_SUCCESS ||
++        ma_engine_time_milliseconds_to_pcm_frames(absoluteGlobalTimeInMilliseconds, sampleRate, &absoluteGlobalTimeInFrames) != MA_SUCCESS) {
++        return; /* Do not partially update fade state. */
++    }
++
++    ma_sound_set_fade_start_in_pcm_frames(pSound, volumeBeg, volumeEnd, fadeLengthInFrames, absoluteGlobalTimeInFrames);
++}
+ 
+ MA_API float ma_sound_get_current_fade_volume(const ma_sound* pSound)
+ {
+@@ -79568,14 +79717,20 @@
+     ma_node_set_state_time(pSound, ma_node_state_started, absoluteGlobalTimeInFrames);
+ }
+ 
+-MA_API void ma_sound_set_start_time_in_milliseconds(ma_sound* pSound, ma_uint64 absoluteGlobalTimeInMilliseconds)
+-{
+-    if (pSound == NULL) {
+-        return;
+-    }
+-
+-    ma_sound_set_start_time_in_pcm_frames(pSound, absoluteGlobalTimeInMilliseconds * ma_engine_get_sample_rate(ma_sound_get_engine(pSound)) / 1000);
+-}
++MA_API void ma_sound_set_start_time_in_milliseconds(ma_sound* pSound, ma_uint64 absoluteGlobalTimeInMilliseconds)
++{
++    ma_uint64 absoluteGlobalTimeInFrames;
++
++    if (pSound == NULL) {
++        return;
++    }
++
++    if (ma_engine_time_milliseconds_to_pcm_frames(absoluteGlobalTimeInMilliseconds, ma_engine_get_sample_rate(ma_sound_get_engine(pSound)), &absoluteGlobalTimeInFrames) != MA_SUCCESS) {
++        return;
++    }
++
++    ma_sound_set_start_time_in_pcm_frames(pSound, absoluteGlobalTimeInFrames);
++}
+ 
+ MA_API void ma_sound_set_stop_time_in_pcm_frames(ma_sound* pSound, ma_uint64 absoluteGlobalTimeInFrames)
+ {
+@@ -79586,14 +79741,20 @@
+     ma_sound_set_stop_time_with_fade_in_pcm_frames(pSound, absoluteGlobalTimeInFrames, 0);
+ }
+ 
+-MA_API void ma_sound_set_stop_time_in_milliseconds(ma_sound* pSound, ma_uint64 absoluteGlobalTimeInMilliseconds)
+-{
+-    if (pSound == NULL) {
+-        return;
+-    }
+-
+-    ma_sound_set_stop_time_in_pcm_frames(pSound, absoluteGlobalTimeInMilliseconds * ma_engine_get_sample_rate(ma_sound_get_engine(pSound)) / 1000);
+-}
++MA_API void ma_sound_set_stop_time_in_milliseconds(ma_sound* pSound, ma_uint64 absoluteGlobalTimeInMilliseconds)
++{
++    ma_uint64 absoluteGlobalTimeInFrames;
++
++    if (pSound == NULL) {
++        return;
++    }
++
++    if (ma_engine_time_milliseconds_to_pcm_frames(absoluteGlobalTimeInMilliseconds, ma_engine_get_sample_rate(ma_sound_get_engine(pSound)), &absoluteGlobalTimeInFrames) != MA_SUCCESS) {
++        return;
++    }
++
++    ma_sound_set_stop_time_in_pcm_frames(pSound, absoluteGlobalTimeInFrames);
++}
+ 
+ MA_API void ma_sound_set_stop_time_with_fade_in_pcm_frames(ma_sound* pSound, ma_uint64 stopAbsoluteGlobalTimeInFrames, ma_uint64 fadeLengthInFrames)
+ {
+@@ -79612,18 +79773,24 @@
+     ma_node_set_state_time(pSound, ma_node_state_stopped, stopAbsoluteGlobalTimeInFrames);
+ }
+ 
+-MA_API void ma_sound_set_stop_time_with_fade_in_milliseconds(ma_sound* pSound, ma_uint64 stopAbsoluteGlobalTimeInMilliseconds, ma_uint64 fadeLengthInMilliseconds)
+-{
+-    ma_uint32 sampleRate;
+-
+-    if (pSound == NULL) {
+-        return;
+-    }
+-
+-    sampleRate = ma_engine_get_sample_rate(ma_sound_get_engine(pSound));
+-
+-    ma_sound_set_stop_time_with_fade_in_pcm_frames(pSound, (stopAbsoluteGlobalTimeInMilliseconds * sampleRate) / 1000, (fadeLengthInMilliseconds * sampleRate) / 1000);
+-}
++MA_API void ma_sound_set_stop_time_with_fade_in_milliseconds(ma_sound* pSound, ma_uint64 stopAbsoluteGlobalTimeInMilliseconds, ma_uint64 fadeLengthInMilliseconds)
++{
++    ma_uint32 sampleRate;
++    ma_uint64 stopAbsoluteGlobalTimeInFrames;
++    ma_uint64 fadeLengthInFrames;
++
++    if (pSound == NULL) {
++        return;
++    }
++
++    sampleRate = ma_engine_get_sample_rate(ma_sound_get_engine(pSound));
++    if (ma_engine_time_milliseconds_to_pcm_frames(stopAbsoluteGlobalTimeInMilliseconds, sampleRate, &stopAbsoluteGlobalTimeInFrames) != MA_SUCCESS ||
++        ma_engine_time_milliseconds_to_pcm_frames(fadeLengthInMilliseconds, sampleRate, &fadeLengthInFrames) != MA_SUCCESS) {
++        return; /* Do not partially update stop/fade state. */
++    }
++
++    ma_sound_set_stop_time_with_fade_in_pcm_frames(pSound, stopAbsoluteGlobalTimeInFrames, fadeLengthInFrames);
++}
+ 
+ MA_API ma_bool32 ma_sound_is_playing(const ma_sound* pSound)
+ {
+@@ -79643,15 +79810,26 @@
+     return ma_node_get_time(pSound);
+ }
+ 
+-MA_API ma_uint64 ma_sound_get_time_in_milliseconds(const ma_sound* pSound)
+-{
+-    ma_uint32 sampleRate = ma_engine_get_sample_rate(ma_sound_get_engine(pSound));
+-    if (sampleRate == 0) {
+-        return 0;   /* Prevent a division by zero. */
+-    }
+-
+-    return ma_sound_get_time_in_pcm_frames(pSound) * 1000 / sampleRate;
+-}
++MA_API ma_uint64 ma_sound_get_time_in_milliseconds(const ma_sound* pSound)
++{
++    ma_uint32 sampleRate;
++    ma_uint64 resultInMilliseconds;
++
++    if (pSound == NULL) {
++        return 0;
++    }
++
++    sampleRate = ma_engine_get_sample_rate(ma_sound_get_engine(pSound));
++    if (sampleRate == 0) {
++        return 0;
++    }
++
++    if (ma_engine_time_pcm_frames_to_milliseconds(ma_sound_get_time_in_pcm_frames(pSound), sampleRate, &resultInMilliseconds) != MA_SUCCESS) {
++        return ~(ma_uint64)0; /* Saturate because this getter has no error return. */
++    }
++
++    return resultInMilliseconds;
++}
+ 
+ MA_API void ma_sound_set_looping(ma_sound* pSound, ma_bool32 isLooping)
+ {
+@@ -79713,26 +79891,28 @@
+     return MA_SUCCESS;
+ }
+ 
+-MA_API ma_result ma_sound_seek_to_second(ma_sound* pSound, float seekPointInSeconds)
+-{
+-    ma_uint64 frameIndex;
+-    ma_uint32 sampleRate;
+-    ma_result result;
+-
+-    if (pSound == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    result = ma_sound_get_data_format(pSound, NULL, NULL, &sampleRate, NULL, 0);
+-    if (result != MA_SUCCESS) {
+-        return result;
+-    }
+-
+-    /* We need PCM frames. We need to convert first */
+-    frameIndex = (ma_uint64)(seekPointInSeconds * sampleRate);
+-
+-    return ma_sound_seek_to_pcm_frame(pSound, frameIndex);
+-}
++MA_API ma_result ma_sound_seek_to_second(ma_sound* pSound, float seekPointInSeconds)
++{
++    ma_uint64 frameIndex;
++    ma_uint32 sampleRate;
++    ma_result result;
++
++    if (pSound == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    result = ma_sound_get_data_format(pSound, NULL, NULL, &sampleRate, NULL, 0);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    result = ma_engine_time_seconds_to_pcm_frames(seekPointInSeconds, sampleRate, &frameIndex);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    return ma_sound_seek_to_pcm_frame(pSound, frameIndex);
++}
+ 
+ MA_API ma_result ma_sound_get_data_format(const ma_sound* pSound, ma_format* pFormat, ma_uint32* pChannels, ma_uint32* pSampleRate, ma_channel* pChannelMap, size_t channelMapCap)
+ {
