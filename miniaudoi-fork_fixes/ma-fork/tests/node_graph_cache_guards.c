@@ -10,7 +10,7 @@ static ma_uint32 g_checkCount = 0;
 #define CHECK(id, condition) do { \
     g_checkCount += 1; \
     if (!(condition)) { \
-        printf("FAIL: check %u at line %d\\n", (unsigned int)(id), __LINE__); \
+        printf("FAIL: check %u at line %d\n", (unsigned int)(id), __LINE__); \
         return (id); \
     } \
 } while (0)
@@ -101,6 +101,8 @@ static int test_stack_size_and_allocator(void)
 static int test_node_graph_size_helpers(void)
 {
     size_t sizeInBytes;
+    size_t expectedSize;
+    ma_result expectedResult;
     ma_result result;
 
     sizeInBytes = 0;
@@ -114,12 +116,16 @@ static int test_node_graph_size_helpers(void)
     result = ma_node_graph_get_processing_cache_size(480, 256, &sizeInBytes);
     CHECK(16, result == MA_INVALID_ARGS && sizeInBytes == (size_t)0x12345678);
 
+    sizeInBytes = (size_t)0x12345678;
     result = ma_node_graph_get_processing_cache_size((ma_uint32)-1, 255, &sizeInBytes);
     if (sizeof(size_t) < 8) {
-        CHECK(17, result == MA_TOO_BIG && sizeInBytes == (size_t)0x12345678);
+        expectedResult = MA_TOO_BIG;
+        expectedSize = (size_t)0x12345678;
     } else {
-        CHECK(17, result == MA_SUCCESS && sizeInBytes == (size_t)((ma_uint64)0xFFFFFFFF * 255 * sizeof(float)));
+        expectedResult = MA_SUCCESS;
+        expectedSize = (size_t)((ma_uint64)0xFFFFFFFF * 255 * sizeof(float));
     }
+    CHECK(17, result == expectedResult && sizeInBytes == expectedSize);
 
     result = ma_node_graph_get_default_pre_mix_stack_size(2, &sizeInBytes);
     CHECK(18, result == MA_SUCCESS && sizeInBytes == (size_t)1048576);
@@ -239,6 +245,6 @@ int main(void)
     result = test_node_heap_layout_and_processing_cache();
     if (result != 0) return result;
 
-    printf("NODE_GRAPH_CACHE_GUARDS_RESULT=PASS checks=%u\\n", (unsigned int)g_checkCount);
+    printf("NODE_GRAPH_CACHE_GUARDS_RESULT=PASS checks=%u\n", (unsigned int)g_checkCount);
     return 0;
 }
