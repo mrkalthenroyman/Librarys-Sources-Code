@@ -251,6 +251,12 @@ static ma_result init_test_decoder(test_source* pSource, test_resampler* pBacken
     return ma_decoder__init_data_converter(pDecoder, &decoderConfig);
 }
 
+static void uninit_test_decoder(test_source* pSource, ma_decoder* pDecoder)
+{
+    ma_decoder_uninit(pDecoder);
+    ma_data_source_uninit((ma_data_source*)pSource);
+}
+
 static int test_converter_partial_error(ma_bool32 useStackPath)
 {
     test_source source;
@@ -268,19 +274,19 @@ static int test_converter_partial_error(ma_bool32 useStackPath)
 
     result = ma_decoder_read_pcm_frames(&decoder, output, 4, &framesRead);
     if (result != MA_IO_ERROR || framesRead != 2 || decoder.readPointerInPCMFrames != 2) {
-        ma_decoder_uninit(&decoder);
+        uninit_test_decoder(&source, &decoder);
         return 2;
     }
     if (output[0] != 1.0f || output[1] != 2.0f) {
-        ma_decoder_uninit(&decoder);
+        uninit_test_decoder(&source, &decoder);
         return 3;
     }
     if (!useStackPath && (decoder.inputCacheConsumed != 3 || decoder.inputCacheRemaining != 1)) {
-        ma_decoder_uninit(&decoder);
+        uninit_test_decoder(&source, &decoder);
         return 4;
     }
 
-    ma_decoder_uninit(&decoder);
+    uninit_test_decoder(&source, &decoder);
     return 0;
 }
 
@@ -302,19 +308,19 @@ static int test_source_error_with_available_frames(ma_bool32 useStackPath)
 
     result = ma_decoder_read_pcm_frames(&decoder, output, 4, &framesRead);
     if (result != MA_IO_ERROR || framesRead != 3 || decoder.readPointerInPCMFrames != 3) {
-        ma_decoder_uninit(&decoder);
+        uninit_test_decoder(&source, &decoder);
         return 2;
     }
     if (output[0] != 1.0f || output[1] != 2.0f || output[2] != 3.0f) {
-        ma_decoder_uninit(&decoder);
+        uninit_test_decoder(&source, &decoder);
         return 3;
     }
     if (!useStackPath && (decoder.inputCacheConsumed != 3 || decoder.inputCacheRemaining != 0)) {
-        ma_decoder_uninit(&decoder);
+        uninit_test_decoder(&source, &decoder);
         return 4;
     }
 
-    ma_decoder_uninit(&decoder);
+    uninit_test_decoder(&source, &decoder);
     return 0;
 }
 
@@ -336,11 +342,11 @@ static int test_empty_source_error_drains_buffered_output(ma_bool32 useStackPath
 
     result = ma_decoder_read_pcm_frames(&decoder, output, 4, &framesRead);
     if (result != MA_IO_ERROR || framesRead != 1 || decoder.readPointerInPCMFrames != 1 || output[0] != 0.0f) {
-        ma_decoder_uninit(&decoder);
+        uninit_test_decoder(&source, &decoder);
         return 2;
     }
 
-    ma_decoder_uninit(&decoder);
+    uninit_test_decoder(&source, &decoder);
     return 0;
 }
 
@@ -359,11 +365,11 @@ static int test_format_mismatch_is_rejected(void)
 
     result = ma_decoder_read_pcm_frames(&decoder, output, 4, &framesRead);
     if (result != MA_INVALID_DATA || framesRead != 0 || decoder.readPointerInPCMFrames != 0 || source.readCalls != 0) {
-        ma_decoder_uninit(&decoder);
+        uninit_test_decoder(&source, &decoder);
         return 2;
     }
 
-    ma_decoder_uninit(&decoder);
+    uninit_test_decoder(&source, &decoder);
     return 0;
 }
 
@@ -386,11 +392,11 @@ static int test_seek_flushes_read_ahead_cache(void)
     expectedInternalFrame = ma_calculate_frame_count_after_resampling(source.sampleRate, decoder.outputSampleRate, 1);
     result = ma_decoder_seek_to_pcm_frame(&decoder, 1);
     if (result != MA_SUCCESS || source.seekCalls != 1 || source.cursor != expectedInternalFrame) {
-        ma_decoder_uninit(&decoder);
+        uninit_test_decoder(&source, &decoder);
         return 2;
     }
     if (decoder.readPointerInPCMFrames != 1 || decoder.inputCacheConsumed != 0 || decoder.inputCacheRemaining != 0 || backend.resetCalls != 1) {
-        ma_decoder_uninit(&decoder);
+        uninit_test_decoder(&source, &decoder);
         return 3;
     }
 
@@ -399,11 +405,11 @@ static int test_seek_flushes_read_ahead_cache(void)
     decoder.inputCacheRemaining = 2;
     result = ma_decoder_seek_to_pcm_frame(&decoder, 1);
     if (result != MA_SUCCESS || source.seekCalls != 1 || source.cursor != 77 || decoder.inputCacheConsumed != 1 || decoder.inputCacheRemaining != 2 || backend.resetCalls != 1) {
-        ma_decoder_uninit(&decoder);
+        uninit_test_decoder(&source, &decoder);
         return 4;
     }
 
-    ma_decoder_uninit(&decoder);
+    uninit_test_decoder(&source, &decoder);
     return 0;
 }
 
@@ -425,18 +431,18 @@ static int test_normal_read_and_eof(ma_bool32 useStackPath)
     result = ma_decoder_read_pcm_frames(&decoder, output, 4, &framesRead);
     if (result != MA_SUCCESS || framesRead != 4 || decoder.readPointerInPCMFrames != 4 ||
         output[0] != 1.0f || output[3] != 4.0f) {
-        ma_decoder_uninit(&decoder);
+        uninit_test_decoder(&source, &decoder);
         return 2;
     }
 
     framesRead = 99;
     result = ma_decoder_read_pcm_frames(&decoder, output, 4, &framesRead);
     if (result != MA_AT_END || framesRead != 0 || decoder.readPointerInPCMFrames != 4) {
-        ma_decoder_uninit(&decoder);
+        uninit_test_decoder(&source, &decoder);
         return 3;
     }
 
-    ma_decoder_uninit(&decoder);
+    uninit_test_decoder(&source, &decoder);
     return 0;
 }
 
@@ -455,11 +461,11 @@ static int test_invalid_cache_state_is_rejected(void)
 
     result = ma_decoder_read_pcm_frames(&decoder, output, 4, &framesRead);
     if (result != MA_INVALID_DATA || framesRead != 0 || source.readCalls != 0 || decoder.readPointerInPCMFrames != 0) {
-        ma_decoder_uninit(&decoder);
+        uninit_test_decoder(&source, &decoder);
         return 2;
     }
 
-    ma_decoder_uninit(&decoder);
+    uninit_test_decoder(&source, &decoder);
     return 0;
 }
 
@@ -477,11 +483,11 @@ static int test_output_span_overflow_is_rejected(void)
 
     result = ma_decoder_read_pcm_frames(&decoder, output, (ma_uint64)-1, &framesRead);
     if (result != MA_TOO_BIG || framesRead != 0 || source.readCalls != 0 || decoder.readPointerInPCMFrames != 0) {
-        ma_decoder_uninit(&decoder);
+        uninit_test_decoder(&source, &decoder);
         return 2;
     }
 
-    ma_decoder_uninit(&decoder);
+    uninit_test_decoder(&source, &decoder);
     return 0;
 }
 
@@ -500,11 +506,11 @@ static int test_cursor_overflow_is_rejected(void)
     decoder.readPointerInPCMFrames = (ma_uint64)-1;
     result = ma_decoder_read_pcm_frames(&decoder, output, 1, &framesRead);
     if (result != MA_TOO_BIG || framesRead != 0 || source.readCalls != 0) {
-        ma_decoder_uninit(&decoder);
+        uninit_test_decoder(&source, &decoder);
         return 2;
     }
 
-    ma_decoder_uninit(&decoder);
+    uninit_test_decoder(&source, &decoder);
     return 0;
 }
 
