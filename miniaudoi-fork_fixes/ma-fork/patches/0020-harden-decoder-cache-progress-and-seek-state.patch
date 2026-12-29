@@ -201,7 +201,7 @@
 +
 +    return MA_SUCCESS;
  }
-@@ -68655,167 +68591,344 @@
+@@ -68655,167 +68658,344 @@
  MA_API ma_result ma_decoder_read_pcm_frames(ma_decoder* pDecoder, void* pFramesOut, ma_uint64 frameCount, ma_uint64* pFramesRead)
  {
 -    ma_result result = MA_SUCCESS;
@@ -710,7 +710,7 @@
 +
 +    return result;
  }
-@@ -68823,41 +68885,44 @@
+@@ -68823,41 +69003,44 @@
  MA_API ma_result ma_decoder_seek_to_pcm_frame(ma_decoder* pDecoder, ma_uint64 frameIndex)
  {
 -    if (pDecoder == NULL) {
