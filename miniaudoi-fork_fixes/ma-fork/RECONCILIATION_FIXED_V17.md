@@ -869,3 +869,47 @@ Acceptance — GitHub Actions run #52321373464:
 - Generated full-stack header SHA-256: `d63c56537f8854f225d1e9724734f8eedb5753b57e06786965fc68679757b737`.
 - Patch 0026 is ACCEPTED for Ubuntu 24.04 x86_64/GCC full-header and focused software Node Graph time validation only. No 32-bit execution, physical device, native Windows/macOS/Android/BSD/ARM runtime, or live audio callback stress test is claimed.
 - Patches 0021–0025 remain ACCEPTED within their documented boundaries. REPAIR-004 remains OPEN for native-platform and broader end-to-end validation; REPAIR-005 remains DEFERRED.
+
+
+
+## Patch 0027 — Fader signed cursor and offset overflow guards
+
+Files:
+- Patch: `patches/0027-fader-signed-cursor-and-offset-overflow-guards.patch`.
+- Regression: `tests/fader_cursor_overflow.c`.
+- Make target: `make fader-cursor-overflow`; included in `make check` and full-header CI.
+- Patch blob SHA: `7dc284a018151120f3d60e04b6b1c095a0c8f516`.
+- Regression blob SHA: `2127b4bbe29b789b8f93fd378431578d4bca4f4b`.
+- Immutable upstream snapshot: `b8f61372d97c88b54b97227a5d1d60902726b8e4`; unchanged. Patches 0001–0026 remain unchanged.
+
+Implementation:
+- Preserved the existing Patch 0011 call to `ma_get_pcm_frame_range_size()` at the start of `ma_fader_process_pcm_frames()`, so the requested frame byte span is validated before processing or pointer movement.
+- Fixed signed negative-preroll advancement. When the processed preroll consumes the entire negative cursor magnitude, the cursor is set directly to zero. Otherwise only a strictly smaller magnitude is converted to `ma_int64` and added, making `INT64_MIN` safe.
+- Replaced the unsafe `frameCount + cursorInFrames` upper-bound expression with a checked remaining-capacity calculation. If cursor is at or beyond `UINT_MAX`, no further frames are processed; otherwise `UINT_MAX - cursor` is evaluated only after proving the cursor is smaller.
+- Clamped `startOffsetInFrames` symmetrically to `[-INT_MAX, +INT_MAX]` before negation into `cursorInFrames`.
+- Added `ma_engine_node_get_fade_start_offset_in_frames()` to derive past/future fade offsets using unsigned timestamp comparisons and subtraction, preserve `UINT64_MAX` as the immediate-start sentinel, and clamp to the signed range before conversion.
+- No public structure layout, API signature or ABI changes.
+
+Focused regression:
+- 27 unique sequential checks passed in both default and `MA_NO_STDINT`.
+- Coverage includes future/past fade-start offsets, the `UINT64_MAX) immediate sentinel, signed offset extremes, `INT64_MIN) preroll, exact negative-preroll completion to zero, cursor clamping at `UINT_MAX), cursor already beyond `UINT_MAX), and rejection of a PCM frame range larger than `MA_SIZE_MAX) while proving the cursor and output sentinels remain unchanged.
+- The test defines `MA_NO_DEVICE_IO` and `MA_NO_RESOURCE_MANAGER`; it validates the software Fader and Engine-node fade-time logic without physical audio devices or native backends.
+- Both variants use ASan, UBSan and float-cast-overflow. LeakSanitizer is disabled in line with the existing suite convention.
+
+Acceptance — GitHub Actions run #52520659850:
+- Run URL: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52520659850
+- Job: `162488989843`; tested head: `5d366db1af69b448d6abc47784286037aad2f26d`. Run and job concluded `success` on 2026-12-29.
+- Immutable upstream snapshot verification passed.
+- Ordered patch stack 0001–0027 applied. All four Patch 0027 hunks succeeded without fuzz:
+  - Hunk #1 at generated-header line 52994 (offset +1473).
+  - Hunk #2 at generated-header line 53116 (offset +1473).
+  - Hunk #3 at generated-header line 79219 (offset +2281).
+  - Hunk #4 at generated-header line 79274 (offset +2281).
+- The workflow's `find build -maxdepth 1 -type f -name '*.rej' -print` emitted no reject path. `build/miniaudio.h.orig` was the ordinary patch backup, not a reject. Fuzz-1 notices in the ordered stack belong to earlier patch 0010 hunks; none of Patch 0027's four hunks used fuzz.
+- Results: `FADER_CURSOR_OVERFLOW_RESULT=PASS checks=27` in default and `MA_NO_STDINT`.
+- Related regression results in this same run: Resource Manager stream-page 24 checks in both variants; decoder full-decode growth 26; Resource Manager decoded-buffer 26; Node Graph cache guards 37; Engine time conversion 39; Node Graph time overflow 24 (all in both variants).
+- Full smoke/header marker: `ALL PASSED`. C89, C11 and C++17 compile checks passed. MinGW cross-compilation of the library and extension passed (compile-only).
+- The existing non-fatal C89 `-Wlong-long` warning at `0x7FFFFFFFULL` in `ma_pcm_rb_pointer_distance()` remains separately tracked and is unrelated to Patch 0027.
+- Generated full-stack header SHA-256: `5ee34a1e58604cda27466cc3df802505b737978d59908c6aa50afb9eb0e83d7f`.
+- Patch 0027 is ACCEPTED for Ubuntu 24.04 x86_64/GCC full-header and focused software Fader/Engine-node validation only. No physical audio-device runtime, native Windows/macOS/Android/BSD/ARM runtime, or 32-bit runtime is claimed.
+- Patches 0021–0026 remain ACCEPTED within their documented boundaries. REPAIR-004 remains OPEN for native-platform and broader end-to-end validation; REPAIR-005 remains DEFERRED.
