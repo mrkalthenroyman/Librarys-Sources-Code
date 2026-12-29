@@ -1,13 +1,23 @@
 --- a/miniaudio.h
 +++ b/miniaudio.h
-@@ -51521,98 +51521,103 @@
+@@ -51521,107 +51521,112 @@
      return MA_SUCCESS;
  }
  
 -MA_API ma_result ma_fader_process_pcm_frames(ma_fader* pFader, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
 -{
+-    ma_uint64 sizeInBytes;
+-    ma_result result;
+-
 -    if (pFader == NULL) {
 -        return MA_INVALID_ARGS;
+-    }
+-
+-    if (frameCount > 0) {
+-        result = ma_get_pcm_frame_range_size(pFader->config.format, pFader->config.channels, frameCount, &sizeInBytes);
+-        if (result != MA_SUCCESS) {
+-            return result;
+-        }
 -    }
 -
 -    /* If the cursor is still negative we need to just copy the absolute number of those frames, but no more than frameCount. */
@@ -98,8 +108,18 @@
 -}
 +MA_API ma_result ma_fader_process_pcm_frames(ma_fader* pFader, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
 +{
++    ma_uint64 sizeInBytes;
++    ma_result result;
++
 +    if (pFader == NULL) {
 +        return MA_INVALID_ARGS;
++    }
++
++    if (frameCount > 0) {
++        result = ma_get_pcm_frame_range_size(pFader->config.format, pFader->config.channels, frameCount, &sizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
 +    }
 +
 +    /* If the cursor is still negative we need to just copy the absolute number of those frames, but no more than frameCount. */
