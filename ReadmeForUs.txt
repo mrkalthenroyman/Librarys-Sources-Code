@@ -17990,3 +17990,17 @@ PATCH 0027 REGRESSION AMENDMENT — EXACT CURSOR LIMITS AND FRAME-RANGE PREFLIGH
 - Added the exact negative-preroll completion case cursorInFrames=-3 with a 3-frame request; it must copy all 3 frames and set the cursor to 0. This checks the branch where absCursorInFrames equals the entire negative magnitude, separate from the INT64_MIN partial-preroll case.
 - Added test_fader_process_frame_range_size_guard(): with 2-channel f32 and frameCount = MA_SIZE_MAX / bytesPerFrame + 1, ma_fader_process_pcm_frames() must return MA_TOO_BIG before processing, leave cursorInFrames unchanged, and leave output sentinels untouched. This directly verifies that the pre-existing Patch 0011 ma_get_pcm_frame_range_size() guard was preserved in Patch 0027.
 - Current test blob: 2127b4bbe29b789b8f93fd378431578d4bca4f4b. This exact blob must be included in the final successful CI run before Patch 0027 acceptance.
+
+
+PATCH 0027 DIFF METADATA AND CURRENT VALIDATION RUN
+- After retaining the Patch 0011 PCM frame-range guard, the first Patch 0027 hunk grew by a net 14 lines. Later hunk new-start coordinates were rebased so the old/new ranges are sequential and non-overlapping:
+  Hunk #1: @@ -51521,108 +51521,122 @@
+  Hunk #2: @@ -51629,35 +51643,37 @@
+  Hunk #3: @@ -76922,6 +76938,31 @@
+  Hunk #4: @@ -76952,12 +76993,9 @@
+- Actual line counts were compared with all four unified-diff headers; every hunk count is internally consistent.
+- Latest patch blob: 7dc284a018151120f3d60e04b6b1c095a0c8f516.
+- Latest focused test blob: 2127b4bbe29b789b8f93fd378431578d4bca4f4b (27 sequential checks).
+- Exact test commit: 5d366db1af69b448d6abc47784286037aad2f26d.
+- Full-stack run #52520659850 was triggered for that exact code/test commit. It must be inspected for all four Patch 0027 hunk results, fuzz/reject status, both 27-check results, full build results and generated header SHA-256 before acceptance.
+- A later append-only journal commit changes ReadmeForUs.txt only. Its commit metadata lists ReadmeForUs.txt as the only modified file; it does not change the tested patch or test blobs.
