@@ -226,7 +226,7 @@
 +        ma_lpf2_process_pcm_frame_s16(&pLPF->pLPF2[ilpf2], pY, pY);
 +    }
 +}
-@@ -48488,57 +48488,69 @@ ma_lpf_process_pcm_frames
+@@ -48488,57 +48488,70 @@ ma_lpf_process_pcm_frames
 -MA_API ma_result ma_lpf_process_pcm_frames(ma_lpf* pLPF, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
 -{
 -    ma_result result;
@@ -289,6 +289,7 @@
 +    ma_result result;
 +    ma_uint64 iFrame;
 +    size_t frameRangeSizeInBytes;
++    ma_uint32 ilpf1;
 +    ma_uint32 ilpf2;
 +
 +    if (pLPF == NULL) {
@@ -431,7 +432,7 @@
 +
 +    return MA_SUCCESS;
 +}
-@@ -49293,75 +49293,87 @@ ma_hpf_process_pcm_frames
+@@ -49293,75 +49293,88 @@ ma_hpf_process_pcm_frames
 -MA_API ma_result ma_hpf_process_pcm_frames(ma_hpf* pHPF, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
 -{
 -    ma_result result;
@@ -512,6 +513,7 @@
 +    ma_result result;
 +    ma_uint64 iFrame;
 +    size_t frameRangeSizeInBytes;
++    ma_uint32 ihpf1;
 +    ma_uint32 ihpf2;
 +
 +    if (pHPF == NULL) {
@@ -594,7 +596,7 @@
 +
 +    return MA_SUCCESS;
 +}
-@@ -49795,59 +49795,71 @@ ma_bpf_process_pcm_frames
+@@ -49795,59 +49795,72 @@ ma_bpf_process_pcm_frames
 -MA_API ma_result ma_bpf_process_pcm_frames(ma_bpf* pBPF, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
 -{
 -    ma_result result;
@@ -659,6 +661,7 @@
 +    ma_result result;
 +    ma_uint64 iFrame;
 +    size_t frameRangeSizeInBytes;
++    ma_uint32 ibpf2;
 +
 +    if (pBPF == NULL) {
 +        return MA_INVALID_ARGS;
