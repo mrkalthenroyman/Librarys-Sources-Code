@@ -147,8 +147,17 @@
 +        For now we need to clamp frameCount so that the cursor never overflows 32-bits. This is required for
 +        the conversion to a float which we use for the linear interpolation. This might be changed later.
 +        */
-+        if (frameCount + pFader->cursorInFrames > UINT_MAX) {
-+            frameCount = UINT_MAX - pFader->cursorInFrames;
++        {
++            ma_uint64 maxFrameCount;
++
++            if (pFader->cursorInFrames >= (ma_int64)UINT_MAX) {
++                frameCount = 0;
++            } else {
++                maxFrameCount = (ma_uint64)((ma_int64)UINT_MAX - pFader->cursorInFrames);
++                if (frameCount > maxFrameCount) {
++                    frameCount = maxFrameCount;
++                }
++            }
 +        }
 +
 +        /* Optimized path if volumeBeg and volumeEnd are equal. */
