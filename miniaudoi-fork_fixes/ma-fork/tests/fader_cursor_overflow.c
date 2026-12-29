@@ -85,6 +85,15 @@ static int test_fader_process_cursor_upper_bound(void)
     CHECK(15, framesOut[0] != -10 && framesOut[1] != -10);
     CHECK(16, framesOut[2] == -10 && framesOut[3] == -10 && framesOut[4] == -10);
 
+    framesOut[0] = -15;
+    framesOut[1] = -15;
+    framesOut[2] = -15;
+    framesOut[3] = -15;
+    framesOut[4] = -15;
+    result = ma_fader_process_pcm_frames(&fader, framesOut, framesIn, 5);
+    CHECK(17, result == MA_SUCCESS && fader.cursorInFrames == (ma_int64)UINT_MAX);
+    CHECK(18, framesOut[0] == -15 && framesOut[1] == -15 && framesOut[2] == -15 && framesOut[3] == -15 && framesOut[4] == -15);
+
     fader.cursorInFrames = (ma_int64)UINT_MAX + 1;
     framesOut[0] = -20;
     framesOut[1] = -20;
@@ -93,8 +102,8 @@ static int test_fader_process_cursor_upper_bound(void)
     framesOut[4] = -20;
 
     result = ma_fader_process_pcm_frames(&fader, framesOut, framesIn, 5);
-    CHECK(17, result == MA_SUCCESS && fader.cursorInFrames == (ma_int64)UINT_MAX + 1);
-    CHECK(18, framesOut[0] == -20 && framesOut[1] == -20 && framesOut[2] == -20 && framesOut[3] == -20 && framesOut[4] == -20);
+    CHECK(19, result == MA_SUCCESS && fader.cursorInFrames == (ma_int64)UINT_MAX + 1);
+    CHECK(20, framesOut[0] == -20 && framesOut[1] == -20 && framesOut[2] == -20 && framesOut[3] == -20 && framesOut[4] == -20);
 
     return 0;
 }
@@ -109,12 +118,44 @@ static int test_fader_process_int64_min_preroll(void)
 
     config = ma_fader_config_init(ma_format_f32, 1, 48000);
     result = ma_fader_init(&config, &fader);
-    CHECK(19, result == MA_SUCCESS);
+    CHECK(21, result == MA_SUCCESS);
 
     fader.cursorInFrames = (ma_int64)INT64_MIN;
     result = ma_fader_process_pcm_frames(&fader, framesOut, framesIn, 3);
-    CHECK(20, result == MA_SUCCESS && fader.cursorInFrames == (ma_int64)INT64_MIN + 3);
-    CHECK(21, framesOut[0] == 1 && framesOut[1] == 2 && framesOut[2] == 3);
+    CHECK(22, result == MA_SUCCESS && fader.cursorInFrames == (ma_int64)INT64_MIN + 3);
+    CHECK(23, framesOut[0] == 1 && framesOut[1] == 2 && framesOut[2] == 3);
+
+    fader.cursorInFrames = -3;
+    framesOut[0] = -1;
+    framesOut[1] = -1;
+    framesOut[2] = -1;
+    result = ma_fader_process_pcm_frames(&fader, framesOut, framesIn, 3);
+    CHECK(24, result == MA_SUCCESS && fader.cursorInFrames == 0);
+    CHECK(25, framesOut[0] == 1 && framesOut[1] == 2 && framesOut[2] == 3);
+
+    return 0;
+}
+
+static int test_fader_process_frame_range_size_guard(void)
+{
+    ma_fader_config config;
+    ma_fader fader;
+    float framesIn[2] = {1, 1};
+    float framesOut[2] = {-10, -10};
+    ma_uint64 frameCount;
+    ma_uint64 bytesPerFrame;
+    ma_result result;
+
+    config = ma_fader_config_init(ma_format_f32, 2, 48000);
+    result = ma_fader_init(&config, &fader);
+    CHECK(26, result == MA_SUCCESS);
+
+    fader.cursorInFrames = 123;
+    bytesPerFrame = ma_get_bytes_per_frame(ma_format_f32, 2);
+    frameCount = (ma_uint64)MA_SIZE_MAX / bytesPerFrame + 1;
+
+    result = ma_fader_process_pcm_frames(&fader, framesOut, framesIn, frameCount);
+    CHECK(27, result == MA_TOO_BIG && fader.cursorInFrames == 123 && framesOut[0] == -10 && framesOut[1] == -10);
 
     return 0;
 }
@@ -130,6 +171,8 @@ int main(void)
     result = test_fader_process_cursor_upper_bound();
     if (result != 0) return result;
     result = test_fader_process_int64_min_preroll();
+    if (result != 0) return result;
+    result = test_fader_process_frame_range_size_guard();
     if (result != 0) return result;
 
     printf("FADER_CURSOR_OVERFLOW_RESULT=PASS checks=%u\n", (unsigned int)g_checkCount);
