@@ -6,6 +6,7 @@ replace the non-macro identifier size_t with zero, misclassifying a 64-bit
 size_t as 32-bit. The header must use MA_SIZEOF_PTR for this decision.
 */
 #include <stddef.h>
+#include <stdint.h> /* Include first so the forced SIZE_MAX override remains in effect. */
 
 #ifdef SIZE_MAX
     #undef SIZE_MAX
