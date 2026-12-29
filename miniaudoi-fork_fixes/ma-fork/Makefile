@@ -10,7 +10,7 @@ EXT     := src/ma_ext.c
 MA      := build/miniaudio.c
 TONES   := /tmp/rt/tone.wav
 
-.PHONY: header tones warnings win-compile smoke sanitize tsan ext-test ext-binaural ext-resampler ext-softdriver convert size-max-preprocessor pcm-rb-checked-bytes delay-bpf-size pcm-frame-range heap-layout-checked \
+.PHONY: header tones warnings win-compile smoke sanitize tsan ext-test ext-binaural ext-resampler ext-softdriver convert size-max-preprocessor pcm-rb-checked-bytes delay-bpf-size pcm-frame-range heap-layout-checked dsp-frame-range \
         ext-tsan binaural-tsan resampler-tsan softdriver-tsan rt-audit fuzz check check-tsan clean
 header:   ; tools/apply-patches.sh
 
@@ -33,6 +33,9 @@ pcm-frame-range: header  ## Checked PCM frame-to-byte ranges in copy/silence/poi
 heap-layout-checked: header  ## Checked DSP heap layouts, nested-size overflow and Pink Noise alignment
 	$(CC) -std=gnu99 -g -O1 $(SAN) $(INC) tests/heap_layout_checked.c -o build/heap_layout_checked $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/heap_layout_checked
 	$(CC) -std=gnu99 -g -O1 $(SAN) -DMA_MAX_CHANNELS=32 $(INC) tests/heap_layout_checked.c -o build/heap_layout_checked_max32 $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/heap_layout_checked_max32
+
+dsp-frame-range: header  ## Checked DSP filter, panner and fader PCM frame ranges
+	$(CC) -std=gnu99 -g -O1 $(SAN) $(INC) tests/dsp_frame_range.c -o build/dsp_frame_range $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/dsp_frame_range
 
 tones:    ; @test -f $(TONES) || (mkdir -p /tmp/rt && cd /tmp/rt && sox -n -r 44100 -c 2 -b 16 tone.wav synth 12 sine 440 sine 660 tremolo 5 && flac -s -f tone.wav -o tone.flac && lame --quiet tone.wav tone.mp3)
 
@@ -80,6 +83,6 @@ fuzz: header
 	$(CC) -std=gnu99 -g -O1 $(SANF) $(INC) tests/fuzz_decoders.c $(MA) -o build/fuzz $(LIBS)
 	@echo "usage: ASAN_OPTIONS=abort_on_error=1:detect_leaks=0 build/fuzz <file> <iterations> <mode 0=auto 1=wav 2=flac 3=mp3> <seed>"
 
-check: size-max-preprocessor pcm-rb-checked-bytes delay-bpf-size pcm-frame-range heap-layout-checked warnings sanitize convert ext-test ext-binaural ext-resampler ext-softdriver          ## everything that runs on a POSIX host
+check: size-max-preprocessor pcm-rb-checked-bytes delay-bpf-size pcm-frame-range heap-layout-checked dsp-frame-range warnings sanitize convert ext-test ext-binaural ext-resampler ext-softdriver          ## everything that runs on a POSIX host
 check-tsan: tsan ext-tsan binaural-tsan resampler-tsan softdriver-tsan
 clean:    ; rm -rf build
