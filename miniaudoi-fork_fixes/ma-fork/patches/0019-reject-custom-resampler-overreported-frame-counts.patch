@@ -1,0 +1,69 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -54330,16 +54330,50 @@
+-MA_API ma_result ma_resampler_process_pcm_frames(ma_resampler* pResampler, const void* pFramesIn, ma_uint64* pFrameCountIn, void* pFramesOut, ma_uint64* pFrameCountOut)
+-{
+-    if (pResampler == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pFrameCountOut == NULL && pFrameCountIn == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pResampler->pBackendVTable == NULL || pResampler->pBackendVTable->onProcess == NULL) {
+-        return MA_NOT_IMPLEMENTED;
+-    }
+-
+-    return pResampler->pBackendVTable->onProcess(pResampler->pBackendUserData, pResampler->pBackend, pFramesIn, pFrameCountIn, pFramesOut, pFrameCountOut);
+-}
++MA_API ma_result ma_resampler_process_pcm_frames(ma_resampler* pResampler, const void* pFramesIn, ma_uint64* pFrameCountIn, void* pFramesOut, ma_uint64* pFrameCountOut)
++{
++    if (pResampler == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pFrameCountOut == NULL && pFrameCountIn == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pResampler->pBackendVTable == NULL || pResampler->pBackendVTable->onProcess == NULL) {
++        return MA_NOT_IMPLEMENTED;
++    }
++
++    /*
++    A custom backend must report no more frames than the caller supplied. Keep the original
++    capacities because the backend is allowed to overwrite the count values with its result.
++    */
++    {
++        ma_uint64 requestedFrameCountIn = 0;
++        ma_uint64 requestedFrameCountOut = 0;
++
++        if (pFrameCountIn != NULL) {
++            requestedFrameCountIn = *pFrameCountIn;
++        }
++        if (pFrameCountOut != NULL) {
++            requestedFrameCountOut = *pFrameCountOut;
++        }
++
++        result = pResampler->pBackendVTable->onProcess(pResampler->pBackendUserData, pResampler->pBackend, pFramesIn, pFrameCountIn, pFramesOut, pFrameCountOut);
++
++        if ((pFrameCountIn != NULL && *pFrameCountIn > requestedFrameCountIn) ||
++            (pFrameCountOut != NULL && *pFrameCountOut > requestedFrameCountOut)) {
++            /*
++            Do not let an invalid backend count reach caller-side pointer offsets, cache sizes or
++            loop counters. Clear both counts because the pair no longer describes a valid result.
++            */
++            if (pFrameCountIn != NULL) {
++                *pFrameCountIn = 0;
++            }
++            if (pFrameCountOut != NULL) {
++                *pFrameCountOut = 0;
++            }
++
++            return MA_INVALID_DATA;
++        }
++
++        return result;
++    }
++}
