@@ -1,0 +1,694 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -55745,180 +55745,193 @@ ma_channel_map_apply_f32
+-static void ma_channel_map_apply_f32(float* pFramesOut, const ma_channel* pChannelMapOut, ma_uint32 channelsOut, const float* pFramesIn, const ma_channel* pChannelMapIn, ma_uint32 channelsIn, ma_uint64 frameCount, ma_channel_mix_mode mode, ma_mono_expansion_mode monoExpansionMode)
+-{
+-    ma_channel_conversion_path conversionPath = ma_channel_map_get_conversion_path(pChannelMapIn, channelsIn, pChannelMapOut, channelsOut, mode);
+-
+-    /* Optimized Path: Passthrough */
+-    if (conversionPath == ma_channel_conversion_path_passthrough) {
+-        ma_copy_pcm_frames(pFramesOut, pFramesIn, frameCount, ma_format_f32, channelsOut);
+-        return;
+-    }
+-
+-    /* Special Path: Mono Output. */
+-    if (conversionPath == ma_channel_conversion_path_mono_out) {
+-        ma_channel_map_apply_mono_out_f32(pFramesOut, pFramesIn, pChannelMapIn, channelsIn, frameCount);
+-        return;
+-    }
+-
+-    /* Special Path: Mono Input. */
+-    if (conversionPath == ma_channel_conversion_path_mono_in) {
+-        ma_channel_map_apply_mono_in_f32(pFramesOut, pChannelMapOut, channelsOut, pFramesIn, frameCount, monoExpansionMode);
+-        return;
+-    }
+-
+-    /* Getting here means we aren't running on an optimized conversion path. */
+-    if (channelsOut <= MA_MAX_CHANNELS) {
+-        ma_result result;
+-
+-        if (mode == ma_channel_mix_mode_simple) {
+-            ma_channel shuffleTable[MA_MAX_CHANNELS];
+-
+-            result = ma_channel_map_build_shuffle_table(pChannelMapIn, channelsIn, pChannelMapOut, channelsOut, shuffleTable);
+-            if (result != MA_SUCCESS) {
+-                return;
+-            }
+-
+-            result = ma_channel_map_apply_shuffle_table(pFramesOut, channelsOut, pFramesIn, channelsIn, frameCount, shuffleTable, ma_format_f32);
+-            if (result != MA_SUCCESS) {
+-                return;
+-            }
+-        } else {
+-            ma_uint32 iFrame;
+-            ma_uint32 iChannelOut;
+-            ma_uint32 iChannelIn;
+-            float weights[32][32];  /* Do not use MA_MAX_CHANNELS here! */
+-
+-            /*
+-            If we have a small enough number of channels, pre-compute the weights. Otherwise we'll just need to
+-            fall back to a slower path because otherwise we'll run out of stack space.
+-            */
+-            if (channelsIn <= ma_countof(weights) && channelsOut <= ma_countof(weights)) {
+-                /* Pre-compute weights. */
+-                for (iChannelOut = 0; iChannelOut < channelsOut; iChannelOut += 1) {
+-                    ma_channel channelOut = ma_channel_map_get_channel(pChannelMapOut, channelsOut, iChannelOut);
+-                    for (iChannelIn = 0; iChannelIn < channelsIn; iChannelIn += 1) {
+-                        ma_channel channelIn = ma_channel_map_get_channel(pChannelMapIn, channelsIn, iChannelIn);
+-                        weights[iChannelOut][iChannelIn] = ma_calculate_channel_position_rectangular_weight(channelOut, channelIn);
+-                    }
+-                }
+-
+-                iFrame = 0;
+-
+-                /* Experiment: Try an optimized unroll for some specific cases to see how it improves performance. RESULT: Good gains. */
+-                if (channelsOut == 8) {
+-                    /* Experiment 2: Expand the inner loop to see what kind of different it makes. RESULT: Small, but worthwhile gain. */
+-                    if (channelsIn == 2) {
+-                        for (; iFrame < frameCount; iFrame += 1) {
+-                            float accumulation[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+-
+-                            accumulation[0] += pFramesIn[iFrame*2 + 0] * weights[0][0];
+-                            accumulation[1] += pFramesIn[iFrame*2 + 0] * weights[1][0];
+-                            accumulation[2] += pFramesIn[iFrame*2 + 0] * weights[2][0];
+-                            accumulation[3] += pFramesIn[iFrame*2 + 0] * weights[3][0];
+-                            accumulation[4] += pFramesIn[iFrame*2 + 0] * weights[4][0];
+-                            accumulation[5] += pFramesIn[iFrame*2 + 0] * weights[5][0];
+-                            accumulation[6] += pFramesIn[iFrame*2 + 0] * weights[6][0];
+-                            accumulation[7] += pFramesIn[iFrame*2 + 0] * weights[7][0];
+-
+-                            accumulation[0] += pFramesIn[iFrame*2 + 1] * weights[0][1];
+-                            accumulation[1] += pFramesIn[iFrame*2 + 1] * weights[1][1];
+-                            accumulation[2] += pFramesIn[iFrame*2 + 1] * weights[2][1];
+-                            accumulation[3] += pFramesIn[iFrame*2 + 1] * weights[3][1];
+-                            accumulation[4] += pFramesIn[iFrame*2 + 1] * weights[4][1];
+-                            accumulation[5] += pFramesIn[iFrame*2 + 1] * weights[5][1];
+-                            accumulation[6] += pFramesIn[iFrame*2 + 1] * weights[6][1];
+-                            accumulation[7] += pFramesIn[iFrame*2 + 1] * weights[7][1];
+-
+-                            pFramesOut[iFrame*8 + 0] = accumulation[0];
+-                            pFramesOut[iFrame*8 + 1] = accumulation[1];
+-                            pFramesOut[iFrame*8 + 2] = accumulation[2];
+-                            pFramesOut[iFrame*8 + 3] = accumulation[3];
+-                            pFramesOut[iFrame*8 + 4] = accumulation[4];
+-                            pFramesOut[iFrame*8 + 5] = accumulation[5];
+-                            pFramesOut[iFrame*8 + 6] = accumulation[6];
+-                            pFramesOut[iFrame*8 + 7] = accumulation[7];
+-                        }
+-                    } else {
+-                        /* When outputting to 8 channels, we can do everything in groups of two 4x SIMD operations. */
+-                        for (; iFrame < frameCount; iFrame += 1) {
+-                            float accumulation[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+-
+-                            for (iChannelIn = 0; iChannelIn < channelsIn; iChannelIn += 1) {
+-                                accumulation[0] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[0][iChannelIn];
+-                                accumulation[1] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[1][iChannelIn];
+-                                accumulation[2] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[2][iChannelIn];
+-                                accumulation[3] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[3][iChannelIn];
+-                                accumulation[4] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[4][iChannelIn];
+-                                accumulation[5] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[5][iChannelIn];
+-                                accumulation[6] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[6][iChannelIn];
+-                                accumulation[7] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[7][iChannelIn];
+-                            }
+-
+-                            pFramesOut[iFrame*8 + 0] = accumulation[0];
+-                            pFramesOut[iFrame*8 + 1] = accumulation[1];
+-                            pFramesOut[iFrame*8 + 2] = accumulation[2];
+-                            pFramesOut[iFrame*8 + 3] = accumulation[3];
+-                            pFramesOut[iFrame*8 + 4] = accumulation[4];
+-                            pFramesOut[iFrame*8 + 5] = accumulation[5];
+-                            pFramesOut[iFrame*8 + 6] = accumulation[6];
+-                            pFramesOut[iFrame*8 + 7] = accumulation[7];
+-                        }
+-                    }
+-                } else if (channelsOut == 6) {
+-                    /*
+-                    When outputting to 6 channels we unfortunately don't have a nice multiple of 4 to do 4x SIMD operations. Instead we'll
+-                    expand our weights and do two frames at a time.
+-                    */
+-                    for (; iFrame < frameCount; iFrame += 1) {
+-                        float accumulation[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+-
+-                        for (iChannelIn = 0; iChannelIn < channelsIn; iChannelIn += 1) {
+-                            accumulation[0] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[0][iChannelIn];
+-                            accumulation[1] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[1][iChannelIn];
+-                            accumulation[2] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[2][iChannelIn];
+-                            accumulation[3] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[3][iChannelIn];
+-                            accumulation[4] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[4][iChannelIn];
+-                            accumulation[5] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[5][iChannelIn];
+-                        }
+-
+-                        pFramesOut[iFrame*6 + 0] = accumulation[0];
+-                        pFramesOut[iFrame*6 + 1] = accumulation[1];
+-                        pFramesOut[iFrame*6 + 2] = accumulation[2];
+-                        pFramesOut[iFrame*6 + 3] = accumulation[3];
+-                        pFramesOut[iFrame*6 + 4] = accumulation[4];
+-                        pFramesOut[iFrame*6 + 5] = accumulation[5];
+-                    }
+-                }
+-
+-                /* Leftover frames. */
+-                for (; iFrame < frameCount; iFrame += 1) {
+-                    for (iChannelOut = 0; iChannelOut < channelsOut; iChannelOut += 1) {
+-                        float accumulation = 0;
+-
+-                        for (iChannelIn = 0; iChannelIn < channelsIn; iChannelIn += 1) {
+-                            accumulation += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[iChannelOut][iChannelIn];
+-                        }
+-
+-                        pFramesOut[iFrame*channelsOut + iChannelOut] = accumulation;
+-                    }
+-                }
+-            } else {
+-                /* Cannot pre-compute weights because not enough room in stack-allocated buffer. */
+-                for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
+-                    for (iChannelOut = 0; iChannelOut < channelsOut; iChannelOut += 1) {
+-                        float accumulation = 0;
+-                        ma_channel channelOut = ma_channel_map_get_channel(pChannelMapOut, channelsOut, iChannelOut);
+-
+-                        for (iChannelIn = 0; iChannelIn < channelsIn; iChannelIn += 1) {
+-                            ma_channel channelIn = ma_channel_map_get_channel(pChannelMapIn, channelsIn, iChannelIn);
+-                            accumulation += pFramesIn[iFrame*channelsIn + iChannelIn] * ma_calculate_channel_position_rectangular_weight(channelOut, channelIn);
+-                        }
+-
+-                        pFramesOut[iFrame*channelsOut + iChannelOut] = accumulation;
+-                    }
+-                }
+-            }
+-        }
+-    } else {
+-        /* Fall back to silence. If you hit this, what are you doing with so many channels?! */
+-        ma_silence_pcm_frames(pFramesOut, frameCount, ma_format_f32, channelsOut);
+-    }
+-}
++static void ma_channel_map_apply_f32(float* pFramesOut, const ma_channel* pChannelMapOut, ma_uint32 channelsOut, const float* pFramesIn, const ma_channel* pChannelMapIn, ma_uint32 channelsIn, ma_uint64 frameCount, ma_channel_mix_mode mode, ma_mono_expansion_mode monoExpansionMode)
++{
++    size_t inputRangeSizeInBytes;
++    size_t outputRangeSizeInBytes;
++    ma_channel_conversion_path conversionPath;
++
++    if (frameCount == 0) {
++        return;
++    }
++
++    if (ma_get_pcm_frame_range_size(ma_format_f32, channelsIn, frameCount, &inputRangeSizeInBytes) != MA_SUCCESS ||
++        ma_get_pcm_frame_range_size(ma_format_f32, channelsOut, frameCount, &outputRangeSizeInBytes) != MA_SUCCESS) {
++        return;
++    }
++
++    conversionPath = ma_channel_map_get_conversion_path(pChannelMapIn, channelsIn, pChannelMapOut, channelsOut, mode);
++
++    /* Optimized Path: Passthrough */
++    if (conversionPath == ma_channel_conversion_path_passthrough) {
++        ma_copy_pcm_frames(pFramesOut, pFramesIn, frameCount, ma_format_f32, channelsOut);
++        return;
++    }
++
++    /* Special Path: Mono Output. */
++    if (conversionPath == ma_channel_conversion_path_mono_out) {
++        ma_channel_map_apply_mono_out_f32(pFramesOut, pFramesIn, pChannelMapIn, channelsIn, frameCount);
++        return;
++    }
++
++    /* Special Path: Mono Input. */
++    if (conversionPath == ma_channel_conversion_path_mono_in) {
++        ma_channel_map_apply_mono_in_f32(pFramesOut, pChannelMapOut, channelsOut, pFramesIn, frameCount, monoExpansionMode);
++        return;
++    }
++
++    /* Getting here means we aren't running on an optimized conversion path. */
++    if (channelsOut <= MA_MAX_CHANNELS) {
++        ma_result result;
++
++        if (mode == ma_channel_mix_mode_simple) {
++            ma_channel shuffleTable[MA_MAX_CHANNELS];
++
++            result = ma_channel_map_build_shuffle_table(pChannelMapIn, channelsIn, pChannelMapOut, channelsOut, shuffleTable);
++            if (result != MA_SUCCESS) {
++                return;
++            }
++
++            result = ma_channel_map_apply_shuffle_table(pFramesOut, channelsOut, pFramesIn, channelsIn, frameCount, shuffleTable, ma_format_f32);
++            if (result != MA_SUCCESS) {
++                return;
++            }
++        } else {
++            ma_uint64 iFrame;
++            ma_uint32 iChannelOut;
++            ma_uint32 iChannelIn;
++            float weights[32][32];  /* Do not use MA_MAX_CHANNELS here! */
++
++            /*
++            If we have a small enough number of channels, pre-compute the weights. Otherwise we'll just need to
++            fall back to a slower path because otherwise we'll run out of stack space.
++            */
++            if (channelsIn <= ma_countof(weights) && channelsOut <= ma_countof(weights)) {
++                /* Pre-compute weights. */
++                for (iChannelOut = 0; iChannelOut < channelsOut; iChannelOut += 1) {
++                    ma_channel channelOut = ma_channel_map_get_channel(pChannelMapOut, channelsOut, iChannelOut);
++                    for (iChannelIn = 0; iChannelIn < channelsIn; iChannelIn += 1) {
++                        ma_channel channelIn = ma_channel_map_get_channel(pChannelMapIn, channelsIn, iChannelIn);
++                        weights[iChannelOut][iChannelIn] = ma_calculate_channel_position_rectangular_weight(channelOut, channelIn);
++                    }
++                }
++
++                iFrame = 0;
++
++                /* Experiment: Try an optimized unroll for some specific cases to see how it improves performance. RESULT: Good gains. */
++                if (channelsOut == 8) {
++                    /* Experiment 2: Expand the inner loop to see what kind of different it makes. RESULT: Small, but worthwhile gain. */
++                    if (channelsIn == 2) {
++                        for (; iFrame < frameCount; iFrame += 1) {
++                            float accumulation[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
++
++                            accumulation[0] += pFramesIn[iFrame*2 + 0] * weights[0][0];
++                            accumulation[1] += pFramesIn[iFrame*2 + 0] * weights[1][0];
++                            accumulation[2] += pFramesIn[iFrame*2 + 0] * weights[2][0];
++                            accumulation[3] += pFramesIn[iFrame*2 + 0] * weights[3][0];
++                            accumulation[4] += pFramesIn[iFrame*2 + 0] * weights[4][0];
++                            accumulation[5] += pFramesIn[iFrame*2 + 0] * weights[5][0];
++                            accumulation[6] += pFramesIn[iFrame*2 + 0] * weights[6][0];
++                            accumulation[7] += pFramesIn[iFrame*2 + 0] * weights[7][0];
++
++                            accumulation[0] += pFramesIn[iFrame*2 + 1] * weights[0][1];
++                            accumulation[1] += pFramesIn[iFrame*2 + 1] * weights[1][1];
++                            accumulation[2] += pFramesIn[iFrame*2 + 1] * weights[2][1];
++                            accumulation[3] += pFramesIn[iFrame*2 + 1] * weights[3][1];
++                            accumulation[4] += pFramesIn[iFrame*2 + 1] * weights[4][1];
++                            accumulation[5] += pFramesIn[iFrame*2 + 1] * weights[5][1];
++                            accumulation[6] += pFramesIn[iFrame*2 + 1] * weights[6][1];
++                            accumulation[7] += pFramesIn[iFrame*2 + 1] * weights[7][1];
++
++                            pFramesOut[iFrame*8 + 0] = accumulation[0];
++                            pFramesOut[iFrame*8 + 1] = accumulation[1];
++                            pFramesOut[iFrame*8 + 2] = accumulation[2];
++                            pFramesOut[iFrame*8 + 3] = accumulation[3];
++                            pFramesOut[iFrame*8 + 4] = accumulation[4];
++                            pFramesOut[iFrame*8 + 5] = accumulation[5];
++                            pFramesOut[iFrame*8 + 6] = accumulation[6];
++                            pFramesOut[iFrame*8 + 7] = accumulation[7];
++                        }
++                    } else {
++                        /* When outputting to 8 channels, we can do everything in groups of two 4x SIMD operations. */
++                        for (; iFrame < frameCount; iFrame += 1) {
++                            float accumulation[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
++
++                            for (iChannelIn = 0; iChannelIn < channelsIn; iChannelIn += 1) {
++                                accumulation[0] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[0][iChannelIn];
++                                accumulation[1] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[1][iChannelIn];
++                                accumulation[2] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[2][iChannelIn];
++                                accumulation[3] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[3][iChannelIn];
++                                accumulation[4] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[4][iChannelIn];
++                                accumulation[5] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[5][iChannelIn];
++                                accumulation[6] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[6][iChannelIn];
++                                accumulation[7] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[7][iChannelIn];
++                            }
++
++                            pFramesOut[iFrame*8 + 0] = accumulation[0];
++                            pFramesOut[iFrame*8 + 1] = accumulation[1];
++                            pFramesOut[iFrame*8 + 2] = accumulation[2];
++                            pFramesOut[iFrame*8 + 3] = accumulation[3];
++                            pFramesOut[iFrame*8 + 4] = accumulation[4];
++                            pFramesOut[iFrame*8 + 5] = accumulation[5];
++                            pFramesOut[iFrame*8 + 6] = accumulation[6];
++                            pFramesOut[iFrame*8 + 7] = accumulation[7];
++                        }
++                    }
++                } else if (channelsOut == 6) {
++                    /*
++                    When outputting to 6 channels we unfortunately don't have a nice multiple of 4 to do 4x SIMD operations. Instead we'll
++                    expand our weights and do two frames at a time.
++                    */
++                    for (; iFrame < frameCount; iFrame += 1) {
++                        float accumulation[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
++
++                        for (iChannelIn = 0; iChannelIn < channelsIn; iChannelIn += 1) {
++                            accumulation[0] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[0][iChannelIn];
++                            accumulation[1] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[1][iChannelIn];
++                            accumulation[2] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[2][iChannelIn];
++                            accumulation[3] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[3][iChannelIn];
++                            accumulation[4] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[4][iChannelIn];
++                            accumulation[5] += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[5][iChannelIn];
++                        }
++
++                        pFramesOut[iFrame*6 + 0] = accumulation[0];
++                        pFramesOut[iFrame*6 + 1] = accumulation[1];
++                        pFramesOut[iFrame*6 + 2] = accumulation[2];
++                        pFramesOut[iFrame*6 + 3] = accumulation[3];
++                        pFramesOut[iFrame*6 + 4] = accumulation[4];
++                        pFramesOut[iFrame*6 + 5] = accumulation[5];
++                    }
++                }
++
++                /* Leftover frames. */
++                for (; iFrame < frameCount; iFrame += 1) {
++                    for (iChannelOut = 0; iChannelOut < channelsOut; iChannelOut += 1) {
++                        float accumulation = 0;
++
++                        for (iChannelIn = 0; iChannelIn < channelsIn; iChannelIn += 1) {
++                            accumulation += pFramesIn[iFrame*channelsIn + iChannelIn] * weights[iChannelOut][iChannelIn];
++                        }
++
++                        pFramesOut[iFrame*channelsOut + iChannelOut] = accumulation;
++                    }
++                }
++            } else {
++                /* Cannot pre-compute weights because not enough room in stack-allocated buffer. */
++                for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
++                    for (iChannelOut = 0; iChannelOut < channelsOut; iChannelOut += 1) {
++                        float accumulation = 0;
++                        ma_channel channelOut = ma_channel_map_get_channel(pChannelMapOut, channelsOut, iChannelOut);
++
++                        for (iChannelIn = 0; iChannelIn < channelsIn; iChannelIn += 1) {
++                            ma_channel channelIn = ma_channel_map_get_channel(pChannelMapIn, channelsIn, iChannelIn);
++                            accumulation += pFramesIn[iFrame*channelsIn + iChannelIn] * ma_calculate_channel_position_rectangular_weight(channelOut, channelIn);
++                        }
++
++                        pFramesOut[iFrame*channelsOut + iChannelOut] = accumulation;
++                    }
++                }
++            }
++        }
++    } else {
++        /* Fall back to silence. If you hit this, what are you doing with so many channels?! */
++        ma_silence_pcm_frames(pFramesOut, frameCount, ma_format_f32, channelsOut);
++    }
++}
+@@ -56297,9 +56297,17 @@ ma_channel_converter_process_pcm_frames__passthrough
+-static ma_result ma_channel_converter_process_pcm_frames__passthrough(ma_channel_converter* pConverter, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
+-{
+-    MA_ASSERT(pConverter != NULL);
+-    MA_ASSERT(pFramesOut != NULL);
+-    MA_ASSERT(pFramesIn  != NULL);
+-
+-    ma_copy_memory_64(pFramesOut, pFramesIn, frameCount * ma_get_bytes_per_frame(pConverter->format, pConverter->channelsOut));
+-    return MA_SUCCESS;
+-}
++static ma_result ma_channel_converter_process_pcm_frames__passthrough(ma_channel_converter* pConverter, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
++{
++    size_t frameRangeSizeInBytes;
++    ma_result result;
++
++    MA_ASSERT(pConverter != NULL);
++    MA_ASSERT(pFramesOut != NULL);
++    MA_ASSERT(pFramesIn  != NULL);
++
++    result = ma_get_pcm_frame_range_size(pConverter->format, pConverter->channelsOut, frameCount, &frameRangeSizeInBytes);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    ma_copy_memory_64(pFramesOut, pFramesIn, frameRangeSizeInBytes);
++    return MA_SUCCESS;
++}
+@@ -56510,105 +56510,112 @@ ma_channel_converter_process_pcm_frames__weights
+-static ma_result ma_channel_converter_process_pcm_frames__weights(ma_channel_converter* pConverter, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
+-{
+-    ma_uint32 iFrame;
+-    ma_uint32 iChannelIn;
+-    ma_uint32 iChannelOut;
+-
+-    MA_ASSERT(pConverter != NULL);
+-    MA_ASSERT(pFramesOut != NULL);
+-    MA_ASSERT(pFramesIn  != NULL);
+-
+-    /* This is the more complicated case. Each of the output channels is accumulated with 0 or more input channels. */
+-
+-    /* Clear. */
+-    ma_zero_memory_64(pFramesOut, frameCount * ma_get_bytes_per_frame(pConverter->format, pConverter->channelsOut));
+-
+-    /* Accumulate. */
+-    switch (pConverter->format)
+-    {
+-        case ma_format_u8:
+-        {
+-            /* */ ma_uint8* pFramesOutU8 = (      ma_uint8*)pFramesOut;
+-            const ma_uint8* pFramesInU8  = (const ma_uint8*)pFramesIn;
+-
+-            for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
+-                for (iChannelIn = 0; iChannelIn < pConverter->channelsIn; ++iChannelIn) {
+-                    for (iChannelOut = 0; iChannelOut < pConverter->channelsOut; ++iChannelOut) {
+-                        ma_int16 u8_O = ma_pcm_sample_u8_to_s16_no_scale(pFramesOutU8[iFrame*pConverter->channelsOut + iChannelOut]);
+-                        ma_int16 u8_I = ma_pcm_sample_u8_to_s16_no_scale(pFramesInU8 [iFrame*pConverter->channelsIn  + iChannelIn ]);
+-                        ma_int32 s    = (ma_int32)ma_clamp(u8_O + ((u8_I * pConverter->weights.s16[iChannelIn][iChannelOut]) >> MA_CHANNEL_CONVERTER_FIXED_POINT_SHIFT), -128, 127);
+-                        pFramesOutU8[iFrame*pConverter->channelsOut + iChannelOut] = ma_clip_u8((ma_int16)s);
+-                    }
+-                }
+-            }
+-        } break;
+-
+-        case ma_format_s16:
+-        {
+-            /* */ ma_int16* pFramesOutS16 = (      ma_int16*)pFramesOut;
+-            const ma_int16* pFramesInS16  = (const ma_int16*)pFramesIn;
+-
+-            for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
+-                for (iChannelIn = 0; iChannelIn < pConverter->channelsIn; ++iChannelIn) {
+-                    for (iChannelOut = 0; iChannelOut < pConverter->channelsOut; ++iChannelOut) {
+-                        ma_int32 s = pFramesOutS16[iFrame*pConverter->channelsOut + iChannelOut];
+-                        s += (pFramesInS16[iFrame*pConverter->channelsIn + iChannelIn] * pConverter->weights.s16[iChannelIn][iChannelOut]) >> MA_CHANNEL_CONVERTER_FIXED_POINT_SHIFT;
+-
+-                        pFramesOutS16[iFrame*pConverter->channelsOut + iChannelOut] = (ma_int16)ma_clamp(s, -32768, 32767);
+-                    }
+-                }
+-            }
+-        } break;
+-
+-        case ma_format_s24:
+-        {
+-            /* */ ma_uint8* pFramesOutS24 = (      ma_uint8*)pFramesOut;
+-            const ma_uint8* pFramesInS24  = (const ma_uint8*)pFramesIn;
+-
+-            for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
+-                for (iChannelIn = 0; iChannelIn < pConverter->channelsIn; ++iChannelIn) {
+-                    for (iChannelOut = 0; iChannelOut < pConverter->channelsOut; ++iChannelOut) {
+-                        ma_int64 s24_O = ma_pcm_sample_s24_to_s32_no_scale(&pFramesOutS24[(iFrame*pConverter->channelsOut + iChannelOut)*3]);
+-                        ma_int64 s24_I = ma_pcm_sample_s24_to_s32_no_scale(&pFramesInS24 [(iFrame*pConverter->channelsIn  + iChannelIn )*3]);
+-                        ma_int64 s24   = (ma_int32)ma_clamp(s24_O + ((s24_I * pConverter->weights.s16[iChannelIn][iChannelOut]) >> MA_CHANNEL_CONVERTER_FIXED_POINT_SHIFT), -8388608, 8388607);
+-                        ma_pcm_sample_s32_to_s24_no_scale(s24, &pFramesOutS24[(iFrame*pConverter->channelsOut + iChannelOut)*3]);
+-                    }
+-                }
+-            }
+-        } break;
+-
+-        case ma_format_s32:
+-        {
+-            /* */ ma_int32* pFramesOutS32 = (      ma_int32*)pFramesOut;
+-            const ma_int32* pFramesInS32  = (const ma_int32*)pFramesIn;
+-
+-            for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
+-                for (iChannelIn = 0; iChannelIn < pConverter->channelsIn; ++iChannelIn) {
+-                    for (iChannelOut = 0; iChannelOut < pConverter->channelsOut; ++iChannelOut) {
+-                        ma_int64 s = pFramesOutS32[iFrame*pConverter->channelsOut + iChannelOut];
+-                        s += ((ma_int64)pFramesInS32[iFrame*pConverter->channelsIn + iChannelIn] * pConverter->weights.s16[iChannelIn][iChannelOut]) >> MA_CHANNEL_CONVERTER_FIXED_POINT_SHIFT;
+-
+-                        pFramesOutS32[iFrame*pConverter->channelsOut + iChannelOut] = ma_clip_s32(s);
+-                    }
+-                }
+-            }
+-        } break;
+-
+-        case ma_format_f32:
+-        {
+-            /* */ float* pFramesOutF32 = (      float*)pFramesOut;
+-            const float* pFramesInF32  = (const float*)pFramesIn;
+-
+-            for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
+-                for (iChannelIn = 0; iChannelIn < pConverter->channelsIn; ++iChannelIn) {
+-                    for (iChannelOut = 0; iChannelOut < pConverter->channelsOut; ++iChannelOut) {
+-                        pFramesOutF32[iFrame*pConverter->channelsOut + iChannelOut] += pFramesInF32[iFrame*pConverter->channelsIn + iChannelIn] * pConverter->weights.f32[iChannelIn][iChannelOut];
+-                    }
+-                }
+-            }
+-        } break;
+-
+-        default: return MA_INVALID_OPERATION;   /* Unknown format. */
+-    }
+-
+-    return MA_SUCCESS;
+-}
++static ma_result ma_channel_converter_process_pcm_frames__weights(ma_channel_converter* pConverter, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
++{
++    ma_uint64 iFrame;
++    ma_uint32 iChannelIn;
++    ma_uint32 iChannelOut;
++
++    MA_ASSERT(pConverter != NULL);
++    MA_ASSERT(pFramesOut != NULL);
++    MA_ASSERT(pFramesIn  != NULL);
++
++    /* This is the more complicated case. Each of the output channels is accumulated with 0 or more input channels. */
++
++    /* Clear. */
++    {
++        size_t frameRangeSizeInBytes;
++        ma_result result = ma_get_pcm_frame_range_size(pConverter->format, pConverter->channelsOut, frameCount, &frameRangeSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++        ma_zero_memory_64(pFramesOut, frameRangeSizeInBytes);
++    }
++
++    /* Accumulate. */
++    switch (pConverter->format)
++    {
++        case ma_format_u8:
++        {
++            /* */ ma_uint8* pFramesOutU8 = (      ma_uint8*)pFramesOut;
++            const ma_uint8* pFramesInU8  = (const ma_uint8*)pFramesIn;
++
++            for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
++                for (iChannelIn = 0; iChannelIn < pConverter->channelsIn; ++iChannelIn) {
++                    for (iChannelOut = 0; iChannelOut < pConverter->channelsOut; ++iChannelOut) {
++                        ma_int16 u8_O = ma_pcm_sample_u8_to_s16_no_scale(pFramesOutU8[iFrame*pConverter->channelsOut + iChannelOut]);
++                        ma_int16 u8_I = ma_pcm_sample_u8_to_s16_no_scale(pFramesInU8 [iFrame*pConverter->channelsIn  + iChannelIn ]);
++                        ma_int32 s    = (ma_int32)ma_clamp(u8_O + ((u8_I * pConverter->weights.s16[iChannelIn][iChannelOut]) >> MA_CHANNEL_CONVERTER_FIXED_POINT_SHIFT), -128, 127);
++                        pFramesOutU8[iFrame*pConverter->channelsOut + iChannelOut] = ma_clip_u8((ma_int16)s);
++                    }
++                }
++            }
++        } break;
++
++        case ma_format_s16:
++        {
++            /* */ ma_int16* pFramesOutS16 = (      ma_int16*)pFramesOut;
++            const ma_int16* pFramesInS16  = (const ma_int16*)pFramesIn;
++
++            for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
++                for (iChannelIn = 0; iChannelIn < pConverter->channelsIn; ++iChannelIn) {
++                    for (iChannelOut = 0; iChannelOut < pConverter->channelsOut; ++iChannelOut) {
++                        ma_int32 s = pFramesOutS16[iFrame*pConverter->channelsOut + iChannelOut];
++                        s += (pFramesInS16[iFrame*pConverter->channelsIn + iChannelIn] * pConverter->weights.s16[iChannelIn][iChannelOut]) >> MA_CHANNEL_CONVERTER_FIXED_POINT_SHIFT;
++
++                        pFramesOutS16[iFrame*pConverter->channelsOut + iChannelOut] = (ma_int16)ma_clamp(s, -32768, 32767);
++                    }
++                }
++            }
++        } break;
++
++        case ma_format_s24:
++        {
++            /* */ ma_uint8* pFramesOutS24 = (      ma_uint8*)pFramesOut;
++            const ma_uint8* pFramesInS24  = (const ma_uint8*)pFramesIn;
++
++            for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
++                for (iChannelIn = 0; iChannelIn < pConverter->channelsIn; ++iChannelIn) {
++                    for (iChannelOut = 0; iChannelOut < pConverter->channelsOut; ++iChannelOut) {
++                        ma_int64 s24_O = ma_pcm_sample_s24_to_s32_no_scale(&pFramesOutS24[(iFrame*pConverter->channelsOut + iChannelOut)*3]);
++                        ma_int64 s24_I = ma_pcm_sample_s24_to_s32_no_scale(&pFramesInS24 [(iFrame*pConverter->channelsIn  + iChannelIn )*3]);
++                        ma_int64 s24   = (ma_int32)ma_clamp(s24_O + ((s24_I * pConverter->weights.s16[iChannelIn][iChannelOut]) >> MA_CHANNEL_CONVERTER_FIXED_POINT_SHIFT), -8388608, 8388607);
++                        ma_pcm_sample_s32_to_s24_no_scale(s24, &pFramesOutS24[(iFrame*pConverter->channelsOut + iChannelOut)*3]);
++                    }
++                }
++            }
++        } break;
++
++        case ma_format_s32:
++        {
++            /* */ ma_int32* pFramesOutS32 = (      ma_int32*)pFramesOut;
++            const ma_int32* pFramesInS32  = (const ma_int32*)pFramesIn;
++
++            for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
++                for (iChannelIn = 0; iChannelIn < pConverter->channelsIn; ++iChannelIn) {
++                    for (iChannelOut = 0; iChannelOut < pConverter->channelsOut; ++iChannelOut) {
++                        ma_int64 s = pFramesOutS32[iFrame*pConverter->channelsOut + iChannelOut];
++                        s += ((ma_int64)pFramesInS32[iFrame*pConverter->channelsIn + iChannelIn] * pConverter->weights.s16[iChannelIn][iChannelOut]) >> MA_CHANNEL_CONVERTER_FIXED_POINT_SHIFT;
++
++                        pFramesOutS32[iFrame*pConverter->channelsOut + iChannelOut] = ma_clip_s32(s);
++                    }
++                }
++            }
++        } break;
++
++        case ma_format_f32:
++        {
++            /* */ float* pFramesOutF32 = (      float*)pFramesOut;
++            const float* pFramesInF32  = (const float*)pFramesIn;
++
++            for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
++                for (iChannelIn = 0; iChannelIn < pConverter->channelsIn; ++iChannelIn) {
++                    for (iChannelOut = 0; iChannelOut < pConverter->channelsOut; ++iChannelOut) {
++                        pFramesOutF32[iFrame*pConverter->channelsOut + iChannelOut] += pFramesInF32[iFrame*pConverter->channelsIn + iChannelIn] * pConverter->weights.f32[iChannelIn][iChannelOut];
++                    }
++                }
++            }
++        } break;
++
++        default: return MA_INVALID_OPERATION;   /* Unknown format. */
++    }
++
++    return MA_SUCCESS;
++}
+@@ -56616,28 +56616,44 @@ ma_channel_converter_process_pcm_frames
+-MA_API ma_result ma_channel_converter_process_pcm_frames(ma_channel_converter* pConverter, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
+-{
+-    if (pConverter == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pFramesOut == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pFramesIn == NULL) {
+-        ma_zero_memory_64(pFramesOut, frameCount * ma_get_bytes_per_frame(pConverter->format, pConverter->channelsOut));
+-        return MA_SUCCESS;
+-    }
+-
+-    switch (pConverter->conversionPath)
+-    {
+-        case ma_channel_conversion_path_passthrough: return ma_channel_converter_process_pcm_frames__passthrough(pConverter, pFramesOut, pFramesIn, frameCount);
+-        case ma_channel_conversion_path_mono_out:    return ma_channel_converter_process_pcm_frames__mono_out(pConverter, pFramesOut, pFramesIn, frameCount);
+-        case ma_channel_conversion_path_mono_in:     return ma_channel_converter_process_pcm_frames__mono_in(pConverter, pFramesOut, pFramesIn, frameCount);
+-        case ma_channel_conversion_path_shuffle:     return ma_channel_converter_process_pcm_frames__shuffle(pConverter, pFramesOut, pFramesIn, frameCount);
+-        case ma_channel_conversion_path_weights:
+-        default:
+-        {
+-            return ma_channel_converter_process_pcm_frames__weights(pConverter, pFramesOut, pFramesIn, frameCount);
+-        }
+-    }
+-}
++MA_API ma_result ma_channel_converter_process_pcm_frames(ma_channel_converter* pConverter, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
++{
++    size_t inputRangeSizeInBytes;
++    size_t outputRangeSizeInBytes;
++    ma_result result;
++
++    if (pConverter == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pFramesOut == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    result = ma_get_pcm_frame_range_size(pConverter->format, pConverter->channelsOut, frameCount, &outputRangeSizeInBytes);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    if (pFramesIn != NULL) {
++        result = ma_get_pcm_frame_range_size(pConverter->format, pConverter->channelsIn, frameCount, &inputRangeSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++    }
++
++    if (pFramesIn == NULL) {
++        ma_zero_memory_64(pFramesOut, outputRangeSizeInBytes);
++        return MA_SUCCESS;
++    }
++
++    switch (pConverter->conversionPath)
++    {
++        case ma_channel_conversion_path_passthrough: return ma_channel_converter_process_pcm_frames__passthrough(pConverter, pFramesOut, pFramesIn, frameCount);
++        case ma_channel_conversion_path_mono_out:    return ma_channel_converter_process_pcm_frames__mono_out(pConverter, pFramesOut, pFramesIn, frameCount);
++        case ma_channel_conversion_path_mono_in:     return ma_channel_converter_process_pcm_frames__mono_in(pConverter, pFramesOut, pFramesIn, frameCount);
++        case ma_channel_conversion_path_shuffle:     return ma_channel_converter_process_pcm_frames__shuffle(pConverter, pFramesOut, pFramesIn, frameCount);
++        case ma_channel_conversion_path_weights:
++        default:
++        {
++            return ma_channel_converter_process_pcm_frames__weights(pConverter, pFramesOut, pFramesIn, frameCount);
++        }
++    }
++}
