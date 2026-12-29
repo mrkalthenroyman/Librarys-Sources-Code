@@ -18004,3 +18004,65 @@ PATCH 0027 DIFF METADATA AND CURRENT VALIDATION RUN
 - Exact test commit: 5d366db1af69b448d6abc47784286037aad2f26d.
 - Full-stack run #52520659850 was triggered for that exact code/test commit. It must be inspected for all four Patch 0027 hunk results, fuzz/reject status, both 27-check results, full build results and generated header SHA-256 before acceptance.
 - A later append-only journal commit changes ReadmeForUs.txt only. Its commit metadata lists ReadmeForUs.txt as the only modified file; it does not change the tested patch or test blobs.
+
+
+
+======================================================================
+PATCH 0027 ACCEPTANCE — FADER SIGNED CURSOR AND OFFSET OVERFLOW GUARDS
+======================================================================
+
+Final successful CI:
+- Workflow run: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52520659850
+- Job: 162488989843.
+- Tested commit: 5d366db1af69b448d6abc47784286037aad2f26d; it contains the accepted Patch 0027 source and the final 27-check regression.
+- Run and job concluded SUCCESS on 2026-12-29.
+- Immutable upstream checksum verification passed.
+
+Patch/test identity:
+- Patch: miniaudoi-fork_fixes/ma-fork/patches/0027-fader-signed-cursor-and-offset-overflow-guards.patch
+- Patch blob SHA: 7dc284a018151120f3d60e04b6b1c095a0c8f516
+- Regression: miniaudoi-fork_fixes/ma-fork/tests/fader_cursor_overflow.c
+- Regression blob SHA: 2127b4bbe29b789b8f93fd378431578d4bca4f4b
+- The regression contains 27 unique sequential checks; CI passed all 27 in both default and MA_NO_STDINT.
+
+Patch application:
+- Ordered patch stack 0001–0027 applied successfully.
+- All four Patch 0027 hunks succeeded without fuzz:
+  Hunk #1: generated-header line 52994 (offset +1473).
+  Hunk #2: generated-header line 53116 (offset +1473).
+  Hunk #3: generated-header line 79219 (offset +2281).
+  Hunk #4: generated-header line 79274 (offset +2281).
+- The explicit workflow command find build -maxdepth 1 -type f -name '*.rej' -print emitted no reject path.
+- build/miniaudio.h.orig was the normal patch backup, not a reject.
+- Fuzz-1 notices are present on earlier patch 0010 hunks in the ordered stack. No Patch 0027 hunk used fuzz.
+
+Focused regression:
+- FADER_CURSOR_OVERFLOW_RESULT=PASS checks=27 in default and MA_NO_STDINT.
+- Coverage includes past/future fade-start conversion, UINT64_MAX immediate sentinel, signed start-offset extremes, INT64_MIN preroll, exact preroll completion to zero, UINT_MAX cursor equality and beyond-maximum handling, and the retained PCM frame-range byte-size guard (MA_TOO_BIG before output/cursor changes).
+- Both variants used AddressSanitizer, UndefinedBehaviorSanitizer and float-cast-overflow. LeakSanitizer remains disabled consistently with the existing suite.
+- The test uses MA_NO_DEVICE_IO and MA_NO_RESOURCE_MANAGER. It verifies software Fader/Engine-node time arithmetic, not device or native-backend runtime.
+
+Full build validation:
+- Full smoke/header marker: ALL PASSED.
+- C89, C11 and C++17 compile checks passed.
+- MinGW cross-compilation of miniaudio.c and ma_ext.c passed (compile-only).
+- Related regression targets in this same CI run also passed in both variants:
+  RESOURCE_MANAGER_STREAM_PAGE_BUFFER_RESULT=PASS checks=24.
+  DECODER_FULL_DECODE_GROWTH_RESULT=PASS checks=26.
+  RESOURCE_MANAGER_DECODED_BUFFER_GUARDS_RESULT=PASS checks=26.
+  NODE_GRAPH_CACHE_GUARDS_RESULT=PASS checks=37.
+  ENGINE_TIME_CONVERSION_GUARDS_RESULT=PASS checks=39.
+  NODE_GRAPH_TIME_OVERFLOW_RESULT=PASS checks=24.
+- The existing non-fatal C89 -Wlong-long warning at 0x7FFFFFFFULL in ma_pcm_rb_pointer_distance() remains separate and unrelated.
+- Generated full-stack header SHA-256: 5ee34a1e58604cda27466cc3df802505b737978d59908c6aa50afb9eb0e83d7f.
+
+Acceptance boundary:
+- Patch 0027 is ACCEPTED for Ubuntu 24.04 x86_64/GCC full-header and focused software Fader/Engine-node time validation only.
+- No physical audio-device/native Windows/macOS/Android/BSD/ARM runtime or 32-bit runtime is claimed. MinGW validation is compile-only.
+- Patches 0021–0026 remain ACCEPTED within their documented boundaries.
+- REPAIR-004 remains OPEN for native-platform and broader end-to-end validation. REPAIR-005 remains DEFERRED.
+- The immutable upstream snapshot remains b8f61372d97c88b54b97227a5d1d60902726b8e4; main and the upstream file were not modified.
+
+======================================================================
+END OF PATCH 0027 ACCEPTANCE RECORD
+======================================================================
