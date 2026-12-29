@@ -179,7 +179,7 @@ Decoder stack-buffer capacities and pointer advances, full decode allocation, Re
 | ma_engine_node_process_pcm_frames__sound() | 2 | 77199, 77225 |
 | ma_sound_init_from_data_source_internal() | 1 | 78740 |
 
-## 3. Reconciliation with patches 0009–0016
+## 3. Reconciliation with patches 0009–0017
 
 | Existing patch | Call-site coverage confirmed | Remaining boundary |
 
@@ -192,6 +192,7 @@ Decoder stack-buffer capacities and pointer advances, full decode allocation, Re
 | 0014 — checked Channel Converter frame ranges | Validates output frame ranges always and input ranges when `pFramesIn != NULL`, preserving NULL input as silence. Replaces the three channel-converter output byte-size calculations that used the 32-bit BPF helper (passthrough copy, weights clear, public NULL-input silence) with checked `size_t` sizes. Widens the weights frame index and the weights loop in `ma_channel_map_apply_f32`; adds frame-range guards to that shared helper because it is also called directly by Spatializer/Engine. | The six Data Converter execution paths still contain internal BPF divisions/offsets and nullable input/output semantics to audit. Linear Resampler caller ranges and other data-source/device/backend consumers remain open. |
 | 0015 — checked Data Converter frame ranges and stack capacities | Adds checked span validation at the public boundary for actual non-NULL input/output buffers. Preserves NULL input as an unbounded zero source and NULL output as seek. Replaces frame-byte products and pointer advances in passthrough, format-only, resample-with-format-conversion, channels-only, resample-first and channels-first paths with checked range/offset helpers. Adds checked stack-buffer capacity calculation to prevent divide-by-zero and zero-capacity loops, and checks the fallback resampler-rate multiplication against `ma_uint64` overflow. | Direct Data Source/AudioBuffer/Decoder/Resource Manager/Engine, common Device and native backend consumers remain open. |
 | 0016 — checked Linear Resampler ranges and zero-frame paths | The built-in Linear Resampler validates input and output spans through `ma_get_pcm_frame_range_size()` before processing. `NULL` input still means an infinite zero source; `NULL` output still means seek. If only one frame-count pointer is omitted, a local zero counter is used to preserve the public Resampler contract; both omitted remains invalid. Zero output capacity consumes no input and bypasses span checks. The same patch adds zero-output/no-common-frame early returns to Data Converter paths before stack-capacity calculations. | Direct Linear Resampler calls are now covered at the public entry point. Remaining consumer work is Data Source/AudioBuffer, Decoder/Resource Manager/Engine, common Device and native backend fields. |
+| 0017 — checked Data Source and AudioBuffer ranges | Validates writable output span in the generic data-source chaining helper before it can consume frames; recomputes per-iteration output pointers with `ma_offset_pcm_frames_ptr()`. In the backend discard path, obtains bytes-per-frame from the checked range helper and rejects a zero-frame stack-buffer capacity. AudioBufferRef read/map guard cursor bounds and use checked PCM frame offsets; read APIs return 0 before cursor mutation when an actual output span or backing buffer is not representable. AudioBuffer and paged page allocations use checked frame-to-byte conversion and check header+data addition against `SIZE_MAX`. | Decoder/Resource Manager/Engine, common Device and native backend size consumers remain open. |
 
 No global return-type change has been made: ma_get_bytes_per_frame() still returns ma_uint32 in immutable upstream. Several call sites assign it to narrow locals or pass the result to native structures. Widening the helper without simultaneously fixing those consumers could merely move truncation to a later assignment or create unsafe implicit narrowing.
 
@@ -278,7 +279,22 @@ The Data Converter public wrapper now does the same when output count is zero or
 
 Still open within REPAIR-004: Data Source/AudioBuffer, Decoder/Resource Manager/Engine, common Device callbacks/caches and native backend size fields.
 
-## 9. Recommended transfer order
+## 9. Data Source and AudioBuffer batch (patch 0017)
+
+Patch `0017-checked-data-source-and-audio-buffer-frame-ranges.patch` covers the remaining Data Source/AudioBuffer portion of the original REPAIR-004 call-site inventory.
+
+The generic Data Source chaining helper validates the full destination frame span before starting a chained read when `pFramesOut` is non-NULL. Each subsequent partial destination pointer is derived from the original base pointer and the total frames already processed via `ma_offset_pcm_frames_ptr()`, replacing the prior multiplication of `framesProcessed * ma_get_bytes_per_frame()`.
+
+For `pFramesOut == NULL`, the backend uses a fixed 4096-byte discard buffer. Patch 0017 obtains the one-frame byte size with `ma_get_pcm_frame_range_size()`, computes the capacity only after successful validation, and returns `MA_TOO_BIG` if no complete frame fits. This prevents a zero-capacity discard loop.
+
+AudioBufferRef read/map paths now reject a cursor beyond `sizeInFrames`, check the full output/backing-buffer range before copying, and use checked frame-offset helpers rather than `cursor * ma_get_bytes_per_frame()`. The read function returns 0 without advancing the cursor when an unrepresentable range is supplied; map returns the relevant error and leaves its output pointer/count in the initialized empty state.
+
+Owned AudioBuffer and paged-page allocation paths calculate frame data bytes through the checked range helper and validate structure-prefix plus data-size addition before calling the allocator. Existing error mapping for unrepresentably large allocations remains `MA_OUT_OF_MEMORY`.
+
+`tests/data_source_audio_buffer_range.c` covers oversized reads without cursor mutation, ordinary/partial reads, invalid map cursors, discard-buffer capacity rejection, normal AudioBuffer copying and oversized AudioBuffer/paged-page allocations. The target is `data-source-audio-buffer-range` and is part of `make check`; it has not been compiled or executed.
+
+Still open within REPAIR-004: Decoder/Resource Manager/Engine consumers, common Device callbacks/caches and native backend fields.
+## 10. Recommended transfer order
 
 1. Public DSP and converter processing paths (filters, Fader/Panner, Channel Converter and Data Converter).
 2. Data Source, AudioBuffer, Decoder and Resource Manager ranges/cursor/cache sizes.
@@ -286,7 +302,7 @@ Still open within REPAIR-004: Data Source/AudioBuffer, Decoder/Resource Manager/
 4. Native backends one family at a time: Windows; PulseAudio/JACK; CoreAudio; sndio/audio(4)/OSS; OpenSL ES.
 5. Revisit the ma_get_bytes_per_frame() return type only after every call site's arithmetic width, local destination type, pointer offset and native field constraint has an explicit disposition.
 
-## 10. Validation boundary
+## 11. Validation boundary
 
 This inventory was generated from the immutable upstream header blob above, not a modified generated header. The 131-call count records the original upstream call sites before numbered patches; patches 0013, 0014 and 0015 remove/rewrite several BPF expressions in their covered functions. The new range helper is a separate helper. This is static source inventory only: no compilation, runtime test, sanitizer run, native SDK build or 32-bit runtime test is claimed.
 
