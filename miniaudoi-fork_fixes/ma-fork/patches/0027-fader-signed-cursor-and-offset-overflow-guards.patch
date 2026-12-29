@@ -1,6 +1,6 @@
 --- a/miniaudio.h
 +++ b/miniaudio.h
-@@ -51521,107 +51521,112 @@
+@@ -51521,108 +51521,113 @@
      return MA_SUCCESS;
  }
  
