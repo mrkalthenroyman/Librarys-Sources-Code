@@ -192,6 +192,25 @@ static int test_optional_count_pointers(void)
     return 0;
 }
 
+static int test_valid_partial_success_is_preserved(void)
+{
+    test_backend_state state = { TEST_BACKEND_VALID_PARTIAL, 0 };
+    ma_resampler resampler;
+    float input[8] = {0};
+    float output[8] = {0};
+    ma_uint64 inputCount = 8;
+    ma_uint64 outputCount = 8;
+    ma_result result = init_test_resampler(&state, &resampler);
+    if (result != MA_SUCCESS) return 1;
+
+    result = ma_resampler_process_pcm_frames(&resampler, input, &inputCount, output, &outputCount);
+    ma_resampler_uninit(&resampler, NULL);
+
+    if (result != MA_SUCCESS) return 2;
+    if (inputCount != 4 || outputCount != 4) return 3;
+    return 0;
+}
+
 static int test_valid_partial_progress_is_preserved(void)
 {
     test_backend_state state = { TEST_BACKEND_PARTIAL_ERROR, 0 };
@@ -228,6 +247,11 @@ int main(void)
     result = test_optional_count_pointers();
     if (result != 0) {
         printf("FAIL: optional count pointers (%d)\n", result);
+        return 1;
+    }
+    result = test_valid_partial_success_is_preserved();
+    if (result != 0) {
+        printf("FAIL: valid partial success (%d)\n", result);
         return 1;
     }
     result = test_valid_partial_progress_is_preserved();
