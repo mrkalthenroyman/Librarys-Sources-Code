@@ -179,7 +179,7 @@ Decoder stack-buffer capacities and pointer advances, full decode allocation, Re
 | ma_engine_node_process_pcm_frames__sound() | 2 | 77199, 77225 |
 | ma_sound_init_from_data_source_internal() | 1 | 78740 |
 
-## 3. Reconciliation with patches 0009–0012
+## 3. Reconciliation with patches 0009–0013
 
 | Existing patch | Call-site coverage confirmed | Remaining boundary |
 |---|---|---|
@@ -187,6 +187,7 @@ Decoder stack-buffer capacities and pointer advances, full decode allocation, Re
 | 0010 — widened PCM BPF and Delay arithmetic | Calculates PCM ring-buffer BPF in ma_uint64 before validating/narrowing; checks Delay allocation multiplication against ma_uint64 and MA_SIZE_MAX; checks Delay process range and uses size_t for its channel/sample index. | Does not cover the other 129 occurrences outside those ring-buffer/Delay paths. |
 | 0011 — checked common PCM frame ranges | Adds ma_get_pcm_frame_range_size() and routes ma_copy_pcm_frames(), ma_silence_pcm_frames(), and mutable/const PCM frame-offset helpers through it. | Does not automatically protect filters, Fader/Panner, converters, device paths, AudioBuffer/Decoder/Resource Manager or engine caches. |
 | 0012 — checked DSP heap-layout arithmetic | Covers selected DSP and conversion heap layouts, but not all processing-time frame ranges. | ma_node_get_heap_layout() has its own input/output cache-size accumulation and alignment path; it is not included in patch 0012's documented covered-function list and needs a separate check. |
+| 0013 — checked DSP processing frame ranges | Adds range validation to Biquad, LPF1/HPF1, composite LPF/HPF/BPF, Panner and Fader processing entry points. Widens frame counters to `ma_uint64`; replaces `ma_get_bytes_per_frame()`-based per-frame copy sizes in covered LPF/HPF/BPF paths with `size_t` expressions after validation; checks Fader's negative-cursor offset before mutating the cursor. | Does not yet cover `ma_channel_converter_process_pcm_frames()`, the six `ma_data_converter` execution paths, or the Linear Resampler's direct calls to the LPF per-frame helpers. It also does not cover decoder/device/backend consumers. |
 
 No global return-type change has been made: ma_get_bytes_per_frame() still returns ma_uint32 in immutable upstream. Several call sites assign it to narrow locals or pass the result to native structures. Widening the helper without simultaneously fixing those consumers could merely move truncation to a later assignment or create unsafe implicit narrowing.
 
@@ -198,7 +199,31 @@ No global return-type change has been made: ma_get_bytes_per_frame() still retur
 4. **Native backends:** each native field has its own width/signedness. Do not use one global saturation policy: reject invalid device configurations where the backend cannot represent a valid request; use a documented backend sentinel only where the API defines one; check signed syscall results before converting to frame counts.
 5. **Node/Sound cache layout:** ma_node_get_heap_layout() sums per-bus cache sizes into size_t and aligns the total; ma_sound_init_from_data_source_internal() allocates a processing cache using a capacity × BPF expression. These are adjacent heap-size consumers and should be reviewed along with the frame-range work.
 
-## 5. Recommended transfer order
+## 5. First DSP processing-range batch (patch 0013)
+
+The first DSP portion of REPAIR-004 is rebased as `patches/0013-checked-dsp-processing-frame-ranges.patch`.
+
+Covered processing entry points:
+- `ma_biquad_process_pcm_frames()`
+- `ma_lpf1_process_pcm_frames()` and `ma_hpf1_process_pcm_frames()`
+- `ma_lpf_process_pcm_frames()`, `ma_hpf_process_pcm_frames()` and `ma_bpf_process_pcm_frames()`
+- `ma_panner_process_pcm_frames()`
+- `ma_fader_process_pcm_frames()`
+
+Additional changes in the same patch:
+- Frame loop counters in Biquad, LPF1 and HPF1 are widened from `ma_uint32` to `ma_uint64`, matching their public `ma_uint64 frameCount` argument.
+- Composite filter iteration counters are widened to `ma_uint64`; filter-instance indices remain `ma_uint32`.
+- The covered filter and panner entry points call `ma_get_pcm_frame_range_size()` before pointer advancement, copying or sample processing.
+- Per-frame byte lengths in the covered LPF/HPF/BPF paths no longer rely on the `ma_uint32` result of `ma_get_bytes_per_frame()`.
+- Fader validates the requested frame range before cursor changes and uses a checked byte offset for its negative-cursor prefix.
+
+The focused regression source `tests/dsp_frame_range.c` is wired to the `dsp-frame-range` Make target and the aggregate `make check` target.
+
+**Important remaining DSP gap:** the static `ma_lpf_process_pcm_frame_f32/s16()` helpers are also called from Linear Resampler processing paths. Patch 0013 changes their per-frame copy byte width but does not independently validate each resampler caller's external frame ranges. Audit these call sites separately; do not describe the whole Linear Resampler as covered.
+
+Still open within REPAIR-004: Channel Converter, Data Converter (including all execution paths and temporary-buffer capacity divisions), Linear Resampler entry points, Data Source/AudioBuffer/Decoder/Resource Manager/Engine, common Device callback/caches and native backend sizes.
+
+## 6. Recommended transfer order
 
 1. Public DSP and converter processing paths (filters, Fader/Panner, Channel Converter and Data Converter).
 2. Data Source, AudioBuffer, Decoder and Resource Manager ranges/cursor/cache sizes.
@@ -206,7 +231,7 @@ No global return-type change has been made: ma_get_bytes_per_frame() still retur
 4. Native backends one family at a time: Windows; PulseAudio/JACK; CoreAudio; sndio/audio(4)/OSS; OpenSL ES.
 5. Revisit the ma_get_bytes_per_frame() return type only after every call site's arithmetic width, local destination type, pointer offset and native field constraint has an explicit disposition.
 
-## 6. Validation boundary
+## 7. Validation boundary
 
 This inventory was generated from the immutable upstream header blob above, not a modified generated header. The numbered patches do not change the existing set of these 131 original calls; the new range helper is a separate helper. This is static source inventory only: no compilation, runtime test, sanitizer run, native SDK build or 32-bit runtime test is claimed.
 
