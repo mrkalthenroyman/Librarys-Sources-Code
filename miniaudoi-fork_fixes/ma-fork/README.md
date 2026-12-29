@@ -74,7 +74,7 @@ The current review found that both incremental fixed-v17 repairs are already rep
 - REPAIR-018 (resampler ratio precision) is covered by patch 0004.
 - REPAIR-019 (successful custom decoder initialization and VFS cleanup) is covered by patch 0001.
 
-The review branch now contains patches 0008–0017 for REPAIR-001–005 and the DSP/filter/channel/Data/Linear Resampler plus Data Source/AudioBuffer portions of REPAIR-004, with focused regression sources wired into `make check`. The complete patch stack 0001–0017 was replayed against the immutable upstream header: all 152 hunks matched and applied in order. This is static patch-stack verification only. No compile, runtime, sanitizer, 32-bit execution or backend SDK test has yet been run for patches 0008–0017.
+The review branch now contains patches 0008–0018 for REPAIR-001–005, the checked PCM/DSP/converter/Data Source/AudioBuffer ranges, and Data Converter partial-progress error handling, with focused regression sources wired into `make check`. The complete patch stack 0001–0018 was replayed against the immutable upstream 0.11.26 header: all 166 hunks matched and applied in order. This is static patch-stack verification only. No compile, runtime, sanitizer, 32-bit execution or backend SDK test has yet been run for patches 0008–0018.
 
 ## Data Converter partial-progress correction (patch 0018)
 
