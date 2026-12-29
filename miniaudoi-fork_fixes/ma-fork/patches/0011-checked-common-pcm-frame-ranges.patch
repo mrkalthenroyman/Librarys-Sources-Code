@@ -1,0 +1,134 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -44781,36 +44781,98 @@ checked PCM frame range helpers
+ }
+ 
+-MA_API void ma_copy_pcm_frames(void* dst, const void* src, ma_uint64 frameCount, ma_format format, ma_uint32 channels)
+-{
+-    if (dst == src) {
+-        return; /* No-op. */
+-    }
+-
+-    ma_copy_memory_64(dst, src, frameCount * ma_get_bytes_per_frame(format, channels));
+-}
+-
+-MA_API void ma_silence_pcm_frames(void* p, ma_uint64 frameCount, ma_format format, ma_uint32 channels)
+-{
+-    if (format == ma_format_u8) {
+-        ma_uint64 sampleCount = frameCount * channels;
+-        ma_uint64 iSample;
+-        for (iSample = 0; iSample < sampleCount; iSample += 1) {
+-            ((ma_uint8*)p)[iSample] = 128;
+-        }
+-    } else {
+-        ma_zero_memory_64(p, frameCount * ma_get_bytes_per_frame(format, channels));
+-    }
+-}
+-
+-MA_API void* ma_offset_pcm_frames_ptr(void* p, ma_uint64 offsetInFrames, ma_format format, ma_uint32 channels)
+-{
+-    return ma_offset_ptr(p, offsetInFrames * ma_get_bytes_per_frame(format, channels));
+-}
+-
+-MA_API const void* ma_offset_pcm_frames_const_ptr(const void* p, ma_uint64 offsetInFrames, ma_format format, ma_uint32 channels)
+-{
+-    return ma_offset_ptr(p, offsetInFrames * ma_get_bytes_per_frame(format, channels));
+-}
+-
+-
++static MA_INLINE ma_result ma_get_pcm_frame_range_size(ma_format format, ma_uint32 channels, ma_uint64 frameCount, size_t* pSizeInBytes)
++{
++    ma_uint32 bytesPerSample;
++    ma_uint64 bytesPerFrame;
++    size_t bytesPerFrameInSizeT;
++    size_t frameCountInSizeT;
++
++    if (pSizeInBytes == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    *pSizeInBytes = 0;
++
++    if (channels == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    bytesPerSample = ma_get_bytes_per_sample(format);
++    if (bytesPerSample == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    bytesPerFrame = (ma_uint64)bytesPerSample * (ma_uint64)channels;
++    if (bytesPerFrame > (ma_uint64)((size_t)-1)) {
++        return MA_TOO_BIG;
++    }
++
++    bytesPerFrameInSizeT = (size_t)bytesPerFrame;
++    frameCountInSizeT = (size_t)frameCount;
++    if ((ma_uint64)frameCountInSizeT != frameCount ||
++        (frameCountInSizeT != 0 && bytesPerFrameInSizeT > ((size_t)-1) / frameCountInSizeT)) {
++        return MA_TOO_BIG;
++    }
++
++    *pSizeInBytes = frameCountInSizeT * bytesPerFrameInSizeT;
++    return MA_SUCCESS;
++}
++
++
++MA_API void ma_copy_pcm_frames(void* dst, const void* src, ma_uint64 frameCount, ma_format format, ma_uint32 channels)
++{
++    size_t sizeInBytes;
++
++    if (dst == src) {
++        return; /* No-op. */
++    }
++
++    if (ma_get_pcm_frame_range_size(format, channels, frameCount, &sizeInBytes) != MA_SUCCESS) {
++        return; /* This API cannot report errors. Do not touch memory for an invalid/unrepresentable range. */
++    }
++
++    ma_copy_memory_64(dst, src, sizeInBytes);
++}
++
++MA_API void ma_silence_pcm_frames(void* p, ma_uint64 frameCount, ma_format format, ma_uint32 channels)
++{
++    size_t sizeInBytes;
++    size_t iSample;
++
++    if (ma_get_pcm_frame_range_size(format, channels, frameCount, &sizeInBytes) != MA_SUCCESS) {
++        return; /* This API cannot report errors. Do not touch memory for an invalid/unrepresentable range. */
++    }
++
++    if (format == ma_format_u8) {
++        for (iSample = 0; iSample < sizeInBytes; iSample += 1) {
++            ((ma_uint8*)p)[iSample] = 128;
++        }
++    } else {
++        ma_zero_memory_64(p, sizeInBytes);
++    }
++}
++
++MA_API void* ma_offset_pcm_frames_ptr(void* p, ma_uint64 offsetInFrames, ma_format format, ma_uint32 channels)
++{
++    size_t sizeInBytes;
++
++    if (ma_get_pcm_frame_range_size(format, channels, offsetInFrames, &sizeInBytes) != MA_SUCCESS) {
++        return NULL;
++    }
++
++    return ma_offset_ptr(p, sizeInBytes);
++}
++
++MA_API const void* ma_offset_pcm_frames_const_ptr(const void* p, ma_uint64 offsetInFrames, ma_format format, ma_uint32 channels)
++{
++    size_t sizeInBytes;
++
++    if (ma_get_pcm_frame_range_size(format, channels, offsetInFrames, &sizeInBytes) != MA_SUCCESS) {
++        return NULL;
++    }
++
++    return ma_offset_ptr(p, sizeInBytes);
++}
++
++
+ MA_API void ma_clip_samples_u8(ma_uint8* pDst, const ma_int16* pSrc, ma_uint64 count)
