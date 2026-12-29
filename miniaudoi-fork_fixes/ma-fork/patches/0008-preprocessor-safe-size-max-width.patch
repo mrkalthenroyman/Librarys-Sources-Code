@@ -1,0 +1,24 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -3768,4 +3768,11 @@
+     #define MA_SIZEOF_PTR   8
+ #else
+     #define MA_SIZEOF_PTR   4
+ #endif
++
++/* SIZE_MAX may expand to a cast expression, which cannot be evaluated in #if. */
++#if MA_SIZEOF_PTR == 8
++    #define MA_SIZE_MAX_IS_64BIT 1
++#else
++    #define MA_SIZE_MAX_IS_64BIT 0
++#endif
+@@ -13454,3 +13461,3 @@
+-#if MA_SIZE_MAX > 0xFFFFFFFF
++#if MA_SIZE_MAX_IS_64BIT
+     MA_COPY_MEMORY(dst, src, (size_t)sizeInBytes);
+ #else
+@@ -13474,3 +13481,3 @@
+-#if MA_SIZE_MAX > 0xFFFFFFFF
++#if MA_SIZE_MAX_IS_64BIT
+     MA_ZERO_MEMORY(dst, (size_t)sizeInBytes);
+ #else
