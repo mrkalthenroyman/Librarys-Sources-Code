@@ -86,7 +86,7 @@ static int test_normal_dsp_processing(void)
     if (r != MA_SUCCESS || !same_floats(output, input, 4)) return 11;
 
     MA_ZERO_OBJECT(&hpf1); memset(hpfState, 0, sizeof(hpfState));
-    hpf1.format = ma_format_f32; hpf1.channels = 2; hpf1.a.f32 = 0.0f; hpf1.pR1 = hpfState;
+    hpf1.format = ma_format_f32; hpf1.channels = 2; hpf1.a.f32 = 1.0f; hpf1.pR1 = hpfState;
     memset(output, 0, sizeof(output));
     r = ma_hpf1_process_pcm_frames(&hpf1, output, input, 2);
     if (r != MA_SUCCESS || !same_floats(output, input, 4)) return 12;
