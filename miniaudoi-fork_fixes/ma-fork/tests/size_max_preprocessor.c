@@ -1,8 +1,9 @@
 /*
 Regression for preprocessor-safe MA_SIZE_MAX width detection.
 
-Force SIZE_MAX to a valid C expression which is not a valid #if operand.
-The header must select the 32/64-bit path from MA_SIZEOF_PTR instead.
+Force SIZE_MAX to ((size_t)-1). In a #if expression, the preprocessor can
+replace the non-macro identifier size_t with zero, misclassifying a 64-bit
+size_t as 32-bit. The header must use MA_SIZEOF_PTR for this decision.
 */
 #include <stddef.h>
 
