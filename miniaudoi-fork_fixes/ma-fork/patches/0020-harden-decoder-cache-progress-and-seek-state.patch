@@ -203,7 +203,7 @@
 +
 +    return MA_SUCCESS;
  }
-@@ -68655,167 +68658,339 @@
+@@ -68655,167 +68658,347 @@
  MA_API ma_result ma_decoder_read_pcm_frames(ma_decoder* pDecoder, void* pFramesOut, ma_uint64 frameCount, ma_uint64* pFramesRead)
  {
 -    ma_result result = MA_SUCCESS;
@@ -373,6 +373,7 @@
 +    ma_result result = MA_SUCCESS;
 +    ma_uint64 totalFramesReadOut = 0;
 +    void* pRunningFramesOut = pFramesOut;
++    size_t outputSpanInBytes;
 +
 +    if (pFramesRead != NULL) {
 +        *pFramesRead = 0;   /* Safety. */
@@ -388,6 +389,13 @@
 +
 +    if (pDecoder->pBackend == NULL) {
 +        return MA_INVALID_OPERATION;
++    }
++
++    if (pFramesOut != NULL) {
++        result = ma_get_pcm_frame_range_size(pDecoder->outputFormat, pDecoder->outputChannels, frameCount, &outputSpanInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
 +    }
 +
 +    /* Keep the decoder's logical output-frame cursor representable. */
@@ -707,7 +715,7 @@
 +
 +    return result;
  }
-@@ -68823,41 +68998,44 @@
+@@ -68823,41 +69006,44 @@
  MA_API ma_result ma_decoder_seek_to_pcm_frame(ma_decoder* pDecoder, ma_uint64 frameIndex)
  {
 -    if (pDecoder == NULL) {
@@ -790,4 +798,5 @@
 +    /* Should never get here, but if we do it means onSeekToPCMFrame was not set by the backend. */
 +    return MA_INVALID_ARGS;
  }
+
 
