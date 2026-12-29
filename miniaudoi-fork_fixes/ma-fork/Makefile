@@ -46,6 +46,9 @@ data-converter-range: header  ## Checked data-converter frame spans, stack capac
 linear-resampler-frame-range: header  ## Checked linear-resampler input/output spans, zero-capacity and NULL-buffer semantics
 	$(CC) -std=gnu99 -g -O1 $(SAN) $(INC) tests/linear_resampler_frame_range.c -o build/linear_resampler_frame_range $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/linear_resampler_frame_range
 
+data-source-audio-buffer-range: header  ## Checked data-source seek discard, AudioBufferRef offsets and allocation sizes
+	$(CC) -std=gnu99 -g -O1 $(SAN) $(INC) tests/data_source_audio_buffer_range.c -o build/data_source_audio_buffer_range $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/data_source_audio_buffer_range
+
 tones:    ; @test -f $(TONES) || (mkdir -p /tmp/rt && cd /tmp/rt && sox -n -r 44100 -c 2 -b 16 tone.wav synth 12 sine 440 sine 660 tremolo 5 && flac -s -f tone.wav -o tone.flac && lame --quiet tone.wav tone.mp3)
 
 warnings: header   ## must stay at zero warnings (library and every extension, C89/C11/C++17)
@@ -92,6 +95,6 @@ fuzz: header
 	$(CC) -std=gnu99 -g -O1 $(SANF) $(INC) tests/fuzz_decoders.c $(MA) -o build/fuzz $(LIBS)
 	@echo "usage: ASAN_OPTIONS=abort_on_error=1:detect_leaks=0 build/fuzz <file> <iterations> <mode 0=auto 1=wav 2=flac 3=mp3> <seed>"
 
-check: size-max-preprocessor pcm-rb-checked-bytes delay-bpf-size pcm-frame-range heap-layout-checked dsp-frame-range channel-converter-range data-converter-range linear-resampler-frame-range warnings sanitize convert ext-test ext-binaural ext-resampler ext-softdriver          ## everything that runs on a POSIX host
+check: size-max-preprocessor pcm-rb-checked-bytes delay-bpf-size pcm-frame-range heap-layout-checked dsp-frame-range channel-converter-range data-converter-range linear-resampler-frame-range data-source-audio-buffer-range warnings sanitize convert ext-test ext-binaural ext-resampler ext-softdriver          ## everything that runs on a POSIX host
 check-tsan: tsan ext-tsan binaural-tsan resampler-tsan softdriver-tsan
 clean:    ; rm -rf build
