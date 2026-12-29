@@ -20,6 +20,7 @@ New functionality lives in `ext/` and only uses miniaudio's public API, so it su
 | 0006 | Duplex playback: whatever could not be produced (device not yet started, capture underrun) is now silence. It used to leave the backend's output buffer untouched, i.e. stale audio or uninitialized memory went to the speakers | deterministic repro: 960 stale samples reached the output before, 0 after | Linux, ASan+UBSan+TSan |
 | 0007 | f32 -> integer conversions: NaN becomes 0 (was UB), and the SSE2 f32->s16 path now clips before scaling. Before, any |x| above about 65536 (and NaN) came out as **-32768**, so a huge positive sample was a full-scale negative click | 1e30 and 3.4e38 gave -32768; 3 UBSan reports -> 0; 1059 converter checks | Linux (SSE2 path). The NEON path was not changed and not run. |
 | 0008 | Preprocessor-safe `size_t` width selection: when `SIZE_MAX` expands to `((size_t)-1)`, the preprocessor can treat `size_t` as 0 and select the wrong path; uses `MA_SIZEOF_PTR` for the two 64-bit copy/zero fast paths | regression source `tests/size_max_preprocessor.c` forces the cast-style definition and is wired into `make check` | Added on review branch; full-header build and test still pending. |
+| 0009 | PCM ring-buffer frame-to-byte conversion: checks `ma_uint32` frame counts, `size_t` conversion and multiplication before all six acquire/commit/seek operations; guards the generic ring buffer's 32-bit byte-size/stride limits during initialization | regression source `tests/pcm_rb_checked_bytes.c` is wired into `make check`; includes the `0x20000008 × 8` overflow/boundary case | Added on review branch; patch application and test execution still pending. |
 
 ## Extensions (`ext/`, additive)
 | File | Provides | Verified |
@@ -64,4 +65,4 @@ The current review found that both incremental fixed-v17 repairs are already rep
 - REPAIR-018 (resampler ratio precision) is covered by patch 0004.
 - REPAIR-019 (successful custom decoder initialization and VFS cleanup) is covered by patch 0001.
 
-No duplicate patch was added. Earlier fixed repairs REPAIR-001–017 have a conservative overlap map and a safe full-header rebase procedure in [the reconciliation report](docs/fixed_v17_reconciliation_2026-12-29.md). The review branch contains documentation only; no full-header build or test is claimed by this note.
+No duplicate patch was added. Earlier fixed repairs REPAIR-001–017 have a conservative overlap map and a safe full-header rebase procedure in [the reconciliation report](docs/fixed_v17_reconciliation_2026-12-29.md). The review branch now also contains patch 0008 (REPAIR-001) and patch 0009 (REPAIR-002) with focused regression sources wired into `make check`; patch application and full-header validation have not yet been run.
