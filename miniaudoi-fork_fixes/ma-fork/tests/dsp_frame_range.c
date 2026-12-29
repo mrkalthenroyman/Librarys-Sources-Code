@@ -74,18 +74,18 @@ static int test_normal_dsp_processing(void)
     ma_panner panner;
     ma_fader fader;
 
-    MA_ZERO_OBJECT(&bq); MA_ZERO_OBJECT(r1); MA_ZERO_OBJECT(r2);
+    MA_ZERO_OBJECT(&bq); memset(r1, 0, sizeof(r1)); memset(r2, 0, sizeof(r2));
     bq.format = ma_format_f32; bq.channels = 2; bq.b0.f32 = 1.0f; bq.pR1 = r1; bq.pR2 = r2;
     r = ma_biquad_process_pcm_frames(&bq, output, input, 2);
     if (r != MA_SUCCESS || !same_floats(output, input, 4)) return 10;
 
-    MA_ZERO_OBJECT(&lpf1); MA_ZERO_OBJECT(lpfState);
+    MA_ZERO_OBJECT(&lpf1); memset(lpfState, 0, sizeof(lpfState));
     lpf1.format = ma_format_f32; lpf1.channels = 2; lpf1.a.f32 = 0.0f; lpf1.pR1 = lpfState;
     memset(output, 0, sizeof(output));
     r = ma_lpf1_process_pcm_frames(&lpf1, output, input, 2);
     if (r != MA_SUCCESS || !same_floats(output, input, 4)) return 11;
 
-    MA_ZERO_OBJECT(&hpf1); MA_ZERO_OBJECT(hpfState);
+    MA_ZERO_OBJECT(&hpf1); memset(hpfState, 0, sizeof(hpfState));
     hpf1.format = ma_format_f32; hpf1.channels = 2; hpf1.a.f32 = 0.0f; hpf1.pR1 = hpfState;
     memset(output, 0, sizeof(output));
     r = ma_hpf1_process_pcm_frames(&hpf1, output, input, 2);
