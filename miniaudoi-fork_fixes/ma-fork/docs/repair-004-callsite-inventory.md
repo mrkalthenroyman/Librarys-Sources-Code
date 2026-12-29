@@ -179,9 +179,10 @@ Decoder stack-buffer capacities and pointer advances, full decode allocation, Re
 | ma_engine_node_process_pcm_frames__sound() | 2 | 77199, 77225 |
 | ma_sound_init_from_data_source_internal() | 1 | 78740 |
 
-## 3. Reconciliation with patches 0009–0014
+## 3. Reconciliation with patches 0009–0015
 
 | Existing patch | Call-site coverage confirmed | Remaining boundary |
+
 |---|---|---|
 | 0009 — checked PCM ring-buffer frame-to-byte conversion | Adds checked conversion for acquire/commit/seek read/write and checks the generic ring buffer's 32-bit byte-size/stride limits. | ma_pcm_rb_get_bpf() remains ma_uint32 intentionally because the generic ring-buffer representation has 32-bit byte offsets; ma_pcm_rb_init_ex() must reject an unrepresentable BPF before narrowing. |
 | 0010 — widened PCM BPF and Delay arithmetic | Calculates PCM ring-buffer BPF in ma_uint64 before validating/narrowing; checks Delay allocation multiplication against ma_uint64 and MA_SIZE_MAX; checks Delay process range and uses size_t for its channel/sample index. | Does not cover the other 129 occurrences outside those ring-buffer/Delay paths. |
@@ -189,12 +190,13 @@ Decoder stack-buffer capacities and pointer advances, full decode allocation, Re
 | 0012 — checked DSP heap-layout arithmetic | Covers selected DSP and conversion heap layouts, but not all processing-time frame ranges. | ma_node_get_heap_layout() has its own input/output cache-size accumulation and alignment path; it is not included in patch 0012's documented covered-function list and needs a separate check. |
 | 0013 — checked DSP processing frame ranges | Adds range validation to Biquad, LPF1/HPF1, composite LPF/HPF/BPF, Panner and Fader processing entry points. Widens frame counters to `ma_uint64`; replaces `ma_get_bytes_per_frame()`-based per-frame copy sizes in covered LPF/HPF/BPF paths with `size_t` expressions after validation; checks Fader's negative-cursor offset before mutating the cursor. | Does not yet cover `ma_channel_converter_process_pcm_frames()`, the six `ma_data_converter` execution paths, or the Linear Resampler's direct calls to the LPF per-frame helpers. It also does not cover decoder/device/backend consumers. |
 | 0014 — checked Channel Converter frame ranges | Validates output frame ranges always and input ranges when `pFramesIn != NULL`, preserving NULL input as silence. Replaces the three channel-converter output byte-size calculations that used the 32-bit BPF helper (passthrough copy, weights clear, public NULL-input silence) with checked `size_t` sizes. Widens the weights frame index and the weights loop in `ma_channel_map_apply_f32`; adds frame-range guards to that shared helper because it is also called directly by Spatializer/Engine. | The six Data Converter execution paths still contain internal BPF divisions/offsets and nullable input/output semantics to audit. Linear Resampler caller ranges and other data-source/device/backend consumers remain open. |
+| 0015 — checked Data Converter frame ranges and stack capacities | Adds checked span validation at the public boundary for actual non-NULL input/output buffers. Preserves NULL input as an unbounded zero source and NULL output as seek. Replaces frame-byte products and pointer advances in passthrough, format-only, resample-with-format-conversion, channels-only, resample-first and channels-first paths with checked range/offset helpers. Adds checked stack-buffer capacity calculation to prevent divide-by-zero and zero-capacity loops, and checks the fallback resampler-rate multiplication against `ma_uint64` overflow. | Direct Linear Resampler LPF-helper calls outside Data Converter remain open, along with Data Source/AudioBuffer/Decoder/Resource Manager/Engine, common Device and native backend consumers. |
 
 No global return-type change has been made: ma_get_bytes_per_frame() still returns ma_uint32 in immutable upstream. Several call sites assign it to narrow locals or pass the result to native structures. Widening the helper without simultaneously fixing those consumers could merely move truncation to a later assignment or create unsafe implicit narrowing.
 
 ## 4. Specific issues to carry forward
 
-1. **DSP and converters:** LPF1/HPF1 and biquad-backed filters advance typed pointers by channel count; LPF/HPF/BPF copy one frame at a time; Fader calculates byte offsets; Channel Converter has direct copy/zero paths; Data Converter has six execution-path helpers that calculate internal buffer capacities and offsets. Add range checks at the public/lowest common entry points, including both input and output ranges, before nested loops or pointer arithmetic.
+1. **DSP and converters:** LPF1/HPF1 and biquad-backed filters advance typed pointers by channel count; LPF/HPF/BPF copy one frame at a time; Fader calculates byte offsets; Channel Converter has direct copy/zero paths; Data Converter has six execution-path helpers that calculate internal buffer capacities and offsets; patch 0015 now covers those paths. Add range checks at the public/lowest common entry points, including both input and output ranges, before nested loops or pointer arithmetic.
 2. **Decoder and buffer allocation:** Decoder conversion caches divide a fixed stack-buffer size by BPF and multiply cache capacity by BPF. AudioBuffer, AudioBufferRef, paged buffers and Resource Manager data streams use BPF in offsets and allocation sizes. Guard zero BPF, multiplication overflow, MA_SIZE_MAX, and cursor additions.
 3. **Device core:** Common callback/caching paths hold BPF in ma_uint32 locals and use the values for divisions, copies and pointer advances. These need a distinct input/output audit; the callback's partial-progress contract must be preserved.
 4. **Native backends:** each native field has its own width/signedness. Do not use one global saturation policy: reject invalid device configurations where the backend cannot represent a valid request; use a documented backend sentinel only where the API defines one; check signed syscall results before converting to frame counts.
@@ -222,7 +224,7 @@ The focused regression source `tests/dsp_frame_range.c` is wired to the `dsp-fra
 
 **Important remaining DSP gap:** the static `ma_lpf_process_pcm_frame_f32/s16()` helpers are also called from Linear Resampler processing paths. Patch 0013 changes their per-frame copy byte width but does not independently validate each resampler caller's external frame ranges. Audit these call sites separately; do not describe the whole Linear Resampler as covered.
 
-Still open within REPAIR-004: Channel Converter, Data Converter (including all execution paths and temporary-buffer capacity divisions), Linear Resampler entry points, Data Source/AudioBuffer/Decoder/Resource Manager/Engine, common Device callback/caches and native backend sizes.
+Still open within REPAIR-004: direct Linear Resampler LPF-helper caller ranges, Data Source/AudioBuffer/Decoder/Resource Manager/Engine, common Device callback/caches and native backend sizes.
 
 ## 6. Channel Converter batch (patch 0014)
 
@@ -237,7 +239,31 @@ Covered paths and decisions:
 
 `tests/channel_converter_range.c` covers rejection of unrepresentable ranges before dereferencing caller pointers, NULL-input silence, and an ordinary weighted stereo conversion. It is wired to `channel-converter-range` and aggregate `make check`.
 
-## 7. Recommended transfer order
+## 7. Data Converter batch (patch 0015)
+
+Patch `0015-checked-data-converter-frame-ranges-and-stack-capacities.patch` covers the Data Converter frame-range and temporary-buffer portion of REPAIR-004.
+
+The patch adds `ma_data_converter_get_stack_buffer_capacity()`, which gets the checked one-frame byte size, divides the fixed stack-buffer budget by that size, and returns `MA_TOO_BIG` if one frame cannot fit. This prevents BPF-zero division and zero-capacity processing loops.
+
+The public `ma_data_converter_process_pcm_frames()` validates complete memory spans only when the corresponding pointer and frame-count pointer are both present. This preserves the documented semantics:
+- `pFramesIn == NULL`: unbounded zero source; no input memory span exists to validate.
+- `pFramesOut == NULL`: seek/discard; no output memory span exists to validate.
+- Missing count pointers still mean zero frames in that direction.
+
+Covered execution paths:
+- Passthrough and format-only byte-copy/zero paths.
+- Resample-with-format-conversion helper.
+- Channels-only conversion, including a NULL-output seek fast path because channel-only conversion has no time-dependent state.
+- Resample-first and channels-first paths, including checked stack-buffer capacities and checked pointer offsets.
+- The direct resample-only path continues to delegate to the Resampler API.
+
+The fallback estimate `(outputFrames * sampleRateIn) / sampleRateOut` now checks the multiplication before evaluating it.
+
+`tests/data_converter_frame_range.c` is wired to `data-converter-range` and aggregate `make check`. It covers oversized caller spans, count preservation on early rejection, passthrough, NULL-input silence, format-only silence, stack-capacity limits and channel-only NULL-output seek. It has not been compiled or executed.
+
+Still open: Linear Resampler LPF-helper caller ranges outside Data Converter; Data Source/AudioBuffer/Decoder/Resource Manager/Engine; common Device callbacks and native backends.
+
+## 8. Recommended transfer order
 
 1. Public DSP and converter processing paths (filters, Fader/Panner, Channel Converter and Data Converter).
 2. Data Source, AudioBuffer, Decoder and Resource Manager ranges/cursor/cache sizes.
@@ -245,8 +271,8 @@ Covered paths and decisions:
 4. Native backends one family at a time: Windows; PulseAudio/JACK; CoreAudio; sndio/audio(4)/OSS; OpenSL ES.
 5. Revisit the ma_get_bytes_per_frame() return type only after every call site's arithmetic width, local destination type, pointer offset and native field constraint has an explicit disposition.
 
-## 8. Validation boundary
+## 9. Validation boundary
 
-This inventory was generated from the immutable upstream header blob above, not a modified generated header. The 131-call count records the original upstream call sites before numbered patches; patches 0013 and 0014 remove/rewrite several BPF expressions in their covered functions. The new range helper is a separate helper. This is static source inventory only: no compilation, runtime test, sanitizer run, native SDK build or 32-bit runtime test is claimed.
+This inventory was generated from the immutable upstream header blob above, not a modified generated header. The 131-call count records the original upstream call sites before numbered patches; patches 0013, 0014 and 0015 remove/rewrite several BPF expressions in their covered functions. The new range helper is a separate helper. This is static source inventory only: no compilation, runtime test, sanitizer run, native SDK build or 32-bit runtime test is claimed.
 
 **Inventory consistency:** 131 call sites across 9 consumer groups; 74 enclosing functions were identified.
