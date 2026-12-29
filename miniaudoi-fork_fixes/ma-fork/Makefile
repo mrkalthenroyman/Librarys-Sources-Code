@@ -17,6 +17,8 @@ header:   ; tools/apply-patches.sh
 size-max-preprocessor: header  ## Regression: SIZE_MAX may be a cast expression in preprocessor conditions
 	$(CC) -std=gnu89 -Wall -Wextra -pedantic $(INC) tests/size_max_preprocessor.c -o build/size_max_preprocessor
 	./build/size_max_preprocessor
+	$(CC) -std=gnu89 -Wall -Wextra -pedantic -DMA_USE_STDINT $(INC) tests/size_max_preprocessor.c -o build/size_max_preprocessor_stdint
+	./build/size_max_preprocessor_stdint
 tones:    ; @test -f $(TONES) || (mkdir -p /tmp/rt && cd /tmp/rt && sox -n -r 44100 -c 2 -b 16 tone.wav synth 12 sine 440 sine 660 tremolo 5 && flac -s -f tone.wav -o tone.flac && lame --quiet tone.wav tone.mp3)
 
 warnings: header   ## must stay at zero warnings (library and every extension, C89/C11/C++17)
