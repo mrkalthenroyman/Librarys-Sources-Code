@@ -179,7 +179,7 @@ Decoder stack-buffer capacities and pointer advances, full decode allocation, Re
 | ma_engine_node_process_pcm_frames__sound() | 2 | 77199, 77225 |
 | ma_sound_init_from_data_source_internal() | 1 | 78740 |
 
-## 3. Reconciliation with patches 0009–0018
+## 3. Reconciliation with patches 0009–0019
 
 | Existing patch | Call-site coverage confirmed | Remaining boundary |
 
@@ -194,6 +194,7 @@ Decoder stack-buffer capacities and pointer advances, full decode allocation, Re
 | 0016 — checked Linear Resampler ranges and zero-frame paths | The built-in Linear Resampler validates input and output spans through `ma_get_pcm_frame_range_size()` before processing. `NULL` input still means an infinite zero source; `NULL` output still means seek. If only one frame-count pointer is omitted, a local zero counter is used to preserve the public Resampler contract; both omitted remains invalid. Zero output capacity consumes no input and bypasses span checks. The same patch adds zero-output/no-common-frame early returns to Data Converter paths before stack-capacity calculations. | Direct Linear Resampler calls are now covered at the public entry point. Remaining consumer work is Data Source/AudioBuffer, Decoder/Resource Manager/Engine, common Device and native backend fields. |
 | 0017 — checked Data Source and AudioBuffer ranges | Validates writable output span in the generic data-source chaining helper before it can consume frames; recomputes per-iteration output pointers with `ma_offset_pcm_frames_ptr()`. In the backend discard path, obtains bytes-per-frame from the checked range helper and rejects a zero-frame stack-buffer capacity. AudioBufferRef read/map guard cursor bounds and use checked PCM frame offsets; read APIs return 0 before cursor mutation when an actual output span or backing buffer is not representable. AudioBuffer and paged page allocations use checked frame-to-byte conversion and check header+data addition against `SIZE_MAX`. | Decoder/Resource Manager/Engine, common Device and native backend size consumers remain open. |
 | 0018 — Data Converter partial-progress error handling | When a resampler returns an error after reporting valid input consumption/output production, the resample/format path now performs the required post-format conversion and counts that partial work before propagating the error. The channels-only path reports its actual completed frame count instead of unconditionally reporting the requested minimum. Resample-first and channels-first paths publish accurate input/output progress on error; channel-converter errors also preserve counts from earlier completed iterations. Existing 0015–0016 range checks, stack-capacity checks, zero-frame fast paths and NULL-buffer semantics are retained. | Device callback/cache helpers that consume Data Converter results remain open for a separate pass; patch 0018 does not claim to propagate errors through native backends. |
+| 0019 — custom Resampler backend count validation | `ma_resampler_process_pcm_frames()` snapshots the caller's requested input/output frame capacities before dispatching to a custom backend. If the backend over-reports either count, both non-NULL count outputs are reset to zero and `MA_INVALID_DATA` is returned. Valid smaller partial counts, including partial progress paired with a backend error, remain unchanged. This prevents a faulty third-party backend from feeding oversized counts into higher-level pointer offsets, cache accounting and loop bounds. | Regression target `resampler-custom-backend-count-guard` covers input and output over-reporting, one omitted count pointer at a time, the both-counts-omitted public error, and valid partial progress with `MA_IO_ERROR`. Test is wired to `make check`; it has not been compiled or run. |
 
 No global return-type change has been made: ma_get_bytes_per_frame() still returns ma_uint32 in immutable upstream. Several call sites assign it to narrow locals or pass the result to native structures. Widening the helper without simultaneously fixing those consumers could merely move truncation to a later assignment or create unsafe implicit narrowing.
 
@@ -303,6 +304,14 @@ Owned AudioBuffer and paged-page allocation paths calculate frame data bytes thr
 `tests/data_source_audio_buffer_range.c` covers oversized reads without cursor mutation, ordinary/partial reads, invalid map cursors, discard-buffer capacity rejection, normal AudioBuffer copying and oversized AudioBuffer/paged-page allocations. The target is `data-source-audio-buffer-range` and is part of `make check`; it has not been compiled or executed.
 
 Still open within REPAIR-004: Decoder/Resource Manager/Engine consumers, common Device callbacks/caches and native backend fields.
+### 7.2. Custom Resampler backend count validation (patch 0019)
+
+The pinned upstream wrapper forwards `pFrameCountIn` and `pFrameCountOut` to `onProcess()` and immediately returns the backend result. It does not retain the original supplied capacities or verify that the backend's returned counts fit within them. A custom backend that over-reports can therefore make the caller believe more input was consumed or more output was written than the buffers actually contain.
+
+Patch `0019-reject-custom-resampler-overreported-frame-counts.patch` adds a guard at the custom-backend boundary. It snapshots the two capacities before the callback. If either returned count exceeds its original capacity, all available count outputs are reset to zero and `MA_INVALID_DATA` is returned. Smaller partial counts are retained, even when the backend returns an error; this is required for compatibility with patch 0018's partial-progress behavior. The patch does not change public structs or signatures.
+
+`tests/resampler_custom_backend_count_guard.c` covers both over-report directions, each optional count-pointer form, the both-counts-omitted invalid-argument case, and valid partial counts accompanying `MA_IO_ERROR`. The Makefile target is `resampler-custom-backend-count-guard` and is part of `make check`. It has not been compiled or run.
+
 ## 10. Recommended transfer order
 
 1. Public DSP and converter processing paths (filters, Fader/Panner, Channel Converter and Data Converter).
