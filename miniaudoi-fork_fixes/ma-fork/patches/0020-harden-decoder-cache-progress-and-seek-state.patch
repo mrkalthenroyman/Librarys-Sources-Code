@@ -1,0 +1,798 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -1,100 +1,103 @@
+-static ma_result ma_decoder__init_data_converter(ma_decoder* pDecoder, const ma_decoder_config* pConfig)
+-{
+-    ma_result result;
+-    ma_data_converter_config converterConfig;
+-    ma_format internalFormat;
+-    ma_uint32 internalChannels;
+-    ma_uint32 internalSampleRate;
+-    ma_channel internalChannelMap[MA_MAX_CHANNELS];
+-
+-    MA_ASSERT(pDecoder != NULL);
+-    MA_ASSERT(pConfig  != NULL);
+-
+-    result = ma_data_source_get_data_format(pDecoder->pBackend, &internalFormat, &internalChannels, &internalSampleRate, internalChannelMap, ma_countof(internalChannelMap));
+-    if (result != MA_SUCCESS) {
+-        return result;  /* Failed to retrieve the internal data format. */
+-    }
+-
+-
+-    /* Make sure we're not asking for too many channels. */
+-    if (pConfig->channels > MA_MAX_CHANNELS) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    /* The internal channels should have already been validated at a higher level, but we'll do it again explicitly here for safety. */
+-    if (internalChannels > MA_MAX_CHANNELS) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-
+-    /* Output format. */
+-    if (pConfig->format == ma_format_unknown) {
+-        pDecoder->outputFormat = internalFormat;
+-    } else {
+-        pDecoder->outputFormat = pConfig->format;
+-    }
+-
+-    if (pConfig->channels == 0) {
+-        pDecoder->outputChannels = internalChannels;
+-    } else {
+-        pDecoder->outputChannels = pConfig->channels;
+-    }
+-
+-    if (pConfig->sampleRate == 0) {
+-        pDecoder->outputSampleRate = internalSampleRate;
+-    } else {
+-        pDecoder->outputSampleRate = pConfig->sampleRate;
+-    }
+-
+-    converterConfig = ma_data_converter_config_init(
+-        internalFormat,     pDecoder->outputFormat,
+-        internalChannels,   pDecoder->outputChannels,
+-        internalSampleRate, pDecoder->outputSampleRate
+-    );
+-    converterConfig.pChannelMapIn          = internalChannelMap;
+-    converterConfig.pChannelMapOut         = pConfig->pChannelMap;
+-    converterConfig.channelMixMode         = pConfig->channelMixMode;
+-    converterConfig.ditherMode             = pConfig->ditherMode;
+-    converterConfig.allowDynamicSampleRate = MA_FALSE;   /* Never allow dynamic sample rate conversion. Setting this to true will disable passthrough optimizations. */
+-    converterConfig.resampling             = pConfig->resampling;
+-
+-    result = ma_data_converter_init(&converterConfig, &pDecoder->allocationCallbacks, &pDecoder->converter);
+-    if (result != MA_SUCCESS) {
+-        return result;
+-    }
+-
+-    /*
+-    Now that we have the decoder we need to determine whether or not we need a heap-allocated cache. We'll
+-    need this if the data converter does not support calculation of the required input frame count. To
+-    determine support for this we'll just run a test.
+-    */
+-    {
+-        ma_uint64 unused;
+-
+-        result = ma_data_converter_get_required_input_frame_count(&pDecoder->converter, 1, &unused);
+-        if (result != MA_SUCCESS) {
+-            /*
+-            We were unable to calculate the required input frame count which means we'll need to use
+-            a heap-allocated cache.
+-            */
+-            ma_uint64 inputCacheCapSizeInBytes;
+-
+-            pDecoder->inputCacheCap = MA_DATA_CONVERTER_STACK_BUFFER_SIZE / ma_get_bytes_per_frame(internalFormat, internalChannels);
+-
+-            /* Not strictly necessary, but keeping here for safety in case we change the default value of pDecoder->inputCacheCap. */
+-            inputCacheCapSizeInBytes = pDecoder->inputCacheCap * ma_get_bytes_per_frame(internalFormat, internalChannels);
+-            if (inputCacheCapSizeInBytes > MA_SIZE_MAX) {
+-                ma_data_converter_uninit(&pDecoder->converter, &pDecoder->allocationCallbacks);
+-                return MA_OUT_OF_MEMORY;
+-            }
+-
+-            pDecoder->pInputCache = ma_malloc((size_t)inputCacheCapSizeInBytes, &pDecoder->allocationCallbacks);    /* Safe cast to size_t. */
+-            if (pDecoder->pInputCache == NULL) {
+-                ma_data_converter_uninit(&pDecoder->converter, &pDecoder->allocationCallbacks);
+-                return MA_OUT_OF_MEMORY;
+-            }
+-        }
+-    }
+-
+-    return MA_SUCCESS;
+-}
++static ma_result ma_decoder__init_data_converter(ma_decoder* pDecoder, const ma_decoder_config* pConfig)
++{
++    ma_result result;
++    ma_data_converter_config converterConfig;
++    ma_format internalFormat;
++    ma_uint32 internalChannels;
++    ma_uint32 internalSampleRate;
++    ma_channel internalChannelMap[MA_MAX_CHANNELS];
++
++    MA_ASSERT(pDecoder != NULL);
++    MA_ASSERT(pConfig  != NULL);
++
++    result = ma_data_source_get_data_format(pDecoder->pBackend, &internalFormat, &internalChannels, &internalSampleRate, internalChannelMap, ma_countof(internalChannelMap));
++    if (result != MA_SUCCESS) {
++        return result;  /* Failed to retrieve the internal data format. */
++    }
++
++
++    /* Make sure we're not asking for too many channels. */
++    if (pConfig->channels > MA_MAX_CHANNELS) {
++        return MA_INVALID_ARGS;
++    }
++
++    /* The internal channels should have already been validated at a higher level, but we'll do it again explicitly here for safety. */
++    if (internalChannels > MA_MAX_CHANNELS) {
++        return MA_INVALID_ARGS;
++    }
++
++
++    /* Output format. */
++    if (pConfig->format == ma_format_unknown) {
++        pDecoder->outputFormat = internalFormat;
++    } else {
++        pDecoder->outputFormat = pConfig->format;
++    }
++
++    if (pConfig->channels == 0) {
++        pDecoder->outputChannels = internalChannels;
++    } else {
++        pDecoder->outputChannels = pConfig->channels;
++    }
++
++    if (pConfig->sampleRate == 0) {
++        pDecoder->outputSampleRate = internalSampleRate;
++    } else {
++        pDecoder->outputSampleRate = pConfig->sampleRate;
++    }
++
++    converterConfig = ma_data_converter_config_init(
++        internalFormat,     pDecoder->outputFormat,
++        internalChannels,   pDecoder->outputChannels,
++        internalSampleRate, pDecoder->outputSampleRate
++    );
++    converterConfig.pChannelMapIn          = internalChannelMap;
++    converterConfig.pChannelMapOut         = pConfig->pChannelMap;
++    converterConfig.channelMixMode         = pConfig->channelMixMode;
++    converterConfig.ditherMode             = pConfig->ditherMode;
++    converterConfig.allowDynamicSampleRate = MA_FALSE;   /* Never allow dynamic sample rate conversion. Setting this to true will disable passthrough optimizations. */
++    converterConfig.resampling             = pConfig->resampling;
++
++    result = ma_data_converter_init(&converterConfig, &pDecoder->allocationCallbacks, &pDecoder->converter);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    /*
++    Now that we have the decoder we need to determine whether or not we need a heap-allocated cache. We'll
++    need this if the data converter does not support calculation of the required input frame count. To
++    determine support for this we'll just run a test.
++    */
++    {
++        ma_uint64 unused;
++
++        result = ma_data_converter_get_required_input_frame_count(&pDecoder->converter, 1, &unused);
++        if (result != MA_SUCCESS) {
++            /*
++            We were unable to calculate the required input frame count which means we'll need to use
++            a heap-allocated cache.
++            */
++            size_t inputCacheCapSizeInBytes;
++
++            result = ma_data_converter_get_stack_buffer_capacity(internalFormat, internalChannels, MA_DATA_CONVERTER_STACK_BUFFER_SIZE, &pDecoder->inputCacheCap);
++            if (result != MA_SUCCESS) {
++                ma_data_converter_uninit(&pDecoder->converter, &pDecoder->allocationCallbacks);
++                return result;
++            }
++
++            result = ma_get_pcm_frame_range_size(internalFormat, internalChannels, pDecoder->inputCacheCap, &inputCacheCapSizeInBytes);
++            if (result != MA_SUCCESS || inputCacheCapSizeInBytes == 0) {
++                ma_data_converter_uninit(&pDecoder->converter, &pDecoder->allocationCallbacks);
++                return (result != MA_SUCCESS) ? result : MA_INVALID_DATA;
++            }
++
++            pDecoder->pInputCache = ma_malloc(inputCacheCapSizeInBytes, &pDecoder->allocationCallbacks);
++            if (pDecoder->pInputCache == NULL) {
++                ma_data_converter_uninit(&pDecoder->converter, &pDecoder->allocationCallbacks);
++                return MA_OUT_OF_MEMORY;
++            }
++        }
++    }
++
++    return MA_SUCCESS;
++}
+@@ -1,167 +1,338 @@
+-MA_API ma_result ma_decoder_read_pcm_frames(ma_decoder* pDecoder, void* pFramesOut, ma_uint64 frameCount, ma_uint64* pFramesRead)
+-{
+-    ma_result result = MA_SUCCESS;
+-    ma_uint64 totalFramesReadOut;
+-    void* pRunningFramesOut;
+-
+-    if (pFramesRead != NULL) {
+-        *pFramesRead = 0;   /* Safety. */
+-    }
+-
+-    if (frameCount == 0) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pDecoder == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pDecoder->pBackend == NULL) {
+-        return MA_INVALID_OPERATION;
+-    }
+-
+-    /* Fast path. */
+-    if (pDecoder->converter.isPassthrough) {
+-        result = ma_data_source_read_pcm_frames(pDecoder->pBackend, pFramesOut, frameCount, &totalFramesReadOut);
+-    } else {
+-        /*
+-        Getting here means we need to do data conversion. If we're seeking forward and are _not_ doing resampling we can run this in a fast path. If we're doing resampling we
+-        need to run through each sample because we need to ensure its internal cache is updated.
+-        */
+-        if (pFramesOut == NULL && pDecoder->converter.hasResampler == MA_FALSE) {
+-            result = ma_data_source_read_pcm_frames(pDecoder->pBackend, NULL, frameCount, &totalFramesReadOut);
+-        } else {
+-            /* Slow path. Need to run everything through the data converter. */
+-            ma_format internalFormat;
+-            ma_uint32 internalChannels;
+-
+-            totalFramesReadOut = 0;
+-            pRunningFramesOut  = pFramesOut;
+-
+-            result = ma_data_source_get_data_format(pDecoder->pBackend, &internalFormat, &internalChannels, NULL, NULL, 0);
+-            if (result != MA_SUCCESS) {
+-                return result;   /* Failed to retrieve the internal format and channel count. */
+-            }
+-
+-            /*
+-            We run a different path depending on whether or not we are using a heap-allocated
+-            intermediary buffer or not. If the data converter does not support the calculation of
+-            the required number of input frames, we'll use the heap-allocated path. Otherwise we'll
+-            use the stack-allocated path.
+-            */
+-            if (pDecoder->pInputCache != NULL) {
+-                /* We don't have a way of determining the required number of input frames, so need to persistently store input data in a cache. */
+-                while (totalFramesReadOut < frameCount) {
+-                    ma_uint64 framesToReadThisIterationIn;
+-                    ma_uint64 framesToReadThisIterationOut;
+-
+-                    /* If there's any data available in the cache, that needs to get processed first. */
+-                    if (pDecoder->inputCacheRemaining > 0) {
+-                        framesToReadThisIterationOut = (frameCount - totalFramesReadOut);
+-                        framesToReadThisIterationIn  = framesToReadThisIterationOut;
+-                        if (framesToReadThisIterationIn > pDecoder->inputCacheRemaining) {
+-                            framesToReadThisIterationIn = pDecoder->inputCacheRemaining;
+-                        }
+-
+-                        result = ma_data_converter_process_pcm_frames(&pDecoder->converter, ma_offset_pcm_frames_ptr(pDecoder->pInputCache, pDecoder->inputCacheConsumed, internalFormat, internalChannels), &framesToReadThisIterationIn, pRunningFramesOut, &framesToReadThisIterationOut);
+-                        if (result != MA_SUCCESS) {
+-                            break;
+-                        }
+-
+-                        pDecoder->inputCacheConsumed  += framesToReadThisIterationIn;
+-                        pDecoder->inputCacheRemaining -= framesToReadThisIterationIn;
+-
+-                        totalFramesReadOut += framesToReadThisIterationOut;
+-
+-                        if (pRunningFramesOut != NULL) {
+-                            pRunningFramesOut = ma_offset_ptr(pRunningFramesOut, framesToReadThisIterationOut * ma_get_bytes_per_frame(pDecoder->outputFormat, pDecoder->outputChannels));
+-                        }
+-
+-                        if (framesToReadThisIterationIn == 0 && framesToReadThisIterationOut == 0) {
+-                            break;  /* We're done. */
+-                        }
+-                    }
+-
+-                    /* Getting here means there's no data in the cache and we need to fill it up from the data source. */
+-                    if (pDecoder->inputCacheRemaining == 0) {
+-                        pDecoder->inputCacheConsumed = 0;
+-
+-                        result = ma_data_source_read_pcm_frames(pDecoder->pBackend, pDecoder->pInputCache, pDecoder->inputCacheCap, &pDecoder->inputCacheRemaining);
+-                        if (result != MA_SUCCESS) {
+-                            break;
+-                        }
+-                    }
+-                }
+-            } else {
+-                /* We have a way of determining the required number of input frames so just use the stack. */
+-                while (totalFramesReadOut < frameCount) {
+-                    ma_uint8 pIntermediaryBuffer[MA_DATA_CONVERTER_STACK_BUFFER_SIZE];  /* In internal format. */
+-                    ma_uint64 intermediaryBufferCap = sizeof(pIntermediaryBuffer) / ma_get_bytes_per_frame(internalFormat, internalChannels);
+-                    ma_uint64 framesToReadThisIterationIn;
+-                    ma_uint64 framesReadThisIterationIn;
+-                    ma_uint64 framesToReadThisIterationOut;
+-                    ma_uint64 framesReadThisIterationOut;
+-                    ma_uint64 requiredInputFrameCount;
+-
+-                    framesToReadThisIterationOut = (frameCount - totalFramesReadOut);
+-                    framesToReadThisIterationIn = framesToReadThisIterationOut;
+-                    if (framesToReadThisIterationIn > intermediaryBufferCap) {
+-                        framesToReadThisIterationIn = intermediaryBufferCap;
+-                    }
+-
+-                    ma_data_converter_get_required_input_frame_count(&pDecoder->converter, framesToReadThisIterationOut, &requiredInputFrameCount);
+-                    if (framesToReadThisIterationIn > requiredInputFrameCount) {
+-                        framesToReadThisIterationIn = requiredInputFrameCount;
+-                    }
+-
+-                    if (requiredInputFrameCount > 0) {
+-                        result = ma_data_source_read_pcm_frames(pDecoder->pBackend, pIntermediaryBuffer, framesToReadThisIterationIn, &framesReadThisIterationIn);
+-
+-                        /*
+-                        Note here that even if we've reached the end, we don't want to abort because there might be more output frames needing to be
+-                        generated from cached input data, which might happen if resampling is being performed.
+-                        */
+-                        if (result != MA_SUCCESS && result != MA_AT_END) {
+-                            break;
+-                        }
+-                    } else {
+-                        framesReadThisIterationIn = 0;
+-                        pIntermediaryBuffer[0] = 0; /* <-- This is just to silence a static analysis warning. */
+-                    }
+-
+-                    /*
+-                    At this point we have our decoded data in input format and now we need to convert to output format. Note that even if we didn't read any
+-                    input frames, we still want to try processing frames because there may some output frames generated from cached input data.
+-                    */
+-                    framesReadThisIterationOut = framesToReadThisIterationOut;
+-                    result = ma_data_converter_process_pcm_frames(&pDecoder->converter, pIntermediaryBuffer, &framesReadThisIterationIn, pRunningFramesOut, &framesReadThisIterationOut);
+-                    if (result != MA_SUCCESS) {
+-                        break;
+-                    }
+-
+-                    totalFramesReadOut += framesReadThisIterationOut;
+-
+-                    if (pRunningFramesOut != NULL) {
+-                        pRunningFramesOut = ma_offset_ptr(pRunningFramesOut, framesReadThisIterationOut * ma_get_bytes_per_frame(pDecoder->outputFormat, pDecoder->outputChannels));
+-                    }
+-
+-                    if (framesReadThisIterationIn == 0 && framesReadThisIterationOut == 0) {
+-                        break;  /* We're done. */
+-                    }
+-                }
+-            }
+-        }
+-    }
+-
+-    pDecoder->readPointerInPCMFrames += totalFramesReadOut;
+-
+-    if (pFramesRead != NULL) {
+-        *pFramesRead = totalFramesReadOut;
+-    }
+-
+-    if (result == MA_SUCCESS && totalFramesReadOut == 0) {
+-        result =  MA_AT_END;
+-    }
+-
+-    return result;
+-}
++MA_API ma_result ma_decoder_read_pcm_frames(ma_decoder* pDecoder, void* pFramesOut, ma_uint64 frameCount, ma_uint64* pFramesRead)
++{
++    ma_result result = MA_SUCCESS;
++    ma_uint64 totalFramesReadOut = 0;
++    void* pRunningFramesOut = pFramesOut;
++
++    if (pFramesRead != NULL) {
++        *pFramesRead = 0;   /* Safety. */
++    }
++
++    if (frameCount == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pDecoder == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pDecoder->pBackend == NULL) {
++        return MA_INVALID_OPERATION;
++    }
++
++    /* Keep the decoder's logical output-frame cursor representable. */
++    if (frameCount > ((ma_uint64)-1 - pDecoder->readPointerInPCMFrames)) {
++        return MA_TOO_BIG;
++    }
++
++    /* Fast path. */
++    if (pDecoder->converter.isPassthrough) {
++        result = ma_data_source_read_pcm_frames(pDecoder->pBackend, pFramesOut, frameCount, &totalFramesReadOut);
++        if (totalFramesReadOut > frameCount) {
++            totalFramesReadOut = 0;
++            result = MA_INVALID_DATA;
++        }
++    } else {
++        /*
++        Getting here means we need to do data conversion. If we're seeking forward and are _not_ doing resampling we can run this in a fast path. If we're doing resampling we
++        need to run through each sample because we need to ensure its internal cache is updated.
++        */
++        if (pFramesOut == NULL && pDecoder->converter.hasResampler == MA_FALSE) {
++            result = ma_data_source_read_pcm_frames(pDecoder->pBackend, NULL, frameCount, &totalFramesReadOut);
++            if (totalFramesReadOut > frameCount) {
++                totalFramesReadOut = 0;
++                result = MA_INVALID_DATA;
++            }
++        } else {
++            /* Slow path. Need to run everything through the data converter. */
++            ma_format internalFormat;
++            ma_uint32 internalChannels;
++            ma_uint32 internalSampleRate;
++
++            totalFramesReadOut = 0;
++            pRunningFramesOut = pFramesOut;
++
++            result = ma_data_source_get_data_format(pDecoder->pBackend, &internalFormat, &internalChannels, &internalSampleRate, NULL, 0);
++            if (result != MA_SUCCESS) {
++                return result;   /* Failed to retrieve the internal data format. */
++            }
++
++            /* The converter and any allocated input cache use the format captured at initialization. */
++            if (internalFormat != pDecoder->converter.formatIn ||
++                internalChannels != pDecoder->converter.channelsIn ||
++                internalSampleRate != pDecoder->converter.sampleRateIn) {
++                return MA_INVALID_DATA;
++            }
++
++            /*
++            We run a different path depending on whether or not we are using a heap-allocated
++            intermediary buffer or not. If the data converter does not support the calculation of
++            the required number of input frames, we'll use the heap-allocated path. Otherwise we'll
++            use the stack-allocated path.
++            */
++            if (pDecoder->pInputCache != NULL) {
++                ma_result sourceReadResult = MA_SUCCESS;
++                ma_bool32 sourceResultPending = MA_FALSE;
++
++                /* Validate the persistent input-cache state before deriving any pointer from it. */
++                if (pDecoder->inputCacheCap == 0 ||
++                    pDecoder->inputCacheConsumed > pDecoder->inputCacheCap ||
++                    pDecoder->inputCacheRemaining > (pDecoder->inputCacheCap - pDecoder->inputCacheConsumed)) {
++                    return MA_INVALID_DATA;
++                }
++
++                while (totalFramesReadOut < frameCount) {
++                    if (pDecoder->inputCacheRemaining > 0) {
++                        ma_uint64 framesToReadThisIterationIn;
++                        ma_uint64 framesToReadThisIterationOut;
++                        ma_uint64 framesAvailableThisIterationIn;
++                        ma_uint64 framesRequestedThisIterationOut;
++                        const void* pFramesInThisIteration;
++
++                        /* If there's any data available in the cache, that needs to get processed first. */
++                        framesToReadThisIterationOut = frameCount - totalFramesReadOut;
++                        framesToReadThisIterationIn = framesToReadThisIterationOut;
++                        if (framesToReadThisIterationIn > pDecoder->inputCacheRemaining) {
++                            framesToReadThisIterationIn = pDecoder->inputCacheRemaining;
++                        }
++
++                        framesAvailableThisIterationIn = framesToReadThisIterationIn;
++                        framesRequestedThisIterationOut = framesToReadThisIterationOut;
++                        pFramesInThisIteration = ma_offset_pcm_frames_const_ptr(pDecoder->pInputCache, pDecoder->inputCacheConsumed, internalFormat, internalChannels);
++                        if (pFramesInThisIteration == NULL) {
++                            result = MA_TOO_BIG;
++                            break;
++                        }
++
++                        if (pFramesOut != NULL) {
++                            pRunningFramesOut = ma_offset_pcm_frames_ptr(pFramesOut, totalFramesReadOut, pDecoder->outputFormat, pDecoder->outputChannels);
++                            if (pRunningFramesOut == NULL) {
++                                result = MA_TOO_BIG;
++                                break;
++                            }
++                        } else {
++                            pRunningFramesOut = NULL;
++                        }
++
++                        result = ma_data_converter_process_pcm_frames(&pDecoder->converter, pFramesInThisIteration, &framesToReadThisIterationIn, pRunningFramesOut, &framesToReadThisIterationOut);
++                        if (framesToReadThisIterationIn > framesAvailableThisIterationIn ||
++                            framesToReadThisIterationOut > framesRequestedThisIterationOut) {
++                            result = MA_INVALID_DATA;
++                            break;
++                        }
++
++                        /* Account for valid partial progress even when the converter reports an error. */
++                        pDecoder->inputCacheConsumed += framesToReadThisIterationIn;
++                        pDecoder->inputCacheRemaining -= framesToReadThisIterationIn;
++                        totalFramesReadOut += framesToReadThisIterationOut;
++
++                        if (result != MA_SUCCESS) {
++                            break;
++                        }
++
++                        if (framesToReadThisIterationIn == 0 && framesToReadThisIterationOut == 0) {
++                            if (sourceResultPending) {
++                                result = sourceReadResult;
++                            }
++                            break;  /* No progress is possible with the current cache contents. */
++                        }
++                    }
++
++                    if (pDecoder->inputCacheRemaining == 0) {
++                        if (sourceResultPending) {
++                            ma_uint64 framesToReadThisIterationIn = 0;
++                            ma_uint64 framesToReadThisIterationOut = frameCount - totalFramesReadOut;
++
++                            if (pFramesOut != NULL) {
++                                pRunningFramesOut = ma_offset_pcm_frames_ptr(pFramesOut, totalFramesReadOut, pDecoder->outputFormat, pDecoder->outputChannels);
++                                if (pRunningFramesOut == NULL) {
++                                    result = MA_TOO_BIG;
++                                    break;
++                                }
++                            } else {
++                                pRunningFramesOut = NULL;
++                            }
++
++                            /* Give a resampler one or more zero-input calls to drain already-buffered output. */
++                            result = ma_data_converter_process_pcm_frames(&pDecoder->converter, pDecoder->pInputCache, &framesToReadThisIterationIn, pRunningFramesOut, &framesToReadThisIterationOut);
++                            if (framesToReadThisIterationIn != 0 || framesToReadThisIterationOut > (frameCount - totalFramesReadOut)) {
++                                result = MA_INVALID_DATA;
++                                break;
++                            }
++
++                            totalFramesReadOut += framesToReadThisIterationOut;
++
++                            if (result != MA_SUCCESS) {
++                                break;
++                            }
++
++                            if (framesToReadThisIterationOut == 0) {
++                                result = sourceReadResult;
++                                break;
++                            }
++                        } else {
++                            /* Getting here means there's no data in the cache and we need to fill it up from the data source. */
++                            pDecoder->inputCacheConsumed = 0;
++                            pDecoder->inputCacheRemaining = 0;
++
++                            sourceReadResult = ma_data_source_read_pcm_frames(pDecoder->pBackend, pDecoder->pInputCache, pDecoder->inputCacheCap, &pDecoder->inputCacheRemaining);
++                            if (pDecoder->inputCacheRemaining > pDecoder->inputCacheCap) {
++                                result = MA_INVALID_DATA;
++                                break;
++                            }
++
++                            if (sourceReadResult != MA_SUCCESS) {
++                                sourceResultPending = MA_TRUE;
++                            } else if (pDecoder->inputCacheRemaining == 0) {
++                                result = MA_AT_END;
++                                break;
++                            }
++                        }
++                    }
++                }
++
++                if (sourceResultPending && result == MA_SUCCESS) {
++                    result = sourceReadResult;
++                }
++            } else {
++                /* We have a way of determining the required number of input frames so just use the stack. */
++                ma_uint64 intermediaryBufferCap;
++                result = ma_data_converter_get_stack_buffer_capacity(internalFormat, internalChannels, MA_DATA_CONVERTER_STACK_BUFFER_SIZE, &intermediaryBufferCap);
++                if (result != MA_SUCCESS) {
++                    return result;
++                }
++
++                while (totalFramesReadOut < frameCount) {
++                    ma_uint8 pIntermediaryBuffer[MA_DATA_CONVERTER_STACK_BUFFER_SIZE];  /* In internal format. */
++                    ma_uint64 framesToReadThisIterationIn;
++                    ma_uint64 framesReadThisIterationIn;
++                    ma_uint64 framesToReadThisIterationOut;
++                    ma_uint64 framesReadThisIterationOut;
++                    ma_uint64 requiredInputFrameCount;
++                    ma_result sourceReadResult = MA_SUCCESS;
++                    ma_bool32 sourceResultPending = MA_FALSE;
++
++                    framesToReadThisIterationOut = frameCount - totalFramesReadOut;
++                    framesToReadThisIterationIn = framesToReadThisIterationOut;
++                    if (framesToReadThisIterationIn > intermediaryBufferCap) {
++                        framesToReadThisIterationIn = intermediaryBufferCap;
++                    }
++
++                    result = ma_data_converter_get_required_input_frame_count(&pDecoder->converter, framesToReadThisIterationOut, &requiredInputFrameCount);
++                    if (result != MA_SUCCESS) {
++                        break;
++                    }
++
++                    if (framesToReadThisIterationIn > requiredInputFrameCount) {
++                        framesToReadThisIterationIn = requiredInputFrameCount;
++                    }
++
++                    if (requiredInputFrameCount > 0) {
++                        framesReadThisIterationIn = 0;
++                        sourceReadResult = ma_data_source_read_pcm_frames(pDecoder->pBackend, pIntermediaryBuffer, framesToReadThisIterationIn, &framesReadThisIterationIn);
++                        if (framesReadThisIterationIn > framesToReadThisIterationIn) {
++                            result = MA_INVALID_DATA;
++                            break;
++                        }
++                        if (sourceReadResult != MA_SUCCESS) {
++                            sourceResultPending = MA_TRUE;
++                        }
++                    } else {
++                        framesReadThisIterationIn = 0;
++                        pIntermediaryBuffer[0] = 0; /* <-- This is just to silence a static analysis warning. */
++                    }
++
++                    /*
++                    At this point we have our decoded data in input format and now we need to convert to output format. Even if no new input frames were
++                    read, there may be output frames available from the resampler's internal cache.
++                    */
++                    framesReadThisIterationOut = framesToReadThisIterationOut;
++                    if (pFramesOut != NULL) {
++                        pRunningFramesOut = ma_offset_pcm_frames_ptr(pFramesOut, totalFramesReadOut, pDecoder->outputFormat, pDecoder->outputChannels);
++                        if (pRunningFramesOut == NULL) {
++                            result = MA_TOO_BIG;
++                            break;
++                        }
++                    } else {
++                        pRunningFramesOut = NULL;
++                    }
++
++                    {
++                        ma_uint64 framesAvailableThisIterationIn = framesReadThisIterationIn;
++                        ma_uint64 framesRequestedThisIterationOut = framesReadThisIterationOut;
++
++                        result = ma_data_converter_process_pcm_frames(&pDecoder->converter, pIntermediaryBuffer, &framesReadThisIterationIn, pRunningFramesOut, &framesReadThisIterationOut);
++                        if (framesReadThisIterationIn > framesAvailableThisIterationIn ||
++                            framesReadThisIterationOut > framesRequestedThisIterationOut) {
++                            result = MA_INVALID_DATA;
++                            break;
++                        }
++                    }
++
++                    totalFramesReadOut += framesReadThisIterationOut;
++
++                    if (result != MA_SUCCESS) {
++                        break;
++                    }
++
++                    if (sourceResultPending && sourceReadResult != MA_AT_END) {
++                        result = sourceReadResult;
++                        break;
++                    }
++
++                    if (framesReadThisIterationIn == 0 && framesReadThisIterationOut == 0) {
++                        if (sourceResultPending) {
++                            result = sourceReadResult;
++                        }
++                        break;  /* No more input or output is available. */
++                    }
++
++                    if (sourceResultPending && sourceReadResult == MA_AT_END) {
++                        /* The source is exhausted; continue with zero input to drain any buffered resampler output. */
++                        while (totalFramesReadOut < frameCount) {
++                            ma_uint64 zeroInputFrameCount = 0;
++                            ma_uint64 drainOutputFrameCount = frameCount - totalFramesReadOut;
++                            if (pFramesOut != NULL) {
++                                pRunningFramesOut = ma_offset_pcm_frames_ptr(pFramesOut, totalFramesReadOut, pDecoder->outputFormat, pDecoder->outputChannels);
++                                if (pRunningFramesOut == NULL) {
++                                    result = MA_TOO_BIG;
++                                    break;
++                                }
++                            } else {
++                                pRunningFramesOut = NULL;
++                            }
++                            result = ma_data_converter_process_pcm_frames(&pDecoder->converter, pIntermediaryBuffer, &zeroInputFrameCount, pRunningFramesOut, &drainOutputFrameCount);
++                            if (zeroInputFrameCount != 0 || drainOutputFrameCount > (frameCount - totalFramesReadOut)) {
++                                result = MA_INVALID_DATA;
++                                break;
++                            }
++                            totalFramesReadOut += drainOutputFrameCount;
++                            if (result != MA_SUCCESS || drainOutputFrameCount == 0) {
++                                result = sourceReadResult;
++                                break;
++                            }
++                        }
++                        break;
++                    }
++                }
++            }
++        }
++    }
++
++    if (totalFramesReadOut > frameCount) {
++        totalFramesReadOut = 0;
++        result = MA_INVALID_DATA;
++    }
++
++    pDecoder->readPointerInPCMFrames += totalFramesReadOut;
++
++    if (pFramesRead != NULL) {
++        *pFramesRead = totalFramesReadOut;
++    }
++
++    if (result == MA_SUCCESS && totalFramesReadOut == 0) {
++        result = MA_AT_END;
++    }
++
++    return result;
++}
+@@ -1,41 +1,44 @@
+-MA_API ma_result ma_decoder_seek_to_pcm_frame(ma_decoder* pDecoder, ma_uint64 frameIndex)
+-{
+-    if (pDecoder == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pDecoder->pBackend != NULL) {
+-        ma_result result;
+-        ma_uint64 internalFrameIndex;
+-        ma_uint32 internalSampleRate;
+-        ma_uint64 currentFrameIndex;
+-
+-        result = ma_data_source_get_data_format(pDecoder->pBackend, NULL, NULL, &internalSampleRate, NULL, 0);
+-        if (result != MA_SUCCESS) {
+-            return result;  /* Failed to retrieve the internal sample rate. */
+-        }
+-
+-        if (internalSampleRate == pDecoder->outputSampleRate) {
+-            internalFrameIndex = frameIndex;
+-        } else {
+-            internalFrameIndex = ma_calculate_frame_count_after_resampling(internalSampleRate, pDecoder->outputSampleRate, frameIndex);
+-        }
+-
+-        /* Only seek if we're requesting a different frame to what we're currently sitting on. */
+-        ma_data_source_get_cursor_in_pcm_frames(pDecoder->pBackend, &currentFrameIndex);
+-        if (currentFrameIndex != internalFrameIndex) {
+-            result = ma_data_source_seek_to_pcm_frame(pDecoder->pBackend, internalFrameIndex);
+-            if (result == MA_SUCCESS) {
+-                pDecoder->readPointerInPCMFrames = frameIndex;
+-            }
+-
+-            /* Reset the data converter so that any cached data in the resampler is cleared. */
+-            ma_data_converter_reset(&pDecoder->converter);
+-        }
+-
+-        return result;
+-    }
+-
+-    /* Should never get here, but if we do it means onSeekToPCMFrame was not set by the backend. */
+-    return MA_INVALID_ARGS;
+-}
++MA_API ma_result ma_decoder_seek_to_pcm_frame(ma_decoder* pDecoder, ma_uint64 frameIndex)
++{
++    if (pDecoder == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pDecoder->pBackend != NULL) {
++        ma_result result;
++        ma_uint64 internalFrameIndex;
++        ma_uint32 internalSampleRate;
++
++        /* Compare against the decoder's logical cursor, not the backend cursor which may be read-ahead. */
++        if (pDecoder->readPointerInPCMFrames == frameIndex) {
++            return MA_SUCCESS;
++        }
++
++        result = ma_data_source_get_data_format(pDecoder->pBackend, NULL, NULL, &internalSampleRate, NULL, 0);
++        if (result != MA_SUCCESS) {
++            return result;  /* Failed to retrieve the internal sample rate. */
++        }
++
++        if (internalSampleRate == pDecoder->outputSampleRate) {
++            internalFrameIndex = frameIndex;
++        } else {
++            internalFrameIndex = ma_calculate_frame_count_after_resampling(internalSampleRate, pDecoder->outputSampleRate, frameIndex);
++        }
++
++        /* Always seek the backend when the logical decoder position changes; its cursor may be ahead due to input-cache read-ahead. */
++        result = ma_data_source_seek_to_pcm_frame(pDecoder->pBackend, internalFrameIndex);
++        if (result == MA_SUCCESS) {
++            pDecoder->readPointerInPCMFrames = frameIndex;
++            pDecoder->inputCacheConsumed = 0;
++            pDecoder->inputCacheRemaining = 0;
++
++            /* Clear converter state only after the backend seek has succeeded. */
++            (void)ma_data_converter_reset(&pDecoder->converter);
++        }
++
++        return result;
++    }
++
++    /* Should never get here, but if we do it means onSeekToPCMFrame was not set by the backend. */
++    return MA_INVALID_ARGS;
++}
