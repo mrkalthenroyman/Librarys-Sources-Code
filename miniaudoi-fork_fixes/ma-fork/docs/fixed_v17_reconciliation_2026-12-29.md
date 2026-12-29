@@ -85,27 +85,33 @@ The extension review findings remain open and unchanged: checked allocation/fini
 
 ## 5. Safe transfer procedure for the remaining repairs
 
-For every candidate from REPAIR-001 through REPAIR-017:
+For every candidate in the partial-source repair stream (through REPAIR-019):
 
 1. Identify the exact full-header function in the immutable upstream snapshot.
-2. Compare the current generated patch result (upstream + patches 0001–0007) with the fixed repair's intended behavior.
+2. Compare the immutable full-header implementation with the repair's intended behavior and the current generated result (upstream + all existing numbered patches).
 3. Mark the candidate as already present, genuinely missing, partially present, incompatible, or not applicable.
 4. Rebase only the missing behavior into a new numbered patch using full-header context. Do not paste a partial S1-S45 hunk directly.
-5. Verify that the new patch applies after 0001–0007 and does not change unrelated public structure layouts or API signatures.
+5. Verify that the new patch applies after the current patch stack and does not change unrelated public structure layouts or API signatures.
 6. Rebuild `build/miniaudio.h`; then run the targeted regression, the existing `make check` / `make check-tsan` gates, warning checks, and the applicable configuration/architecture checks. Patch 0008 is the first example of this rebasing procedure; it must pass these gates before being considered closed.
 7. Record exact source/patch/test hashes and native-platform limitations before closing the repair.
 
-Patch 0008, its focused regression source, the Makefile check target, and the README patch entry were added on the review branch. They have not yet been validated by running `tools/apply-patches.sh`, `make header`, or `make check`; no full-header build/test pass is claimed.
+Patches 0008–0018, their focused regression sources, Makefile check targets, and README entries were added on the review branch. The numbered patch files have been checked for static applicability to the immutable upstream header in order; no compiler, runtime, sanitizer or backend SDK pass is claimed for patches 0008–0018.
 
 ## 6. Current work position
 
 - Partial-source repair stream: through **REPAIR-019** (`fixed_v17`).
 - Independent fork review: **CORE-AUDIT-016**.
 - Current integration task: **fixed-v17 reconciliation against the ma-fork numbered patch stack**.
-- Completed in this pass: REPAIR-018 and REPAIR-019 were confirmed as already covered; REPAIR-001 through REPAIR-003 were rebased as patches 0008–0010; REPAIR-004's common-helper, filter/DSP, Channel Converter, Data Converter, Linear Resampler and Data Source/AudioBuffer portions were rebased as patches 0011 and 0013–0017; REPAIR-005 was rebased as patch 0012. Regression sources for 0008–0017 are wired into `make check`.
-- Patch-stack verification: the complete stack 0001–0017 was replayed against the immutable upstream header in order. All 152 hunks applied successfully at the expected adjusted context locations; patch 0017's 7 hunks all applied after 0001–0016. This is a static source/hunk applicability check, not a compiler or runtime test.
+- Completed in this pass: REPAIR-018 and REPAIR-019 were confirmed as already covered; REPAIR-001 through REPAIR-003 were rebased as patches 0008–0010; REPAIR-004's common-helper, filter/DSP, Channel Converter, Data Converter, Linear Resampler and Data Source/AudioBuffer portions were rebased as patches 0011 and 0013–0017; REPAIR-005 was rebased as patch 0012. A separate partial-progress error-handling correction, originally preserved in the fixed-v10→fixed-v11 repair artifacts, was compared against the immutable full header and rebased as patch 0018 for the four Data Converter execution paths. The related Device callback/cache portion remains open. Regression sources for 0008–0018 are wired into `make check`.
+- Patch-stack verification: the complete stack 0001–0018 was replayed against the immutable upstream header in order. All 166 hunks applied in sequence in the static replay; patch 0018 contributes 14 hunks after 0001–0017. This is a static source/hunk applicability check, not a compiler or runtime test.
 - REPAIR-004 inventory: the immutable complete upstream header contains 131 call sites of `ma_get_bytes_per_frame()` across 74 enclosing functions (plus the function definition). They are grouped and mapped in `docs/repair-004-callsite-inventory.md`. The global helper return type remains unchanged pending consumer-by-consumer semantic review.
-- Test status: none of the new 0008–0017 regression tests has been compiled or run against the generated header in this environment. No sanitizer, native backend SDK, 32-bit runtime or Audio Engine test is claimed. The Pink Noise 32-bit alignment and all newer PCM frame-range changes still need actual build/runtime validation.
-- Next code-transfer batch: continue REPAIR-004 through Decoder, Resource Manager and Engine consumers, then common Device callback/cache paths and native backend byte-size fields before REPAIR-006.
+- Test status: none of the new 0008–0018 regression tests has been compiled or run against the generated header in this environment. No sanitizer, native backend SDK, 32-bit runtime or Audio Engine test is claimed. The Pink Noise 32-bit alignment and all newer PCM frame-range changes still need actual build/runtime validation.
+- Next code-transfer batch: continue REPAIR-004 through Decoder, Resource Manager and Engine consumers, then reconcile the separate Device callback/cache partial-progress changes against patches 0005, 0006, 0015, 0016 and 0018, before reviewing native backend byte-size fields.
 
 **Do not merge this review branch to main until the generated full-header patch stack and its validation gates have been run.**
+
+## 7. Additional comparison: partial-progress error handling (patch 0018)
+
+The saved `miniaudio_device_converter_partial_error_repair.diff` was created against an earlier partial source revision, so it was not applied directly to the full header. Its Data Converter behavior was compared function-by-function with the pinned 0.11.26 reference, then manually rebased on the generated result of patches 0001–0017. The resulting patch 0018 retains the newer checked PCM spans, checked stack capacities, zero-frame fast paths and NULL-source/NULL-output semantics while fixing progress reporting on resampler/channel-converter errors.
+
+The new regression source injects a custom resampling backend that returns an error after making measurable partial progress. It covers resample/format conversion, resample-first and channels-first paths, plus a direct resampler control. It is wired into `make check` but has not been compiled or executed. The older Device read/send/duplex helper changes were intentionally not copied in this patch; those require a separate full-header audit of all call sites and real-device callback behavior.
