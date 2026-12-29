@@ -21,18 +21,16 @@ int main(void)
         return 2;
     }
 
-    /* A 64-bit frame count whose byte range exceeds size_t is rejected on 32-bit. */
+    /* A 64-bit frame count whose byte range exceeds size_t is rejected on both pointer widths. */
     pMutable = ma_offset_pcm_frames_ptr(dst, ~(ma_uint64)0, ma_format_f32, 2);
     pConst = ma_offset_pcm_frames_const_ptr(src, ~(ma_uint64)0, ma_format_f32, 2);
-    if (sizeof(size_t) < 8) {
-        if (pMutable != NULL || pConst != NULL) {
-            return 3;
-        }
-
-        /* Void-returning helpers cannot report an error, so they must not touch memory. */
-        ma_copy_pcm_frames(dst, (const void*)(size_t)1, ~(ma_uint64)0, ma_format_f32, 2);
-        ma_silence_pcm_frames(dst, ~(ma_uint64)0, ma_format_f32, 2);
+    if (pMutable != NULL || pConst != NULL) {
+        return 3;
     }
+
+    /* Void-returning helpers cannot report an error, so they must not touch memory. */
+    ma_copy_pcm_frames(dst, (const void*)(size_t)1, ~(ma_uint64)0, ma_format_f32, 2);
+    ma_silence_pcm_frames(dst, ~(ma_uint64)0, ma_format_f32, 2);
 
     /* U8 sample-count arithmetic must also reject a uint64 overflow. */
     ma_silence_pcm_frames(NULL, ~(ma_uint64)0, ma_format_u8, 2);
