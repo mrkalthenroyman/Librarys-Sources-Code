@@ -179,7 +179,7 @@ Decoder stack-buffer capacities and pointer advances, full decode allocation, Re
 | ma_engine_node_process_pcm_frames__sound() | 2 | 77199, 77225 |
 | ma_sound_init_from_data_source_internal() | 1 | 78740 |
 
-## 3. Reconciliation with patches 0009–0017
+## 3. Reconciliation with patches 0009–0018
 
 | Existing patch | Call-site coverage confirmed | Remaining boundary |
 
@@ -193,6 +193,7 @@ Decoder stack-buffer capacities and pointer advances, full decode allocation, Re
 | 0015 — checked Data Converter frame ranges and stack capacities | Adds checked span validation at the public boundary for actual non-NULL input/output buffers. Preserves NULL input as an unbounded zero source and NULL output as seek. Replaces frame-byte products and pointer advances in passthrough, format-only, resample-with-format-conversion, channels-only, resample-first and channels-first paths with checked range/offset helpers. Adds checked stack-buffer capacity calculation to prevent divide-by-zero and zero-capacity loops, and checks the fallback resampler-rate multiplication against `ma_uint64` overflow. | Direct Data Source/AudioBuffer/Decoder/Resource Manager/Engine, common Device and native backend consumers remain open. |
 | 0016 — checked Linear Resampler ranges and zero-frame paths | The built-in Linear Resampler validates input and output spans through `ma_get_pcm_frame_range_size()` before processing. `NULL` input still means an infinite zero source; `NULL` output still means seek. If only one frame-count pointer is omitted, a local zero counter is used to preserve the public Resampler contract; both omitted remains invalid. Zero output capacity consumes no input and bypasses span checks. The same patch adds zero-output/no-common-frame early returns to Data Converter paths before stack-capacity calculations. | Direct Linear Resampler calls are now covered at the public entry point. Remaining consumer work is Data Source/AudioBuffer, Decoder/Resource Manager/Engine, common Device and native backend fields. |
 | 0017 — checked Data Source and AudioBuffer ranges | Validates writable output span in the generic data-source chaining helper before it can consume frames; recomputes per-iteration output pointers with `ma_offset_pcm_frames_ptr()`. In the backend discard path, obtains bytes-per-frame from the checked range helper and rejects a zero-frame stack-buffer capacity. AudioBufferRef read/map guard cursor bounds and use checked PCM frame offsets; read APIs return 0 before cursor mutation when an actual output span or backing buffer is not representable. AudioBuffer and paged page allocations use checked frame-to-byte conversion and check header+data addition against `SIZE_MAX`. | Decoder/Resource Manager/Engine, common Device and native backend size consumers remain open. |
+| 0018 — Data Converter partial-progress error handling | When a resampler returns an error after reporting valid input consumption/output production, the resample/format path now performs the required post-format conversion and counts that partial work before propagating the error. The channels-only path reports its actual completed frame count instead of unconditionally reporting the requested minimum. Resample-first and channels-first paths publish accurate input/output progress on error; channel-converter errors also preserve counts from earlier completed iterations. Existing 0015–0016 range checks, stack-capacity checks, zero-frame fast paths and NULL-buffer semantics are retained. | Device callback/cache helpers that consume Data Converter results remain open for a separate pass; patch 0018 does not claim to propagate errors through native backends. |
 
 No global return-type change has been made: ma_get_bytes_per_frame() still returns ma_uint32 in immutable upstream. Several call sites assign it to narrow locals or pass the result to native structures. Widening the helper without simultaneously fixing those consumers could merely move truncation to a later assignment or create unsafe implicit narrowing.
 
@@ -263,6 +264,14 @@ The fallback estimate `(outputFrames * sampleRateIn) / sampleRateOut` now checks
 
 `tests/data_converter_frame_range.c` is wired to `data-converter-range` and aggregate `make check`. It covers oversized caller spans, count preservation on early rejection, passthrough, NULL-input silence, format-only silence, stack-capacity limits and channel-only NULL-output seek. It has not been compiled or executed.
 
+### 7.1. Partial-progress error handling (patch 0018)
+
+A separately preserved repair diff identified a contract gap in the four Data Converter paths that combine resampling with format/channel conversion. The pinned upstream code could return an error while omitting frames already consumed/produced by the failing resampler call. In the resample/format helper it could also skip the post-format conversion for output frames that the backend had actually produced. The channels-only helper additionally reported the requested common frame count even when its processing path had failed.
+
+Patch `0018-preserve-data-converter-partial-progress-on-errors.patch` rebases those behaviors onto the result of patches 0001–0017. It deliberately keeps the checked capacity calculations and frame-offset helpers from 0015, and the zero-frame/seek fast paths from 0016. `tests/data_converter_partial_progress.c` uses a custom backend that succeeds for one iteration and then returns `MA_IO_ERROR` with non-zero input/output progress. It covers the direct resampler control plus the resample/format, resample-first and channels-first Data Converter paths. The test is wired into `make check`; it has not yet been compiled or run.
+
+This patch does not yet port the related Device read/send/duplex callback changes. Those functions and their generic/DirectSound/OpenSL call sites form a separate batch because they must be reconciled against the current public Data Converter range guards and the device callback error/notification contract.
+
 Still open: Linear Resampler LPF-helper caller ranges outside Data Converter; Data Source/AudioBuffer/Decoder/Resource Manager/Engine; common Device callbacks and native backends.
 
 ## 8. Linear Resampler and zero-frame batch (patch 0016)
@@ -304,6 +313,6 @@ Still open within REPAIR-004: Decoder/Resource Manager/Engine consumers, common 
 
 ## 11. Validation boundary
 
-This inventory was generated from the immutable upstream header blob above, not a modified generated header. The 131-call count records the original upstream call sites before numbered patches; patches 0013, 0014 and 0015 remove/rewrite several BPF expressions in their covered functions. The new range helper is a separate helper. This is static source inventory only: no compilation, runtime test, sanitizer run, native SDK build or 32-bit runtime test is claimed.
+This inventory was generated from the immutable upstream header blob above, not a modified generated header. The 131-call count records the original upstream call sites before numbered patches; patches 0013, 0014 and 0015 remove/rewrite several BPF expressions in their covered functions. The new range helper is a separate helper. Patch 0018 adds error-progress accounting but does not alter the original call-site count. The complete 0001–0018 stack has been checked for static hunk applicability; no compilation, runtime test, sanitizer run, native SDK build or 32-bit runtime test is claimed.
 
 **Inventory consistency:** 131 call sites across 9 consumer groups; 74 enclosing functions were identified.
