@@ -1,0 +1,899 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -60321,51 +60321,60 @@ ma_data_source_read_pcm_frames_from_backend
+-static ma_result ma_data_source_read_pcm_frames_from_backend(ma_data_source* pDataSource, void* pFramesOut, ma_uint64 frameCount, ma_uint64* pFramesRead)
+-{
+-    ma_data_source_base* pDataSourceBase = (ma_data_source_base*)pDataSource;
+-
+-    MA_ASSERT(pDataSourceBase                 != NULL);
+-    MA_ASSERT(pDataSourceBase->vtable         != NULL);
+-    MA_ASSERT(pDataSourceBase->vtable->onRead != NULL);
+-    MA_ASSERT(pFramesRead != NULL);
+-
+-    if (pFramesOut != NULL) {
+-        return pDataSourceBase->vtable->onRead(pDataSourceBase, pFramesOut, frameCount, pFramesRead);
+-    } else {
+-        /*
+-        No output buffer. Probably seeking forward. Read and discard. Can probably optimize this in terms of
+-        onSeek and onGetCursor, but need to keep in mind that the data source may not implement these functions.
+-        */
+-        ma_result result;
+-        ma_uint64 framesRead;
+-        ma_format format;
+-        ma_uint32 channels;
+-        ma_uint64 discardBufferCapInFrames;
+-        ma_uint8  pDiscardBuffer[4096];
+-
+-        result = ma_data_source_get_data_format(pDataSource, &format, &channels, NULL, NULL, 0);
+-        if (result != MA_SUCCESS) {
+-            return result;
+-        }
+-
+-        discardBufferCapInFrames = sizeof(pDiscardBuffer) / ma_get_bytes_per_frame(format, channels);
+-
+-        framesRead = 0;
+-        while (framesRead < frameCount) {
+-            ma_uint64 framesReadThisIteration = 0;
+-            ma_uint64 framesToRead = frameCount - framesRead;
+-            if (framesToRead > discardBufferCapInFrames) {
+-                framesToRead = discardBufferCapInFrames;
+-            }
+-
+-            result = pDataSourceBase->vtable->onRead(pDataSourceBase, pDiscardBuffer, framesToRead, &framesReadThisIteration);
+-            if (result != MA_SUCCESS) {
+-                return result;
+-            }
+-
+-            framesRead += framesReadThisIteration;
+-        }
+-
+-        *pFramesRead = framesRead;
+-
+-        return MA_SUCCESS;
+-    }
+-}
++static ma_result ma_data_source_read_pcm_frames_from_backend(ma_data_source* pDataSource, void* pFramesOut, ma_uint64 frameCount, ma_uint64* pFramesRead)
++{
++    ma_data_source_base* pDataSourceBase = (ma_data_source_base*)pDataSource;
++
++    MA_ASSERT(pDataSourceBase                 != NULL);
++    MA_ASSERT(pDataSourceBase->vtable         != NULL);
++    MA_ASSERT(pDataSourceBase->vtable->onRead != NULL);
++    MA_ASSERT(pFramesRead != NULL);
++
++    if (pFramesOut != NULL) {
++        return pDataSourceBase->vtable->onRead(pDataSourceBase, pFramesOut, frameCount, pFramesRead);
++    } else {
++        /*
++        No output buffer. Probably seeking forward. Read and discard. Can probably optimize this in terms of
++        onSeek and onGetCursor, but need to keep in mind that the data source may not implement these functions.
++        */
++        ma_result result;
++        ma_uint64 framesRead;
++        ma_format format;
++        ma_uint32 channels;
++        ma_uint64 discardBufferCapInFrames;
++        size_t discardBytesPerFrame;
++        ma_result rangeResult;
++        ma_uint8  pDiscardBuffer[4096];
++
++        result = ma_data_source_get_data_format(pDataSource, &format, &channels, NULL, NULL, 0);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++
++        rangeResult = ma_get_pcm_frame_range_size(format, channels, 1, &discardBytesPerFrame);
++        if (rangeResult != MA_SUCCESS) {
++            return rangeResult;
++        }
++        discardBufferCapInFrames = sizeof(pDiscardBuffer) / discardBytesPerFrame;
++        if (discardBufferCapInFrames == 0) {
++            return MA_TOO_BIG;
++        }
++
++        framesRead = 0;
++        while (framesRead < frameCount) {
++            ma_uint64 framesReadThisIteration = 0;
++            ma_uint64 framesToRead = frameCount - framesRead;
++            if (framesToRead > discardBufferCapInFrames) {
++                framesToRead = discardBufferCapInFrames;
++            }
++
++            result = pDataSourceBase->vtable->onRead(pDataSourceBase, pDiscardBuffer, framesToRead, &framesReadThisIteration);
++            if (result != MA_SUCCESS) {
++                return result;
++            }
++
++            framesRead += framesReadThisIteration;
++        }
++
++        *pFramesRead = framesRead;
++
++        return MA_SUCCESS;
++    }
++}
+@@ -60452,143 +60452,156 @@ ma_data_source_read_pcm_frames
+-MA_API ma_result ma_data_source_read_pcm_frames(ma_data_source* pDataSource, void* pFramesOut, ma_uint64 frameCount, ma_uint64* pFramesRead)
+-{
+-    ma_result result = MA_SUCCESS;
+-    ma_data_source_base* pDataSourceBase = (ma_data_source_base*)pDataSource;
+-    ma_data_source_base* pCurrentDataSource;
+-    void* pRunningFramesOut = pFramesOut;
+-    ma_uint64 totalFramesProcessed = 0;
+-    ma_format format;
+-    ma_uint32 channels;
+-    ma_uint32 emptyLoopCounter = 0; /* Keeps track of how many times 0 frames have been read. For infinite loop detection of sounds with no audio data. */
+-    ma_bool32 loop;
+-
+-    if (pFramesRead != NULL) {
+-        *pFramesRead = 0;
+-    }
+-
+-    if (frameCount == 0) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pDataSourceBase == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    loop = ma_data_source_is_looping(pDataSource);
+-
+-    /*
+-    We need to know the data format so we can advance the output buffer as we read frames. If this
+-    fails, chaining will not work and we'll just read as much as we can from the current source.
+-    */
+-    if (ma_data_source_get_data_format(pDataSource, &format, &channels, NULL, NULL, 0) != MA_SUCCESS) {
+-        result = ma_data_source_resolve_current(pDataSource, (ma_data_source**)&pCurrentDataSource);
+-        if (result != MA_SUCCESS) {
+-            return result;
+-        }
+-
+-        return ma_data_source_read_pcm_frames_within_range(pCurrentDataSource, pFramesOut, frameCount, pFramesRead);
+-    }
+-
+-    /*
+-    Looping is a bit of a special case. When the `loop` argument is true, chaining will not work and
+-    only the current data source will be read from.
+-    */
+-
+-    /* Keep reading until we've read as many frames as possible. */
+-    while (totalFramesProcessed < frameCount) {
+-        ma_uint64 framesProcessed;
+-        ma_uint64 framesRemaining = frameCount - totalFramesProcessed;
+-
+-        /* We need to resolve the data source that we'll actually be reading from. */
+-        result = ma_data_source_resolve_current(pDataSource, (ma_data_source**)&pCurrentDataSource);
+-        if (result != MA_SUCCESS) {
+-            break;
+-        }
+-
+-        if (pCurrentDataSource == NULL) {
+-            break;
+-        }
+-
+-        result = ma_data_source_read_pcm_frames_within_range(pCurrentDataSource, pRunningFramesOut, framesRemaining, &framesProcessed);
+-        totalFramesProcessed += framesProcessed;
+-
+-        /*
+-        If we encountered an error from the read callback, make sure it's propagated to the caller. The caller may need to know whether or not MA_BUSY is returned which is
+-        not necessarily considered an error.
+-        */
+-        if (result != MA_SUCCESS && result != MA_AT_END) {
+-            break;
+-        }
+-
+-        /*
+-        We can determine if we've reached the end by checking if ma_data_source_read_pcm_frames_within_range() returned
+-        MA_AT_END. To loop back to the start, all we need to do is seek back to the first frame.
+-        */
+-        if (result == MA_AT_END) {
+-            /*
+-            The result needs to be reset back to MA_SUCCESS (from MA_AT_END) so that we don't
+-            accidentally return MA_AT_END when data has been read in prior loop iterations. at the
+-            end of this function, the result will be checked for MA_SUCCESS, and if the total
+-            number of frames processed is 0, will be explicitly set to MA_AT_END.
+-            */
+-            result = MA_SUCCESS;
+-
+-            /*
+-            We reached the end. If we're looping, we just loop back to the start of the current
+-            data source. If we're not looping we need to check if we have another in the chain, and
+-            if so, switch to it.
+-            */
+-            if (loop) {
+-                if (framesProcessed == 0) {
+-                    emptyLoopCounter += 1;
+-                    if (emptyLoopCounter > 1) {
+-                        break;  /* Infinite loop detected. Get out. */
+-                    }
+-                } else {
+-                    emptyLoopCounter = 0;
+-                }
+-
+-                result = ma_data_source_seek_to_pcm_frame(pCurrentDataSource, pCurrentDataSource->loopBegInFrames);
+-                if (result != MA_SUCCESS) {
+-                    break;  /* Failed to loop. Abort. */
+-                }
+-
+-                /* Don't return MA_AT_END for looping sounds. */
+-                result = MA_SUCCESS;
+-            } else {
+-                if (pCurrentDataSource->pNext != NULL) {
+-                    pDataSourceBase->pCurrent = pCurrentDataSource->pNext;
+-                } else if (pCurrentDataSource->onGetNext != NULL) {
+-                    pDataSourceBase->pCurrent = pCurrentDataSource->onGetNext(pCurrentDataSource);
+-                    if (pDataSourceBase->pCurrent == NULL) {
+-                        break;  /* Our callback did not return a next data source. We're done. */
+-                    }
+-                } else {
+-                    /* Reached the end of the chain. We're done. */
+-                    break;
+-                }
+-
+-                /* The next data source needs to be rewound to ensure data is read in looping scenarios. */
+-                result = ma_data_source_seek_to_pcm_frame(pDataSourceBase->pCurrent, 0);
+-                if (result != MA_SUCCESS) {
+-                    break;
+-                }
+-            }
+-        }
+-
+-        if (pRunningFramesOut != NULL) {
+-            pRunningFramesOut = ma_offset_ptr(pRunningFramesOut, framesProcessed * ma_get_bytes_per_frame(format, channels));
+-        }
+-    }
+-
+-    if (pFramesRead != NULL) {
+-        *pFramesRead = totalFramesProcessed;
+-    }
+-
+-    MA_ASSERT(!(result == MA_AT_END && totalFramesProcessed > 0));  /* We should never be returning MA_AT_END if we read some data. */
+-
+-    if (result == MA_SUCCESS && totalFramesProcessed == 0) {
+-        result  = MA_AT_END;
+-    }
+-
+-    return result;
+-}
++MA_API ma_result ma_data_source_read_pcm_frames(ma_data_source* pDataSource, void* pFramesOut, ma_uint64 frameCount, ma_uint64* pFramesRead)
++{
++    ma_result result = MA_SUCCESS;
++    ma_data_source_base* pDataSourceBase = (ma_data_source_base*)pDataSource;
++    ma_data_source_base* pCurrentDataSource;
++    void* pRunningFramesOut = pFramesOut;
++    ma_uint64 totalFramesProcessed = 0;
++    ma_format format;
++    ma_uint32 channels;
++    ma_uint32 emptyLoopCounter = 0; /* Keeps track of how many times 0 frames have been read. For infinite loop detection of sounds with no audio data. */
++    ma_bool32 loop;
++    size_t outputRangeSizeInBytes;
++
++    if (pFramesRead != NULL) {
++        *pFramesRead = 0;
++    }
++
++    if (frameCount == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pDataSourceBase == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    loop = ma_data_source_is_looping(pDataSource);
++
++    /*
++    We need to know the data format so we can advance the output buffer as we read frames. If this
++    fails, chaining will not work and we'll just read as much as we can from the current source.
++    */
++    if (ma_data_source_get_data_format(pDataSource, &format, &channels, NULL, NULL, 0) != MA_SUCCESS) {
++        result = ma_data_source_resolve_current(pDataSource, (ma_data_source**)&pCurrentDataSource);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++
++        return ma_data_source_read_pcm_frames_within_range(pCurrentDataSource, pFramesOut, frameCount, pFramesRead);
++    }
++
++    if (pFramesOut != NULL) {
++        result = ma_get_pcm_frame_range_size(format, channels, frameCount, &outputRangeSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++    }
++
++    /*
++    Looping is a bit of a special case. When the `loop` argument is true, chaining will not work and
++    only the current data source will be read from.
++    */
++
++    /* Keep reading until we've read as many frames as possible. */
++    while (totalFramesProcessed < frameCount) {
++        ma_uint64 framesProcessed;
++        ma_uint64 framesRemaining = frameCount - totalFramesProcessed;
++
++        /* We need to resolve the data source that we'll actually be reading from. */
++        result = ma_data_source_resolve_current(pDataSource, (ma_data_source**)&pCurrentDataSource);
++        if (result != MA_SUCCESS) {
++            break;
++        }
++
++        if (pCurrentDataSource == NULL) {
++            break;
++        }
++
++        if (pFramesOut != NULL) {
++            pRunningFramesOut = ma_offset_pcm_frames_ptr(pFramesOut, totalFramesProcessed, format, channels);
++            if (pRunningFramesOut == NULL) {
++                result = MA_TOO_BIG;
++                break;
++            }
++        }
++
++        result = ma_data_source_read_pcm_frames_within_range(pCurrentDataSource, pRunningFramesOut, framesRemaining, &framesProcessed);
++        totalFramesProcessed += framesProcessed;
++
++        /*
++        If we encountered an error from the read callback, make sure it's propagated to the caller. The caller may need to know whether or not MA_BUSY is returned which is
++        not necessarily considered an error.
++        */
++        if (result != MA_SUCCESS && result != MA_AT_END) {
++            break;
++        }
++
++        /*
++        We can determine if we've reached the end by checking if ma_data_source_read_pcm_frames_within_range() returned
++        MA_AT_END. To loop back to the start, all we need to do is seek back to the first frame.
++        */
++        if (result == MA_AT_END) {
++            /*
++            The result needs to be reset back to MA_SUCCESS (from MA_AT_END) so that we don't
++            accidentally return MA_AT_END when data has been read in prior loop iterations. at the
++            end of this function, the result will be checked for MA_SUCCESS, and if the total
++            number of frames processed is 0, will be explicitly set to MA_AT_END.
++            */
++            result = MA_SUCCESS;
++
++            /*
++            We reached the end. If we're looping, we just loop back to the start of the current
++            data source. If we're not looping we need to check if we have another in the chain, and
++            if so, switch to it.
++            */
++            if (loop) {
++                if (framesProcessed == 0) {
++                    emptyLoopCounter += 1;
++                    if (emptyLoopCounter > 1) {
++                        break;  /* Infinite loop detected. Get out. */
++                    }
++                } else {
++                    emptyLoopCounter = 0;
++                }
++
++                result = ma_data_source_seek_to_pcm_frame(pCurrentDataSource, pCurrentDataSource->loopBegInFrames);
++                if (result != MA_SUCCESS) {
++                    break;  /* Failed to loop. Abort. */
++                }
++
++                /* Don't return MA_AT_END for looping sounds. */
++                result = MA_SUCCESS;
++            } else {
++                if (pCurrentDataSource->pNext != NULL) {
++                    pDataSourceBase->pCurrent = pCurrentDataSource->pNext;
++                } else if (pCurrentDataSource->onGetNext != NULL) {
++                    pDataSourceBase->pCurrent = pCurrentDataSource->onGetNext(pCurrentDataSource);
++                    if (pDataSourceBase->pCurrent == NULL) {
++                        break;  /* Our callback did not return a next data source. We're done. */
++                    }
++                } else {
++                    /* Reached the end of the chain. We're done. */
++                    break;
++                }
++
++                /* The next data source needs to be rewound to ensure data is read in looping scenarios. */
++                result = ma_data_source_seek_to_pcm_frame(pDataSourceBase->pCurrent, 0);
++                if (result != MA_SUCCESS) {
++                    break;
++                }
++            }
++        }
++
++    }
++
++    if (pFramesRead != NULL) {
++        *pFramesRead = totalFramesProcessed;
++    }
++
++    MA_ASSERT(!(result == MA_AT_END && totalFramesProcessed > 0));  /* We should never be returning MA_AT_END if we read some data. */
++
++    if (result == MA_SUCCESS && totalFramesProcessed == 0) {
++        result  = MA_AT_END;
++    }
++
++    return result;
++}
+@@ -61210,42 +61210,60 @@ ma_audio_buffer_ref_read_pcm_frames
+-MA_API ma_uint64 ma_audio_buffer_ref_read_pcm_frames(ma_audio_buffer_ref* pAudioBufferRef, void* pFramesOut, ma_uint64 frameCount, ma_bool32 loop)
+-{
+-    ma_uint64 totalFramesRead = 0;
+-
+-    if (pAudioBufferRef == NULL) {
+-        return 0;
+-    }
+-
+-    if (frameCount == 0) {
+-        return 0;
+-    }
+-
+-    while (totalFramesRead < frameCount) {
+-        ma_uint64 framesAvailable = pAudioBufferRef->sizeInFrames - pAudioBufferRef->cursor;
+-        ma_uint64 framesRemaining = frameCount - totalFramesRead;
+-        ma_uint64 framesToRead;
+-
+-        framesToRead = framesRemaining;
+-        if (framesToRead > framesAvailable) {
+-            framesToRead = framesAvailable;
+-        }
+-
+-        if (pFramesOut != NULL) {
+-            ma_copy_pcm_frames(ma_offset_ptr(pFramesOut, totalFramesRead * ma_get_bytes_per_frame(pAudioBufferRef->format, pAudioBufferRef->channels)), ma_offset_ptr(pAudioBufferRef->pData, pAudioBufferRef->cursor * ma_get_bytes_per_frame(pAudioBufferRef->format, pAudioBufferRef->channels)), framesToRead, pAudioBufferRef->format, pAudioBufferRef->channels);
+-        }
+-
+-        totalFramesRead += framesToRead;
+-
+-        pAudioBufferRef->cursor += framesToRead;
+-        if (pAudioBufferRef->cursor == pAudioBufferRef->sizeInFrames) {
+-            if (loop) {
+-                pAudioBufferRef->cursor = 0;
+-            } else {
+-                break;  /* We've reached the end and we're not looping. Done. */
+-            }
+-        }
+-
+-        MA_ASSERT(pAudioBufferRef->cursor < pAudioBufferRef->sizeInFrames);
+-    }
+-
+-    return totalFramesRead;
+-}
++MA_API ma_uint64 ma_audio_buffer_ref_read_pcm_frames(ma_audio_buffer_ref* pAudioBufferRef, void* pFramesOut, ma_uint64 frameCount, ma_bool32 loop)
++{
++    ma_uint64 totalFramesRead = 0;
++    size_t outputRangeSizeInBytes;
++    size_t sourceRangeSizeInBytes;
++
++    if (pAudioBufferRef == NULL) {
++        return 0;
++    }
++
++    if (frameCount == 0) {
++        return 0;
++    }
++
++    if (pAudioBufferRef->cursor > pAudioBufferRef->sizeInFrames) {
++        return 0;
++    }
++    if (pFramesOut != NULL) {
++        if (ma_get_pcm_frame_range_size(pAudioBufferRef->format, pAudioBufferRef->channels, frameCount, &outputRangeSizeInBytes) != MA_SUCCESS ||
++            ma_get_pcm_frame_range_size(pAudioBufferRef->format, pAudioBufferRef->channels, pAudioBufferRef->sizeInFrames, &sourceRangeSizeInBytes) != MA_SUCCESS ||
++            (pAudioBufferRef->sizeInFrames > 0 && pAudioBufferRef->pData == NULL)) {
++            return 0;
++        }
++    }
++
++    while (totalFramesRead < frameCount) {
++        ma_uint64 framesAvailable = pAudioBufferRef->sizeInFrames - pAudioBufferRef->cursor;
++        ma_uint64 framesRemaining = frameCount - totalFramesRead;
++        ma_uint64 framesToRead;
++
++        framesToRead = framesRemaining;
++        if (framesToRead > framesAvailable) {
++            framesToRead = framesAvailable;
++        }
++
++        if (pFramesOut != NULL) {
++            void* pFramesOutThisIteration = ma_offset_pcm_frames_ptr(pFramesOut, totalFramesRead, pAudioBufferRef->format, pAudioBufferRef->channels);
++            const void* pFramesInThisIteration = ma_offset_pcm_frames_const_ptr(pAudioBufferRef->pData, pAudioBufferRef->cursor, pAudioBufferRef->format, pAudioBufferRef->channels);
++            if (pFramesOutThisIteration == NULL || pFramesInThisIteration == NULL) {
++                return totalFramesRead;
++            }
++            ma_copy_pcm_frames(pFramesOutThisIteration, pFramesInThisIteration, framesToRead, pAudioBufferRef->format, pAudioBufferRef->channels);
++        }
++
++        totalFramesRead += framesToRead;
++
++        pAudioBufferRef->cursor += framesToRead;
++        if (pAudioBufferRef->cursor == pAudioBufferRef->sizeInFrames) {
++            if (loop) {
++                pAudioBufferRef->cursor = 0;
++            } else {
++                break;  /* We've reached the end and we're not looping. Done. */
++            }
++        }
++
++        MA_ASSERT(pAudioBufferRef->cursor < pAudioBufferRef->sizeInFrames);
++    }
++
++    return totalFramesRead;
++}
+@@ -61268,28 +61268,47 @@ ma_audio_buffer_ref_map
+-MA_API ma_result ma_audio_buffer_ref_map(ma_audio_buffer_ref* pAudioBufferRef, void** ppFramesOut, ma_uint64* pFrameCount)
+-{
+-    ma_uint64 framesAvailable;
+-    ma_uint64 frameCount = 0;
+-
+-    if (ppFramesOut != NULL) {
+-        *ppFramesOut = NULL;    /* Safety. */
+-    }
+-
+-    if (pFrameCount != NULL) {
+-        frameCount = *pFrameCount;
+-        *pFrameCount = 0;       /* Safety. */
+-    }
+-
+-    if (pAudioBufferRef == NULL || ppFramesOut == NULL || pFrameCount == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    framesAvailable = pAudioBufferRef->sizeInFrames - pAudioBufferRef->cursor;
+-    if (frameCount > framesAvailable) {
+-        frameCount = framesAvailable;
+-    }
+-
+-    *ppFramesOut = ma_offset_ptr(pAudioBufferRef->pData, pAudioBufferRef->cursor * ma_get_bytes_per_frame(pAudioBufferRef->format, pAudioBufferRef->channels));
+-    *pFrameCount = frameCount;
+-
+-    return MA_SUCCESS;
+-}
++MA_API ma_result ma_audio_buffer_ref_map(ma_audio_buffer_ref* pAudioBufferRef, void** ppFramesOut, ma_uint64* pFrameCount)
++{
++    ma_result result;
++    ma_uint64 framesAvailable;
++    ma_uint64 frameCount = 0;
++    size_t cursorOffsetInBytes;
++    size_t mappedRangeSizeInBytes;
++
++    if (ppFramesOut != NULL) {
++        *ppFramesOut = NULL;    /* Safety. */
++    }
++
++    if (pFrameCount != NULL) {
++        frameCount = *pFrameCount;
++        *pFrameCount = 0;       /* Safety. */
++    }
++
++    if (pAudioBufferRef == NULL || ppFramesOut == NULL || pFrameCount == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pAudioBufferRef->cursor > pAudioBufferRef->sizeInFrames) {
++        return MA_INVALID_ARGS;
++    }
++
++    framesAvailable = pAudioBufferRef->sizeInFrames - pAudioBufferRef->cursor;
++    if (frameCount > framesAvailable) {
++        frameCount = framesAvailable;
++    }
++
++    if (frameCount > 0) {
++        result = ma_get_pcm_frame_range_size(pAudioBufferRef->format, pAudioBufferRef->channels, frameCount, &mappedRangeSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++    }
++    result = ma_get_pcm_frame_range_size(pAudioBufferRef->format, pAudioBufferRef->channels, pAudioBufferRef->cursor, &cursorOffsetInBytes);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++    if (pAudioBufferRef->pData != NULL) {
++        *ppFramesOut = ma_offset_ptr(pAudioBufferRef->pData, cursorOffsetInBytes);
++    }
++    *pFrameCount = frameCount;
++
++    return MA_SUCCESS;
++}
+@@ -61401,57 +61401,60 @@ ma_audio_buffer_init_ex
+-static ma_result ma_audio_buffer_init_ex(const ma_audio_buffer_config* pConfig, ma_bool32 doCopy, ma_audio_buffer* pAudioBuffer)
+-{
+-    ma_result result;
+-
+-    if (pAudioBuffer == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    MA_ZERO_MEMORY(pAudioBuffer, sizeof(*pAudioBuffer) - sizeof(pAudioBuffer->_pExtraData));   /* Safety. Don't overwrite the extra data. */
+-
+-    if (pConfig == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pConfig->sizeInFrames == 0) {
+-        return MA_INVALID_ARGS; /* Not allowing buffer sizes of 0 frames. */
+-    }
+-
+-    result = ma_audio_buffer_ref_init(pConfig->format, pConfig->channels, NULL, 0, &pAudioBuffer->ref);
+-    if (result != MA_SUCCESS) {
+-        return result;
+-    }
+-
+-    /* TODO: Version 0.12. Set this in ma_audio_buffer_ref_init() instead of here. */
+-    pAudioBuffer->ref.sampleRate = pConfig->sampleRate;
+-
+-    ma_allocation_callbacks_init_copy(&pAudioBuffer->allocationCallbacks, &pConfig->allocationCallbacks);
+-
+-    if (doCopy) {
+-        ma_uint64 allocationSizeInBytes;
+-        void* pData;
+-
+-        allocationSizeInBytes = pConfig->sizeInFrames * ma_get_bytes_per_frame(pConfig->format, pConfig->channels);
+-        if (allocationSizeInBytes > MA_SIZE_MAX) {
+-            return MA_OUT_OF_MEMORY;    /* Too big. */
+-        }
+-
+-        pData = ma_malloc((size_t)allocationSizeInBytes, &pAudioBuffer->allocationCallbacks);   /* Safe cast to size_t. */
+-        if (pData == NULL) {
+-            return MA_OUT_OF_MEMORY;
+-        }
+-
+-        if (pConfig->pData != NULL) {
+-            ma_copy_pcm_frames(pData, pConfig->pData, pConfig->sizeInFrames, pConfig->format, pConfig->channels);
+-        } else {
+-            ma_silence_pcm_frames(pData, pConfig->sizeInFrames, pConfig->format, pConfig->channels);
+-        }
+-
+-        ma_audio_buffer_ref_set_data(&pAudioBuffer->ref, pData, pConfig->sizeInFrames);
+-        pAudioBuffer->ownsData = MA_TRUE;
+-    } else {
+-        ma_audio_buffer_ref_set_data(&pAudioBuffer->ref, pConfig->pData, pConfig->sizeInFrames);
+-        pAudioBuffer->ownsData = MA_FALSE;
+-    }
+-
+-    return MA_SUCCESS;
+-}
++static ma_result ma_audio_buffer_init_ex(const ma_audio_buffer_config* pConfig, ma_bool32 doCopy, ma_audio_buffer* pAudioBuffer)
++{
++    ma_result result;
++
++    if (pAudioBuffer == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    MA_ZERO_MEMORY(pAudioBuffer, sizeof(*pAudioBuffer) - sizeof(pAudioBuffer->_pExtraData));   /* Safety. Don't overwrite the extra data. */
++
++    if (pConfig == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pConfig->sizeInFrames == 0) {
++        return MA_INVALID_ARGS; /* Not allowing buffer sizes of 0 frames. */
++    }
++
++    result = ma_audio_buffer_ref_init(pConfig->format, pConfig->channels, NULL, 0, &pAudioBuffer->ref);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    /* TODO: Version 0.12. Set this in ma_audio_buffer_ref_init() instead of here. */
++    pAudioBuffer->ref.sampleRate = pConfig->sampleRate;
++
++    ma_allocation_callbacks_init_copy(&pAudioBuffer->allocationCallbacks, &pConfig->allocationCallbacks);
++
++    if (doCopy) {
++        size_t allocationSizeInBytes;
++        void* pData;
++
++        result = ma_get_pcm_frame_range_size(pConfig->format, pConfig->channels, pConfig->sizeInFrames, &allocationSizeInBytes);
++        if (result == MA_TOO_BIG) {
++            return MA_OUT_OF_MEMORY;
++        }
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++
++        pData = ma_malloc(allocationSizeInBytes, &pAudioBuffer->allocationCallbacks);
++        if (pData == NULL) {
++            return MA_OUT_OF_MEMORY;
++        }
++
++        if (pConfig->pData != NULL) {
++            ma_copy_pcm_frames(pData, pConfig->pData, pConfig->sizeInFrames, pConfig->format, pConfig->channels);
++        } else {
++            ma_silence_pcm_frames(pData, pConfig->sizeInFrames, pConfig->format, pConfig->channels);
++        }
++
++        ma_audio_buffer_ref_set_data(&pAudioBuffer->ref, pData, pConfig->sizeInFrames);
++        pAudioBuffer->ownsData = MA_TRUE;
++    } else {
++        ma_audio_buffer_ref_set_data(&pAudioBuffer->ref, pConfig->pData, pConfig->sizeInFrames);
++        pAudioBuffer->ownsData = MA_FALSE;
++    }
++
++    return MA_SUCCESS;
++}
+@@ -61486,48 +61486,58 @@ ma_audio_buffer_alloc_and_init
+-MA_API ma_result ma_audio_buffer_alloc_and_init(const ma_audio_buffer_config* pConfig, ma_audio_buffer** ppAudioBuffer)
+-{
+-    ma_result result;
+-    ma_audio_buffer* pAudioBuffer;
+-    ma_audio_buffer_config innerConfig; /* We'll be making some changes to the config, so need to make a copy. */
+-    ma_uint64 allocationSizeInBytes;
+-
+-    if (ppAudioBuffer == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    *ppAudioBuffer = NULL;  /* Safety. */
+-
+-    if (pConfig == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    innerConfig = *pConfig;
+-    ma_allocation_callbacks_init_copy(&innerConfig.allocationCallbacks, &pConfig->allocationCallbacks);
+-
+-    allocationSizeInBytes = sizeof(*pAudioBuffer) - sizeof(pAudioBuffer->_pExtraData) + (pConfig->sizeInFrames * ma_get_bytes_per_frame(pConfig->format, pConfig->channels));
+-    if (allocationSizeInBytes > MA_SIZE_MAX) {
+-        return MA_OUT_OF_MEMORY;    /* Too big. */
+-    }
+-
+-    pAudioBuffer = (ma_audio_buffer*)ma_malloc((size_t)allocationSizeInBytes, &innerConfig.allocationCallbacks);  /* Safe cast to size_t. */
+-    if (pAudioBuffer == NULL) {
+-        return MA_OUT_OF_MEMORY;
+-    }
+-
+-    if (pConfig->pData != NULL) {
+-        ma_copy_pcm_frames(&pAudioBuffer->_pExtraData[0], pConfig->pData, pConfig->sizeInFrames, pConfig->format, pConfig->channels);
+-    } else {
+-        ma_silence_pcm_frames(&pAudioBuffer->_pExtraData[0], pConfig->sizeInFrames, pConfig->format, pConfig->channels);
+-    }
+-
+-    innerConfig.pData = &pAudioBuffer->_pExtraData[0];
+-
+-    result = ma_audio_buffer_init_ex(&innerConfig, MA_FALSE, pAudioBuffer);
+-    if (result != MA_SUCCESS) {
+-        ma_free(pAudioBuffer, &innerConfig.allocationCallbacks);
+-        return result;
+-    }
+-
+-    *ppAudioBuffer = pAudioBuffer;
+-
+-    return MA_SUCCESS;
+-}
++MA_API ma_result ma_audio_buffer_alloc_and_init(const ma_audio_buffer_config* pConfig, ma_audio_buffer** ppAudioBuffer)
++{
++    ma_result result;
++    ma_audio_buffer* pAudioBuffer;
++    ma_audio_buffer_config innerConfig; /* We'll be making some changes to the config, so need to make a copy. */
++    size_t allocationSizeInBytes;
++    size_t dataSizeInBytes;
++    size_t allocationPrefixSizeInBytes;
++
++    if (ppAudioBuffer == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    *ppAudioBuffer = NULL;  /* Safety. */
++
++    if (pConfig == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    innerConfig = *pConfig;
++    ma_allocation_callbacks_init_copy(&innerConfig.allocationCallbacks, &pConfig->allocationCallbacks);
++
++    result = ma_get_pcm_frame_range_size(pConfig->format, pConfig->channels, pConfig->sizeInFrames, &dataSizeInBytes);
++    if (result == MA_TOO_BIG) {
++        return MA_OUT_OF_MEMORY;
++    }
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++    allocationPrefixSizeInBytes = sizeof(*pAudioBuffer) - sizeof(pAudioBuffer->_pExtraData);
++    if (dataSizeInBytes > ((size_t)-1) - allocationPrefixSizeInBytes) {
++        return MA_OUT_OF_MEMORY;
++    }
++    allocationSizeInBytes = allocationPrefixSizeInBytes + dataSizeInBytes;
++
++    pAudioBuffer = (ma_audio_buffer*)ma_malloc(allocationSizeInBytes, &innerConfig.allocationCallbacks);
++    if (pAudioBuffer == NULL) {
++        return MA_OUT_OF_MEMORY;
++    }
++
++    if (pConfig->pData != NULL) {
++        ma_copy_pcm_frames(&pAudioBuffer->_pExtraData[0], pConfig->pData, pConfig->sizeInFrames, pConfig->format, pConfig->channels);
++    } else {
++        ma_silence_pcm_frames(&pAudioBuffer->_pExtraData[0], pConfig->sizeInFrames, pConfig->format, pConfig->channels);
++    }
++
++    innerConfig.pData = &pAudioBuffer->_pExtraData[0];
++
++    result = ma_audio_buffer_init_ex(&innerConfig, MA_FALSE, pAudioBuffer);
++    if (result != MA_SUCCESS) {
++        ma_free(pAudioBuffer, &innerConfig.allocationCallbacks);
++        return result;
++    }
++
++    *ppAudioBuffer = pAudioBuffer;
++
++    return MA_SUCCESS;
++}
+@@ -61708,36 +61708,44 @@ ma_paged_audio_buffer_data_allocate_page
+-MA_API ma_result ma_paged_audio_buffer_data_allocate_page(ma_paged_audio_buffer_data* pData, ma_uint64 pageSizeInFrames, const void* pInitialData, const ma_allocation_callbacks* pAllocationCallbacks, ma_paged_audio_buffer_page** ppPage)
+-{
+-    ma_paged_audio_buffer_page* pPage;
+-    ma_uint64 allocationSize;
+-
+-    if (ppPage == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    *ppPage = NULL;
+-
+-    if (pData == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    allocationSize = sizeof(*pPage) + (pageSizeInFrames * ma_get_bytes_per_frame(pData->format, pData->channels));
+-    if (allocationSize > MA_SIZE_MAX) {
+-        return MA_OUT_OF_MEMORY;    /* Too big. */
+-    }
+-
+-    pPage = (ma_paged_audio_buffer_page*)ma_malloc((size_t)allocationSize, pAllocationCallbacks);   /* Safe cast to size_t. */
+-    if (pPage == NULL) {
+-        return MA_OUT_OF_MEMORY;
+-    }
+-
+-    pPage->pNext = NULL;
+-    pPage->sizeInFrames = pageSizeInFrames;
+-
+-    if (pInitialData != NULL) {
+-        ma_copy_pcm_frames(pPage->pAudioData, pInitialData, pageSizeInFrames, pData->format, pData->channels);
+-    }
+-
+-    *ppPage = pPage;
+-
+-    return MA_SUCCESS;
+-}
++MA_API ma_result ma_paged_audio_buffer_data_allocate_page(ma_paged_audio_buffer_data* pData, ma_uint64 pageSizeInFrames, const void* pInitialData, const ma_allocation_callbacks* pAllocationCallbacks, ma_paged_audio_buffer_page** ppPage)
++{
++    ma_paged_audio_buffer_page* pPage;
++    size_t allocationSize;
++    size_t pageDataSizeInBytes;
++
++    if (ppPage == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    *ppPage = NULL;
++
++    if (pData == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    result = ma_get_pcm_frame_range_size(pData->format, pData->channels, pageSizeInFrames, &pageDataSizeInBytes);
++    if (result == MA_TOO_BIG) {
++        return MA_OUT_OF_MEMORY;
++    }
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++    if (pageDataSizeInBytes > ((size_t)-1) - sizeof(*pPage)) {
++        return MA_OUT_OF_MEMORY;
++    }
++    allocationSize = sizeof(*pPage) + pageDataSizeInBytes;
++
++    pPage = (ma_paged_audio_buffer_page*)ma_malloc(allocationSize, pAllocationCallbacks);
++    if (pPage == NULL) {
++        return MA_OUT_OF_MEMORY;
++    }
++
++    pPage->pNext = NULL;
++    pPage->sizeInFrames = pageSizeInFrames;
++
++    if (pInitialData != NULL) {
++        ma_copy_pcm_frames(pPage->pAudioData, pInitialData, pageSizeInFrames, pData->format, pData->channels);
++    }
++
++    *ppPage = pPage;
++
++    return MA_SUCCESS;
++}
