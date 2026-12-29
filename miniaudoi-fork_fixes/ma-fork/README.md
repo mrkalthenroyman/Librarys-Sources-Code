@@ -54,3 +54,13 @@ Counts malloc/free/mutex/cond-wait/sleep/file-read on the thread that renders th
 ## Maintenance notes
 * Small atomic helpers are duplicated across the ext headers to keep each header standalone; consolidate if you prefer.
 * Keep a backup before scripted edits: while building this, a bad search pattern once clobbered `ma_ext_nodes.h` (recovered from the last delivered copy).
+
+
+## Fixed-v17 reconciliation (2026-12-29)
+
+The current review found that both incremental fixed-v17 repairs are already represented in the existing patch stack:
+
+- REPAIR-018 (resampler ratio precision) is covered by patch 0004.
+- REPAIR-019 (successful custom decoder initialization and VFS cleanup) is covered by patch 0001.
+
+No duplicate patch was added. Earlier fixed repairs REPAIR-001–017 have a conservative overlap map and a safe full-header rebase procedure in [the reconciliation report](docs/fixed_v17_reconciliation_2026-12-29.md). The review branch contains documentation only; no full-header build or test is claimed by this note.
