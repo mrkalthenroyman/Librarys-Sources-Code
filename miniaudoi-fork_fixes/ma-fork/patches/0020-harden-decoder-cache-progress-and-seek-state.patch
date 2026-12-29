@@ -707,7 +707,7 @@
 +
 +    return result;
  }
-@@ -68823,41 +69000,44 @@
+@@ -68823,41 +68998,44 @@
  MA_API ma_result ma_decoder_seek_to_pcm_frame(ma_decoder* pDecoder, ma_uint64 frameIndex)
  {
 -    if (pDecoder == NULL) {
