@@ -17981,3 +17981,12 @@ Validation:
 ======================================================================
 END OF PATCH 0027 IMPLEMENTATION — PENDING FULL CI
 ======================================================================
+
+
+
+PATCH 0027 REGRESSION AMENDMENT — EXACT CURSOR LIMITS AND FRAME-RANGE PREFLIGHT
+- Expanded tests/fader_cursor_overflow.c from 21 to 27 unique sequential CHECKs.
+- Added a second processing call while cursorInFrames equals UINT_MAX exactly; it must process zero frames, leave the cursor at UINT_MAX, and leave all output sentinels untouched.
+- Added the exact negative-preroll completion case cursorInFrames=-3 with a 3-frame request; it must copy all 3 frames and set the cursor to 0. This checks the branch where absCursorInFrames equals the entire negative magnitude, separate from the INT64_MIN partial-preroll case.
+- Added test_fader_process_frame_range_size_guard(): with 2-channel f32 and frameCount = MA_SIZE_MAX / bytesPerFrame + 1, ma_fader_process_pcm_frames() must return MA_TOO_BIG before processing, leave cursorInFrames unchanged, and leave output sentinels untouched. This directly verifies that the pre-existing Patch 0011 ma_get_pcm_frame_range_size() guard was preserved in Patch 0027.
+- Current test blob: 2127b4bbe29b789b8f93fd378431578d4bca4f4b. This exact blob must be included in the final successful CI run before Patch 0027 acceptance.
