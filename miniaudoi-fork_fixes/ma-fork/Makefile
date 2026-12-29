@@ -10,7 +10,7 @@ EXT     := src/ma_ext.c
 MA      := build/miniaudio.c
 TONES   := /tmp/rt/tone.wav
 
-.PHONY: header tones warnings win-compile smoke sanitize tsan ext-test ext-binaural ext-resampler ext-softdriver convert size-max-preprocessor pcm-rb-checked-bytes delay-bpf-size pcm-frame-range heap-layout-checked dsp-frame-range channel-converter-range data-converter-range data-converter-partial-progress linear-resampler-frame-range \
+.PHONY: header tones warnings win-compile smoke sanitize tsan ext-test ext-binaural ext-resampler ext-softdriver convert size-max-preprocessor pcm-rb-checked-bytes delay-bpf-size pcm-frame-range heap-layout-checked dsp-frame-range channel-converter-range data-converter-range data-converter-partial-progress resampler-custom-backend-count-guard linear-resampler-frame-range \
         ext-tsan binaural-tsan resampler-tsan softdriver-tsan rt-audit fuzz check check-tsan clean
 header:   ; tools/apply-patches.sh
 
@@ -45,6 +45,9 @@ data-converter-range: header  ## Checked data-converter frame spans, stack capac
 
 data-converter-partial-progress: header  ## Preserve Data Converter progress when a custom resampler reports an error
 	$(CC) -std=gnu99 -g -O1 $(SAN) $(INC) tests/data_converter_partial_progress.c -o build/data_converter_partial_progress $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/data_converter_partial_progress
+
+resampler-custom-backend-count-guard: header  ## Reject custom resamplers that report more frames than their supplied capacities
+	$(CC) -std=gnu99 -g -O1 $(SAN) $(INC) tests/resampler_custom_backend_count_guard.c -o build/resampler_custom_backend_count_guard $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/resampler_custom_backend_count_guard
 
 linear-resampler-frame-range: header  ## Checked linear-resampler input/output spans, zero-capacity and NULL-buffer semantics
 	$(CC) -std=gnu99 -g -O1 $(SAN) $(INC) tests/linear_resampler_frame_range.c -o build/linear_resampler_frame_range $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/linear_resampler_frame_range
@@ -98,6 +101,6 @@ fuzz: header
 	$(CC) -std=gnu99 -g -O1 $(SANF) $(INC) tests/fuzz_decoders.c $(MA) -o build/fuzz $(LIBS)
 	@echo "usage: ASAN_OPTIONS=abort_on_error=1:detect_leaks=0 build/fuzz <file> <iterations> <mode 0=auto 1=wav 2=flac 3=mp3> <seed>"
 
-check: size-max-preprocessor pcm-rb-checked-bytes delay-bpf-size pcm-frame-range heap-layout-checked dsp-frame-range channel-converter-range data-converter-range data-converter-partial-progress linear-resampler-frame-range data-source-audio-buffer-range warnings sanitize convert ext-test ext-binaural ext-resampler ext-softdriver          ## everything that runs on a POSIX host
+check: size-max-preprocessor pcm-rb-checked-bytes delay-bpf-size pcm-frame-range heap-layout-checked dsp-frame-range channel-converter-range data-converter-range data-converter-partial-progress resampler-custom-backend-count-guard linear-resampler-frame-range data-source-audio-buffer-range warnings sanitize convert ext-test ext-binaural ext-resampler ext-softdriver          ## everything that runs on a POSIX host
 check-tsan: tsan ext-tsan binaural-tsan resampler-tsan softdriver-tsan
 clean:    ; rm -rf build
