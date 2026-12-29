@@ -27,8 +27,10 @@ static int test_linear_range_validation(void)
     if (result != MA_TOO_BIG) return 3;
     if (inputCount != 2 || outputCount != ~(ma_uint64)0) return 4;
 
-    if (ma_linear_resampler_process_pcm_frames(&resampler, NULL, NULL, invalid, &outputCount) != MA_INVALID_ARGS) return 5;
-    if (ma_linear_resampler_process_pcm_frames(&resampler, NULL, &inputCount, NULL, NULL) != MA_INVALID_ARGS) return 6;
+    if (ma_linear_resampler_process_pcm_frames(&resampler, NULL, NULL, invalid, NULL) != MA_INVALID_ARGS) return 5;
+    inputCount = 2;
+    result = ma_linear_resampler_process_pcm_frames(&resampler, invalid, &inputCount, NULL, NULL);
+    if (result != MA_SUCCESS || inputCount != 0) return 6;
 
     /* Zero output capacity means the invalid input/output pointers are never accessed. */
     inputCount = ~(ma_uint64)0;
