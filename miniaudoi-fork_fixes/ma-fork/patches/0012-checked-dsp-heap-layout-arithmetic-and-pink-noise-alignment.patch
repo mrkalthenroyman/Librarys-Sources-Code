@@ -1,0 +1,1588 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -18691,39 +18691,118 @@ checked primitives and slot allocator
+ }
+ 
+ 
+-typedef struct
+-{
+-    size_t sizeInBytes;
+-    size_t groupsOffset;
+-    size_t slotsOffset;
+-} ma_slot_allocator_heap_layout;
+-
+-static ma_result ma_slot_allocator_get_heap_layout(const ma_slot_allocator_config* pConfig, ma_slot_allocator_heap_layout* pHeapLayout)
+-{
+-    MA_ASSERT(pHeapLayout != NULL);
+-
+-    MA_ZERO_OBJECT(pHeapLayout);
+-
+-    if (pConfig == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pConfig->capacity == 0) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    pHeapLayout->sizeInBytes = 0;
+-
+-    /* Groups. */
+-    pHeapLayout->groupsOffset = pHeapLayout->sizeInBytes;
+-    pHeapLayout->sizeInBytes += ma_align_64(ma_slot_allocator_calculate_group_capacity(pConfig->capacity) * sizeof(ma_slot_allocator_group));
+-
+-    /* Slots. */
+-    pHeapLayout->slotsOffset  = pHeapLayout->sizeInBytes;
+-    pHeapLayout->sizeInBytes += ma_align_64(pConfig->capacity * sizeof(ma_uint32));
+-
+-    return MA_SUCCESS;
+-}
++/* Checked size_t arithmetic for heap-layout construction. */
++static MA_INLINE ma_bool32 ma_heap_layout_add_size_checked(size_t* pSizeInBytes, size_t additionalSizeInBytes)
++{
++    if (pSizeInBytes == NULL || additionalSizeInBytes > ((size_t)-1) - *pSizeInBytes) {
++        return MA_FALSE;
++    }
++
++    *pSizeInBytes += additionalSizeInBytes;
++    return MA_TRUE;
++}
++
++static MA_INLINE ma_bool32 ma_heap_layout_add_array_checked(size_t* pSizeInBytes, size_t elementSize, size_t elementCount)
++{
++    size_t additionalSizeInBytes;
++
++    if (elementCount != 0 && elementSize > ((size_t)-1) / elementCount) {
++        return MA_FALSE;
++    }
++
++    additionalSizeInBytes = elementSize * elementCount;
++    return ma_heap_layout_add_size_checked(pSizeInBytes, additionalSizeInBytes);
++}
++
++static MA_INLINE ma_bool32 ma_heap_layout_add_array2_checked(size_t* pSizeInBytes, size_t elementSize, size_t elementCount1, size_t elementCount2)
++{
++    size_t elementCount;
++
++    if (elementCount1 != 0 && elementCount2 > ((size_t)-1) / elementCount1) {
++        return MA_FALSE;
++    }
++
++    elementCount = elementCount1 * elementCount2;
++    return ma_heap_layout_add_array_checked(pSizeInBytes, elementSize, elementCount);
++}
++
++static MA_INLINE ma_bool32 ma_heap_layout_align_64_checked(size_t* pSizeInBytes)
++{
++    const size_t alignmentMask = 7;
++
++    if (pSizeInBytes == NULL || *pSizeInBytes > ((size_t)-1) - alignmentMask) {
++        return MA_FALSE;
++    }
++
++    *pSizeInBytes = (*pSizeInBytes + alignmentMask) & ~(size_t)alignmentMask;
++    return MA_TRUE;
++}
++
++static MA_INLINE ma_bool32 ma_heap_layout_add_aligned_array_checked(size_t* pSizeInBytes, size_t elementSize, size_t elementCount)
++{
++    size_t additionalSizeInBytes;
++
++    if (elementCount != 0 && elementSize > ((size_t)-1) / elementCount) {
++        return MA_FALSE;
++    }
++
++    additionalSizeInBytes = elementSize * elementCount;
++    if (additionalSizeInBytes > ((size_t)-1) - 7) {
++        return MA_FALSE;
++    }
++
++    additionalSizeInBytes = (additionalSizeInBytes + 7) & ~(size_t)7;
++    return ma_heap_layout_add_size_checked(pSizeInBytes, additionalSizeInBytes);
++}
++
++static MA_INLINE ma_bool32 ma_heap_layout_add_aligned_size_checked(size_t* pSizeInBytes, size_t additionalSizeInBytes)
++{
++    if (additionalSizeInBytes > ((size_t)-1) - 7) {
++        return MA_FALSE;
++    }
++
++    additionalSizeInBytes = (additionalSizeInBytes + 7) & ~(size_t)7;
++    return ma_heap_layout_add_size_checked(pSizeInBytes, additionalSizeInBytes);
++}
++
++
++typedef struct
++{
++    size_t sizeInBytes;
++    size_t groupsOffset;
++    size_t slotsOffset;
++} ma_slot_allocator_heap_layout;
++
++static ma_result ma_slot_allocator_get_heap_layout(const ma_slot_allocator_config* pConfig, ma_slot_allocator_heap_layout* pHeapLayout)
++{
++    MA_ASSERT(pHeapLayout != NULL);
++
++    MA_ZERO_OBJECT(pHeapLayout);
++
++    if (pConfig == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pConfig->capacity == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    pHeapLayout->sizeInBytes = 0;
++
++    /* Groups. */
++    pHeapLayout->groupsOffset = pHeapLayout->sizeInBytes;
++    if (!ma_heap_layout_add_aligned_array_checked(&pHeapLayout->sizeInBytes, sizeof(ma_slot_allocator_group), ma_slot_allocator_calculate_group_capacity(pConfig->capacity))) {
++        return MA_TOO_BIG;
++    }
++
++    /* Slots. */
++    pHeapLayout->slotsOffset = pHeapLayout->sizeInBytes;
++    if (!ma_heap_layout_add_aligned_array_checked(&pHeapLayout->sizeInBytes, sizeof(ma_uint32), pConfig->capacity)) {
++        return MA_TOO_BIG;
++    }
++
++    return MA_SUCCESS;
++}
+ 
+ MA_API ma_result ma_slot_allocator_get_heap_size(const ma_slot_allocator_config* pConfig, size_t* pHeapSizeInBytes)
+ {
+@@ -19077,45 +19156,49 @@ ma_job_queue_get_heap_layout
+     size_t jobsOffset;
+ } ma_job_queue_heap_layout;
+ 
+-static ma_result ma_job_queue_get_heap_layout(const ma_job_queue_config* pConfig, ma_job_queue_heap_layout* pHeapLayout)
+-{
+-    ma_result result;
+-
+-    MA_ASSERT(pHeapLayout != NULL);
+-
+-    MA_ZERO_OBJECT(pHeapLayout);
+-
+-    if (pConfig == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pConfig->capacity == 0) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    pHeapLayout->sizeInBytes = 0;
+-
+-    /* Allocator. */
+-    {
+-        ma_slot_allocator_config allocatorConfig;
+-        size_t allocatorHeapSizeInBytes;
+-
+-        allocatorConfig = ma_slot_allocator_config_init(pConfig->capacity);
+-        result = ma_slot_allocator_get_heap_size(&allocatorConfig, &allocatorHeapSizeInBytes);
+-        if (result != MA_SUCCESS) {
+-            return result;
+-        }
+-
+-        pHeapLayout->allocatorOffset = pHeapLayout->sizeInBytes;
+-        pHeapLayout->sizeInBytes    += allocatorHeapSizeInBytes;
+-    }
+-
+-    /* Jobs. */
+-    pHeapLayout->jobsOffset   = pHeapLayout->sizeInBytes;
+-    pHeapLayout->sizeInBytes += ma_align_64(pConfig->capacity * sizeof(ma_job));
+-
+-    return MA_SUCCESS;
+-}
++static ma_result ma_job_queue_get_heap_layout(const ma_job_queue_config* pConfig, ma_job_queue_heap_layout* pHeapLayout)
++{
++    ma_result result;
++
++    MA_ASSERT(pHeapLayout != NULL);
++
++    MA_ZERO_OBJECT(pHeapLayout);
++
++    if (pConfig == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pConfig->capacity == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    pHeapLayout->sizeInBytes = 0;
++
++    /* Allocator. */
++    {
++        ma_slot_allocator_config allocatorConfig;
++        size_t allocatorHeapSizeInBytes;
++
++        allocatorConfig = ma_slot_allocator_config_init(pConfig->capacity);
++        result = ma_slot_allocator_get_heap_size(&allocatorConfig, &allocatorHeapSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++
++        pHeapLayout->allocatorOffset = pHeapLayout->sizeInBytes;
++        if (!ma_heap_layout_add_size_checked(&pHeapLayout->sizeInBytes, allocatorHeapSizeInBytes)) {
++            return MA_TOO_BIG;
++        }
++    }
++
++    /* Jobs. */
++    pHeapLayout->jobsOffset = pHeapLayout->sizeInBytes;
++    if (!ma_heap_layout_add_aligned_array_checked(&pHeapLayout->sizeInBytes, sizeof(ma_job), pConfig->capacity)) {
++        return MA_TOO_BIG;
++    }
++
++    return MA_SUCCESS;
++}
+ 
+ MA_API ma_result ma_job_queue_get_heap_size(const ma_job_queue_config* pConfig, size_t* pHeapSizeInBytes)
+ {
+@@ -47443,35 +47526,41 @@ ma_biquad_get_heap_layout
+     size_t r2Offset;
+ } ma_biquad_heap_layout;
+ 
+-static ma_result ma_biquad_get_heap_layout(const ma_biquad_config* pConfig, ma_biquad_heap_layout* pHeapLayout)
+-{
+-    MA_ASSERT(pHeapLayout != NULL);
+-
+-    MA_ZERO_OBJECT(pHeapLayout);
+-
+-    if (pConfig == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pConfig->channels == 0) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    pHeapLayout->sizeInBytes = 0;
+-
+-    /* R0 */
+-    pHeapLayout->r1Offset = pHeapLayout->sizeInBytes;
+-    pHeapLayout->sizeInBytes += sizeof(ma_biquad_coefficient) * pConfig->channels;
+-
+-    /* R1 */
+-    pHeapLayout->r2Offset = pHeapLayout->sizeInBytes;
+-    pHeapLayout->sizeInBytes += sizeof(ma_biquad_coefficient) * pConfig->channels;
+-
+-    /* Make sure allocation size is aligned. */
+-    pHeapLayout->sizeInBytes = ma_align_64(pHeapLayout->sizeInBytes);
+-
+-    return MA_SUCCESS;
+-}
++static ma_result ma_biquad_get_heap_layout(const ma_biquad_config* pConfig, ma_biquad_heap_layout* pHeapLayout)
++{
++    MA_ASSERT(pHeapLayout != NULL);
++
++    MA_ZERO_OBJECT(pHeapLayout);
++
++    if (pConfig == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pConfig->channels == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    pHeapLayout->sizeInBytes = 0;
++
++    /* R0 */
++    pHeapLayout->r1Offset = pHeapLayout->sizeInBytes;
++    if (!ma_heap_layout_add_array_checked(&pHeapLayout->sizeInBytes, sizeof(ma_biquad_coefficient), pConfig->channels)) {
++        return MA_TOO_BIG;
++    }
++
++    /* R1 */
++    pHeapLayout->r2Offset = pHeapLayout->sizeInBytes;
++    if (!ma_heap_layout_add_array_checked(&pHeapLayout->sizeInBytes, sizeof(ma_biquad_coefficient), pConfig->channels)) {
++        return MA_TOO_BIG;
++    }
++
++    /* Make sure allocation size is aligned. */
++    if (!ma_heap_layout_align_64_checked(&pHeapLayout->sizeInBytes)) {
++        return MA_TOO_BIG;
++    }
++
++    return MA_SUCCESS;
++}
+ 
+ MA_API ma_result ma_biquad_get_heap_size(const ma_biquad_config* pConfig, size_t* pHeapSizeInBytes)
+ {
+@@ -47779,31 +47868,35 @@ ma_lpf1_get_heap_layout
+     size_t r1Offset;
+ } ma_lpf1_heap_layout;
+ 
+-static ma_result ma_lpf1_get_heap_layout(const ma_lpf1_config* pConfig, ma_lpf1_heap_layout* pHeapLayout)
+-{
+-    MA_ASSERT(pHeapLayout != NULL);
+-
+-    MA_ZERO_OBJECT(pHeapLayout);
+-
+-    if (pConfig == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pConfig->channels == 0) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    pHeapLayout->sizeInBytes = 0;
+-
+-    /* R1 */
+-    pHeapLayout->r1Offset = pHeapLayout->sizeInBytes;
+-    pHeapLayout->sizeInBytes += sizeof(ma_biquad_coefficient) * pConfig->channels;
+-
+-    /* Make sure allocation size is aligned. */
+-    pHeapLayout->sizeInBytes = ma_align_64(pHeapLayout->sizeInBytes);
+-
+-    return MA_SUCCESS;
+-}
++static ma_result ma_lpf1_get_heap_layout(const ma_lpf1_config* pConfig, ma_lpf1_heap_layout* pHeapLayout)
++{
++    MA_ASSERT(pHeapLayout != NULL);
++
++    MA_ZERO_OBJECT(pHeapLayout);
++
++    if (pConfig == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pConfig->channels == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    pHeapLayout->sizeInBytes = 0;
++
++    /* R1 */
++    pHeapLayout->r1Offset = pHeapLayout->sizeInBytes;
++    if (!ma_heap_layout_add_array_checked(&pHeapLayout->sizeInBytes, sizeof(ma_biquad_coefficient), pConfig->channels)) {
++        return MA_TOO_BIG;
++    }
++
++    /* Make sure allocation size is aligned. */
++    if (!ma_heap_layout_align_64_checked(&pHeapLayout->sizeInBytes)) {
++        return MA_TOO_BIG;
++    }
++
++    return MA_SUCCESS;
++}
+ 
+ MA_API ma_result ma_lpf1_get_heap_size(const ma_lpf1_config* pConfig, size_t* pHeapSizeInBytes)
+ {
+@@ -48215,67 +48308,75 @@ ma_lpf_get_heap_layout
+     *pLPF2Count = order / 2;
+ }
+ 
+-static ma_result ma_lpf_get_heap_layout(const ma_lpf_config* pConfig, ma_lpf_heap_layout* pHeapLayout)
+-{
+-    ma_result result;
+-    ma_uint32 lpf1Count;
+-    ma_uint32 lpf2Count;
+-    ma_uint32 ilpf1;
+-    ma_uint32 ilpf2;
+-
+-    MA_ASSERT(pHeapLayout != NULL);
+-
+-    MA_ZERO_OBJECT(pHeapLayout);
+-
+-    if (pConfig == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pConfig->channels == 0) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pConfig->order > MA_MAX_FILTER_ORDER) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    ma_lpf_calculate_sub_lpf_counts(pConfig->order, &lpf1Count, &lpf2Count);
+-
+-    pHeapLayout->sizeInBytes = 0;
+-
+-    /* LPF 1 */
+-    pHeapLayout->lpf1Offset = pHeapLayout->sizeInBytes;
+-    for (ilpf1 = 0; ilpf1 < lpf1Count; ilpf1 += 1) {
+-        size_t lpf1HeapSizeInBytes;
+-        ma_lpf1_config lpf1Config = ma_lpf1_config_init(pConfig->format, pConfig->channels, pConfig->sampleRate, pConfig->cutoffFrequency);
+-
+-        result = ma_lpf1_get_heap_size(&lpf1Config, &lpf1HeapSizeInBytes);
+-        if (result != MA_SUCCESS) {
+-            return result;
+-        }
+-
+-        pHeapLayout->sizeInBytes += sizeof(ma_lpf1) + lpf1HeapSizeInBytes;
+-    }
+-
+-    /* LPF 2*/
+-    pHeapLayout->lpf2Offset = pHeapLayout->sizeInBytes;
+-    for (ilpf2 = 0; ilpf2 < lpf2Count; ilpf2 += 1) {
+-        size_t lpf2HeapSizeInBytes;
+-        ma_lpf2_config lpf2Config = ma_lpf2_config_init(pConfig->format, pConfig->channels, pConfig->sampleRate, pConfig->cutoffFrequency, 0.707107);   /* <-- The "q" parameter does not matter for the purpose of calculating the heap size. */
+-
+-        result = ma_lpf2_get_heap_size(&lpf2Config, &lpf2HeapSizeInBytes);
+-        if (result != MA_SUCCESS) {
+-            return result;
+-        }
+-
+-        pHeapLayout->sizeInBytes += sizeof(ma_lpf2) + lpf2HeapSizeInBytes;
+-    }
+-
+-    /* Make sure allocation size is aligned. */
+-    pHeapLayout->sizeInBytes = ma_align_64(pHeapLayout->sizeInBytes);
+-
+-    return MA_SUCCESS;
+-}
++static ma_result ma_lpf_get_heap_layout(const ma_lpf_config* pConfig, ma_lpf_heap_layout* pHeapLayout)
++{
++    ma_result result;
++    ma_uint32 lpf1Count;
++    ma_uint32 lpf2Count;
++    ma_uint32 ilpf1;
++    ma_uint32 ilpf2;
++
++    MA_ASSERT(pHeapLayout != NULL);
++
++    MA_ZERO_OBJECT(pHeapLayout);
++
++    if (pConfig == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pConfig->channels == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pConfig->order > MA_MAX_FILTER_ORDER) {
++        return MA_INVALID_ARGS;
++    }
++
++    ma_lpf_calculate_sub_lpf_counts(pConfig->order, &lpf1Count, &lpf2Count);
++
++    pHeapLayout->sizeInBytes = 0;
++
++    /* LPF 1 */
++    pHeapLayout->lpf1Offset = pHeapLayout->sizeInBytes;
++    for (ilpf1 = 0; ilpf1 < lpf1Count; ilpf1 += 1) {
++        size_t lpf1HeapSizeInBytes;
++        ma_lpf1_config lpf1Config = ma_lpf1_config_init(pConfig->format, pConfig->channels, pConfig->sampleRate, pConfig->cutoffFrequency);
++
++        result = ma_lpf1_get_heap_size(&lpf1Config, &lpf1HeapSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++
++        if (!ma_heap_layout_add_size_checked(&pHeapLayout->sizeInBytes, sizeof(ma_lpf1)) ||
++            !ma_heap_layout_add_size_checked(&pHeapLayout->sizeInBytes, lpf1HeapSizeInBytes)) {
++            return MA_TOO_BIG;
++        }
++    }
++
++    /* LPF 2*/
++    pHeapLayout->lpf2Offset = pHeapLayout->sizeInBytes;
++    for (ilpf2 = 0; ilpf2 < lpf2Count; ilpf2 += 1) {
++        size_t lpf2HeapSizeInBytes;
++        ma_lpf2_config lpf2Config = ma_lpf2_config_init(pConfig->format, pConfig->channels, pConfig->sampleRate, pConfig->cutoffFrequency, 0.707107);   /* <-- The "q" parameter does not matter for the purpose of calculating the heap size. */
++
++        result = ma_lpf2_get_heap_size(&lpf2Config, &lpf2HeapSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++
++        if (!ma_heap_layout_add_size_checked(&pHeapLayout->sizeInBytes, sizeof(ma_lpf2)) ||
++            !ma_heap_layout_add_size_checked(&pHeapLayout->sizeInBytes, lpf2HeapSizeInBytes)) {
++            return MA_TOO_BIG;
++        }
++    }
++
++    /* Make sure allocation size is aligned. */
++    if (!ma_heap_layout_align_64_checked(&pHeapLayout->sizeInBytes)) {
++        return MA_TOO_BIG;
++    }
++
++    return MA_SUCCESS;
++}
+ 
+ static ma_result ma_lpf_reinit__internal(const ma_lpf_config* pConfig, void* pHeap, ma_lpf* pLPF, ma_bool32 isNew)
+ {
+@@ -48666,31 +48767,35 @@ ma_hpf1_get_heap_layout
+     size_t r1Offset;
+ } ma_hpf1_heap_layout;
+ 
+-static ma_result ma_hpf1_get_heap_layout(const ma_hpf1_config* pConfig, ma_hpf1_heap_layout* pHeapLayout)
+-{
+-    MA_ASSERT(pHeapLayout != NULL);
+-
+-    MA_ZERO_OBJECT(pHeapLayout);
+-
+-    if (pConfig == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pConfig->channels == 0) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    pHeapLayout->sizeInBytes = 0;
+-
+-    /* R1 */
+-    pHeapLayout->r1Offset = pHeapLayout->sizeInBytes;
+-    pHeapLayout->sizeInBytes += sizeof(ma_biquad_coefficient) * pConfig->channels;
+-
+-    /* Make sure allocation size is aligned. */
+-    pHeapLayout->sizeInBytes = ma_align_64(pHeapLayout->sizeInBytes);
+-
+-    return MA_SUCCESS;
+-}
++static ma_result ma_hpf1_get_heap_layout(const ma_hpf1_config* pConfig, ma_hpf1_heap_layout* pHeapLayout)
++{
++    MA_ASSERT(pHeapLayout != NULL);
++
++    MA_ZERO_OBJECT(pHeapLayout);
++
++    if (pConfig == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pConfig->channels == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    pHeapLayout->sizeInBytes = 0;
++
++    /* R1 */
++    pHeapLayout->r1Offset = pHeapLayout->sizeInBytes;
++    if (!ma_heap_layout_add_array_checked(&pHeapLayout->sizeInBytes, sizeof(ma_biquad_coefficient), pConfig->channels)) {
++        return MA_TOO_BIG;
++    }
++
++    /* Make sure allocation size is aligned. */
++    if (!ma_heap_layout_align_64_checked(&pHeapLayout->sizeInBytes)) {
++        return MA_TOO_BIG;
++    }
++
++    return MA_SUCCESS;
++}
+ 
+ MA_API ma_result ma_hpf1_get_heap_size(const ma_hpf1_config* pConfig, size_t* pHeapSizeInBytes)
+ {
+@@ -49076,67 +49181,75 @@ ma_hpf_get_heap_layout
+     *pHPF2Count = order / 2;
+ }
+ 
+-static ma_result ma_hpf_get_heap_layout(const ma_hpf_config* pConfig, ma_hpf_heap_layout* pHeapLayout)
+-{
+-    ma_result result;
+-    ma_uint32 hpf1Count;
+-    ma_uint32 hpf2Count;
+-    ma_uint32 ihpf1;
+-    ma_uint32 ihpf2;
+-
+-    MA_ASSERT(pHeapLayout != NULL);
+-
+-    MA_ZERO_OBJECT(pHeapLayout);
+-
+-    if (pConfig == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pConfig->channels == 0) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pConfig->order > MA_MAX_FILTER_ORDER) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    ma_hpf_calculate_sub_hpf_counts(pConfig->order, &hpf1Count, &hpf2Count);
+-
+-    pHeapLayout->sizeInBytes = 0;
+-
+-    /* HPF 1 */
+-    pHeapLayout->hpf1Offset = pHeapLayout->sizeInBytes;
+-    for (ihpf1 = 0; ihpf1 < hpf1Count; ihpf1 += 1) {
+-        size_t hpf1HeapSizeInBytes;
+-        ma_hpf1_config hpf1Config = ma_hpf1_config_init(pConfig->format, pConfig->channels, pConfig->sampleRate, pConfig->cutoffFrequency);
+-
+-        result = ma_hpf1_get_heap_size(&hpf1Config, &hpf1HeapSizeInBytes);
+-        if (result != MA_SUCCESS) {
+-            return result;
+-        }
+-
+-        pHeapLayout->sizeInBytes += sizeof(ma_hpf1) + hpf1HeapSizeInBytes;
+-    }
+-
+-    /* HPF 2*/
+-    pHeapLayout->hpf2Offset = pHeapLayout->sizeInBytes;
+-    for (ihpf2 = 0; ihpf2 < hpf2Count; ihpf2 += 1) {
+-        size_t hpf2HeapSizeInBytes;
+-        ma_hpf2_config hpf2Config = ma_hpf2_config_init(pConfig->format, pConfig->channels, pConfig->sampleRate, pConfig->cutoffFrequency, 0.707107);   /* <-- The "q" parameter does not matter for the purpose of calculating the heap size. */
+-
+-        result = ma_hpf2_get_heap_size(&hpf2Config, &hpf2HeapSizeInBytes);
+-        if (result != MA_SUCCESS) {
+-            return result;
+-        }
+-
+-        pHeapLayout->sizeInBytes += sizeof(ma_hpf2) + hpf2HeapSizeInBytes;
+-    }
+-
+-    /* Make sure allocation size is aligned. */
+-    pHeapLayout->sizeInBytes = ma_align_64(pHeapLayout->sizeInBytes);
+-
+-    return MA_SUCCESS;
+-}
++static ma_result ma_hpf_get_heap_layout(const ma_hpf_config* pConfig, ma_hpf_heap_layout* pHeapLayout)
++{
++    ma_result result;
++    ma_uint32 hpf1Count;
++    ma_uint32 hpf2Count;
++    ma_uint32 ihpf1;
++    ma_uint32 ihpf2;
++
++    MA_ASSERT(pHeapLayout != NULL);
++
++    MA_ZERO_OBJECT(pHeapLayout);
++
++    if (pConfig == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pConfig->channels == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pConfig->order > MA_MAX_FILTER_ORDER) {
++        return MA_INVALID_ARGS;
++    }
++
++    ma_hpf_calculate_sub_hpf_counts(pConfig->order, &hpf1Count, &hpf2Count);
++
++    pHeapLayout->sizeInBytes = 0;
++
++    /* HPF 1 */
++    pHeapLayout->hpf1Offset = pHeapLayout->sizeInBytes;
++    for (ihpf1 = 0; ihpf1 < hpf1Count; ihpf1 += 1) {
++        size_t hpf1HeapSizeInBytes;
++        ma_hpf1_config hpf1Config = ma_hpf1_config_init(pConfig->format, pConfig->channels, pConfig->sampleRate, pConfig->cutoffFrequency);
++
++        result = ma_hpf1_get_heap_size(&hpf1Config, &hpf1HeapSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++
++        if (!ma_heap_layout_add_size_checked(&pHeapLayout->sizeInBytes, sizeof(ma_hpf1)) ||
++            !ma_heap_layout_add_size_checked(&pHeapLayout->sizeInBytes, hpf1HeapSizeInBytes)) {
++            return MA_TOO_BIG;
++        }
++    }
++
++    /* HPF 2*/
++    pHeapLayout->hpf2Offset = pHeapLayout->sizeInBytes;
++    for (ihpf2 = 0; ihpf2 < hpf2Count; ihpf2 += 1) {
++        size_t hpf2HeapSizeInBytes;
++        ma_hpf2_config hpf2Config = ma_hpf2_config_init(pConfig->format, pConfig->channels, pConfig->sampleRate, pConfig->cutoffFrequency, 0.707107);   /* <-- The "q" parameter does not matter for the purpose of calculating the heap size. */
++
++        result = ma_hpf2_get_heap_size(&hpf2Config, &hpf2HeapSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++
++        if (!ma_heap_layout_add_size_checked(&pHeapLayout->sizeInBytes, sizeof(ma_hpf2)) ||
++            !ma_heap_layout_add_size_checked(&pHeapLayout->sizeInBytes, hpf2HeapSizeInBytes)) {
++            return MA_TOO_BIG;
++        }
++    }
++
++    /* Make sure allocation size is aligned. */
++    if (!ma_heap_layout_align_64_checked(&pHeapLayout->sizeInBytes)) {
++        return MA_TOO_BIG;
++    }
++
++    return MA_SUCCESS;
++}
+ 
+ static ma_result ma_hpf_reinit__internal(const ma_hpf_config* pConfig, void* pHeap, ma_hpf* pHPF, ma_bool32 isNew)
+ {
+@@ -49639,52 +49752,57 @@ ma_bpf_get_heap_layout
+     size_t bpf2Offset;
+ } ma_bpf_heap_layout;
+ 
+-static ma_result ma_bpf_get_heap_layout(const ma_bpf_config* pConfig, ma_bpf_heap_layout* pHeapLayout)
+-{
+-    ma_result result;
+-    ma_uint32 bpf2Count;
+-    ma_uint32 ibpf2;
+-
+-    MA_ASSERT(pHeapLayout != NULL);
+-
+-    MA_ZERO_OBJECT(pHeapLayout);
+-
+-    if (pConfig == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pConfig->order > MA_MAX_FILTER_ORDER) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    /* We must have an even number of order. */
+-    if ((pConfig->order & 0x1) != 0) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    bpf2Count = pConfig->order / 2;
+-
+-    pHeapLayout->sizeInBytes = 0;
+-
+-    /* BPF 2 */
+-    pHeapLayout->bpf2Offset = pHeapLayout->sizeInBytes;
+-    for (ibpf2 = 0; ibpf2 < bpf2Count; ibpf2 += 1) {
+-        size_t bpf2HeapSizeInBytes;
+-        ma_bpf2_config bpf2Config = ma_bpf2_config_init(pConfig->format, pConfig->channels, pConfig->sampleRate, pConfig->cutoffFrequency, 0.707107);   /* <-- The "q" parameter does not matter for the purpose of calculating the heap size. */
+-
+-        result = ma_bpf2_get_heap_size(&bpf2Config, &bpf2HeapSizeInBytes);
+-        if (result != MA_SUCCESS) {
+-            return result;
+-        }
+-
+-        pHeapLayout->sizeInBytes += sizeof(ma_bpf2) + bpf2HeapSizeInBytes;
+-    }
+-
+-    /* Make sure allocation size is aligned. */
+-    pHeapLayout->sizeInBytes = ma_align_64(pHeapLayout->sizeInBytes);
+-
+-    return MA_SUCCESS;
+-}
++static ma_result ma_bpf_get_heap_layout(const ma_bpf_config* pConfig, ma_bpf_heap_layout* pHeapLayout)
++{
++    ma_result result;
++    ma_uint32 bpf2Count;
++    ma_uint32 ibpf2;
++
++    MA_ASSERT(pHeapLayout != NULL);
++
++    MA_ZERO_OBJECT(pHeapLayout);
++
++    if (pConfig == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pConfig->order > MA_MAX_FILTER_ORDER) {
++        return MA_INVALID_ARGS;
++    }
++
++    /* We must have an even number of order. */
++    if ((pConfig->order & 0x1) != 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    bpf2Count = pConfig->order / 2;
++
++    pHeapLayout->sizeInBytes = 0;
++
++    /* BPF 2 */
++    pHeapLayout->bpf2Offset = pHeapLayout->sizeInBytes;
++    for (ibpf2 = 0; ibpf2 < bpf2Count; ibpf2 += 1) {
++        size_t bpf2HeapSizeInBytes;
++        ma_bpf2_config bpf2Config = ma_bpf2_config_init(pConfig->format, pConfig->channels, pConfig->sampleRate, pConfig->cutoffFrequency, 0.707107);   /* <-- The "q" parameter does not matter for the purpose of calculating the heap size. */
++
++        result = ma_bpf2_get_heap_size(&bpf2Config, &bpf2HeapSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++
++        if (!ma_heap_layout_add_size_checked(&pHeapLayout->sizeInBytes, sizeof(ma_bpf2)) ||
++            !ma_heap_layout_add_size_checked(&pHeapLayout->sizeInBytes, bpf2HeapSizeInBytes)) {
++            return MA_TOO_BIG;
++        }
++    }
++
++    /* Make sure allocation size is aligned. */
++    if (!ma_heap_layout_align_64_checked(&pHeapLayout->sizeInBytes)) {
++        return MA_TOO_BIG;
++    }
++
++    return MA_SUCCESS;
++}
+ 
+ static ma_result ma_bpf_reinit__internal(const ma_bpf_config* pConfig, void* pHeap, ma_bpf* pBPF, ma_bool32 isNew)
+ {
+@@ -50837,35 +50955,41 @@ ma_gainer_get_heap_layout
+     size_t newGainsOffset;
+ } ma_gainer_heap_layout;
+ 
+-static ma_result ma_gainer_get_heap_layout(const ma_gainer_config* pConfig, ma_gainer_heap_layout* pHeapLayout)
+-{
+-    MA_ASSERT(pHeapLayout != NULL);
+-
+-    MA_ZERO_OBJECT(pHeapLayout);
+-
+-    if (pConfig == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pConfig->channels == 0) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    pHeapLayout->sizeInBytes = 0;
+-
+-    /* Old gains. */
+-    pHeapLayout->oldGainsOffset = pHeapLayout->sizeInBytes;
+-    pHeapLayout->sizeInBytes += sizeof(float) * pConfig->channels;
+-
+-    /* New gains. */
+-    pHeapLayout->newGainsOffset = pHeapLayout->sizeInBytes;
+-    pHeapLayout->sizeInBytes += sizeof(float) * pConfig->channels;
+-
+-    /* Alignment. */
+-    pHeapLayout->sizeInBytes = ma_align_64(pHeapLayout->sizeInBytes);
+-
+-    return MA_SUCCESS;
+-}
++static ma_result ma_gainer_get_heap_layout(const ma_gainer_config* pConfig, ma_gainer_heap_layout* pHeapLayout)
++{
++    MA_ASSERT(pHeapLayout != NULL);
++
++    MA_ZERO_OBJECT(pHeapLayout);
++
++    if (pConfig == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pConfig->channels == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    pHeapLayout->sizeInBytes = 0;
++
++    /* Old gains. */
++    pHeapLayout->oldGainsOffset = pHeapLayout->sizeInBytes;
++    if (!ma_heap_layout_add_array_checked(&pHeapLayout->sizeInBytes, sizeof(float), pConfig->channels)) {
++        return MA_TOO_BIG;
++    }
++
++    /* New gains. */
++    pHeapLayout->newGainsOffset = pHeapLayout->sizeInBytes;
++    if (!ma_heap_layout_add_array_checked(&pHeapLayout->sizeInBytes, sizeof(float), pConfig->channels)) {
++        return MA_TOO_BIG;
++    }
++
++    /* Alignment. */
++    if (!ma_heap_layout_align_64_checked(&pHeapLayout->sizeInBytes)) {
++        return MA_TOO_BIG;
++    }
++
++    return MA_SUCCESS;
++}
+ 
+ 
+ MA_API ma_result ma_gainer_get_heap_size(const ma_gainer_config* pConfig, size_t* pHeapSizeInBytes)
+@@ -52070,28 +52194,30 @@ ma_spatializer_listener_get_heap_layout
+     size_t channelMapOutOffset;
+ } ma_spatializer_listener_heap_layout;
+ 
+-static ma_result ma_spatializer_listener_get_heap_layout(const ma_spatializer_listener_config* pConfig, ma_spatializer_listener_heap_layout* pHeapLayout)
+-{
+-    MA_ASSERT(pHeapLayout != NULL);
+-
+-    MA_ZERO_OBJECT(pHeapLayout);
+-
+-    if (pConfig == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pConfig->channelsOut == 0) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    pHeapLayout->sizeInBytes = 0;
+-
+-    /* Channel map. We always need this, even for passthroughs. */
+-    pHeapLayout->channelMapOutOffset = pHeapLayout->sizeInBytes;
+-    pHeapLayout->sizeInBytes += ma_align_64(sizeof(*pConfig->pChannelMapOut) * pConfig->channelsOut);
+-
+-    return MA_SUCCESS;
+-}
++static ma_result ma_spatializer_listener_get_heap_layout(const ma_spatializer_listener_config* pConfig, ma_spatializer_listener_heap_layout* pHeapLayout)
++{
++    MA_ASSERT(pHeapLayout != NULL);
++
++    MA_ZERO_OBJECT(pHeapLayout);
++
++    if (pConfig == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pConfig->channelsOut == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    pHeapLayout->sizeInBytes = 0;
++
++    /* Channel map. We always need this, even for passthroughs. */
++    pHeapLayout->channelMapOutOffset = pHeapLayout->sizeInBytes;
++    if (!ma_heap_layout_add_aligned_array_checked(&pHeapLayout->sizeInBytes, sizeof(ma_channel), pConfig->channelsOut)) {
++        return MA_TOO_BIG;
++    }
++
++    return MA_SUCCESS;
++}
+ 
+ 
+ MA_API ma_result ma_spatializer_listener_get_heap_size(const ma_spatializer_listener_config* pConfig, size_t* pHeapSizeInBytes)
+@@ -52404,54 +52530,60 @@ ma_spatializer_get_heap_layout
+     size_t gainerOffset;
+ } ma_spatializer_heap_layout;
+ 
+-static ma_result ma_spatializer_get_heap_layout(const ma_spatializer_config* pConfig, ma_spatializer_heap_layout* pHeapLayout)
+-{
+-    ma_result result;
+-
+-    MA_ASSERT(pHeapLayout != NULL);
+-
+-    MA_ZERO_OBJECT(pHeapLayout);
+-
+-    if (pConfig == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    result = ma_spatializer_validate_config(pConfig);
+-    if (result != MA_SUCCESS) {
+-        return result;
+-    }
+-
+-    pHeapLayout->sizeInBytes = 0;
+-
+-    /* Channel map. */
+-    pHeapLayout->channelMapInOffset = MA_SIZE_MAX;  /* <-- MA_SIZE_MAX indicates no allocation necessary. */
+-    if (pConfig->pChannelMapIn != NULL) {
+-        pHeapLayout->channelMapInOffset = pHeapLayout->sizeInBytes;
+-        pHeapLayout->sizeInBytes += ma_align_64(sizeof(*pConfig->pChannelMapIn) * pConfig->channelsIn);
+-    }
+-
+-    /* New channel gains for output. */
+-    pHeapLayout->newChannelGainsOffset = pHeapLayout->sizeInBytes;
+-    pHeapLayout->sizeInBytes += ma_align_64(sizeof(float) * pConfig->channelsOut);
+-
+-    /* Gainer. */
+-    {
+-        size_t gainerHeapSizeInBytes;
+-        ma_gainer_config gainerConfig;
+-
+-        gainerConfig = ma_spatializer_gainer_config_init(pConfig);
+-
+-        result = ma_gainer_get_heap_size(&gainerConfig, &gainerHeapSizeInBytes);
+-        if (result != MA_SUCCESS) {
+-            return result;
+-        }
+-
+-        pHeapLayout->gainerOffset = pHeapLayout->sizeInBytes;
+-        pHeapLayout->sizeInBytes += ma_align_64(gainerHeapSizeInBytes);
+-    }
+-
+-    return MA_SUCCESS;
+-}
++static ma_result ma_spatializer_get_heap_layout(const ma_spatializer_config* pConfig, ma_spatializer_heap_layout* pHeapLayout)
++{
++    ma_result result;
++
++    MA_ASSERT(pHeapLayout != NULL);
++
++    MA_ZERO_OBJECT(pHeapLayout);
++
++    if (pConfig == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    result = ma_spatializer_validate_config(pConfig);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    pHeapLayout->sizeInBytes = 0;
++
++    /* Channel map. */
++    pHeapLayout->channelMapInOffset = MA_SIZE_MAX;  /* <-- MA_SIZE_MAX indicates no allocation necessary. */
++    if (pConfig->pChannelMapIn != NULL) {
++        pHeapLayout->channelMapInOffset = pHeapLayout->sizeInBytes;
++        if (!ma_heap_layout_add_aligned_array_checked(&pHeapLayout->sizeInBytes, sizeof(ma_channel), pConfig->channelsIn)) {
++            return MA_TOO_BIG;
++        }
++    }
++
++    /* New channel gains for output. */
++    pHeapLayout->newChannelGainsOffset = pHeapLayout->sizeInBytes;
++    if (!ma_heap_layout_add_aligned_array_checked(&pHeapLayout->sizeInBytes, sizeof(float), pConfig->channelsOut)) {
++        return MA_TOO_BIG;
++    }
++
++    /* Gainer. */
++    {
++        size_t gainerHeapSizeInBytes;
++        ma_gainer_config gainerConfig;
++
++        gainerConfig = ma_spatializer_gainer_config_init(pConfig);
++
++        result = ma_gainer_get_heap_size(&gainerConfig, &gainerHeapSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++
++        pHeapLayout->gainerOffset = pHeapLayout->sizeInBytes;
++        if (!ma_heap_layout_add_aligned_size_checked(&pHeapLayout->sizeInBytes, gainerHeapSizeInBytes)) {
++            return MA_TOO_BIG;
++        }
++    }
++
++    return MA_SUCCESS;
++}
+ 
+ MA_API ma_result ma_spatializer_get_heap_size(const ma_spatializer_config* pConfig, size_t* pHeapSizeInBytes)
+ {
+@@ -53435,62 +53567,77 @@ ma_linear_resampler_get_heap_layout
+     return MA_SUCCESS;
+ }
+ 
+-static ma_result ma_linear_resampler_get_heap_layout(const ma_linear_resampler_config* pConfig, ma_linear_resampler_heap_layout* pHeapLayout)
+-{
+-    MA_ASSERT(pHeapLayout != NULL);
+-
+-    MA_ZERO_OBJECT(pHeapLayout);
+-
+-    if (pConfig == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pConfig->format != ma_format_f32 && pConfig->format != ma_format_s16) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pConfig->channels == 0) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    pHeapLayout->sizeInBytes = 0;
+-
+-    /* x0 */
+-    pHeapLayout->x0Offset = pHeapLayout->sizeInBytes;
+-    if (pConfig->format == ma_format_f32) {
+-        pHeapLayout->sizeInBytes += sizeof(float) * pConfig->channels;
+-    } else {
+-        pHeapLayout->sizeInBytes += sizeof(ma_int16) * pConfig->channels;
+-    }
+-
+-    /* x1 */
+-    pHeapLayout->x1Offset = pHeapLayout->sizeInBytes;
+-    if (pConfig->format == ma_format_f32) {
+-        pHeapLayout->sizeInBytes += sizeof(float) * pConfig->channels;
+-    } else {
+-        pHeapLayout->sizeInBytes += sizeof(ma_int16) * pConfig->channels;
+-    }
+-
+-    /* LPF */
+-    pHeapLayout->lpfOffset = ma_align_64(pHeapLayout->sizeInBytes);
+-    {
+-        ma_result result;
+-        size_t lpfHeapSizeInBytes;
+-        ma_lpf_config lpfConfig = ma_lpf_config_init(pConfig->format, pConfig->channels, 1, 1, pConfig->lpfOrder);  /* Sample rate and cutoff frequency do not matter. */
+-
+-        result = ma_lpf_get_heap_size(&lpfConfig, &lpfHeapSizeInBytes);
+-        if (result != MA_SUCCESS) {
+-            return result;
+-        }
+-
+-        pHeapLayout->sizeInBytes += lpfHeapSizeInBytes;
+-    }
+-
+-    /* Make sure allocation size is aligned. */
+-    pHeapLayout->sizeInBytes = ma_align_64(pHeapLayout->sizeInBytes);
+-
+-    return MA_SUCCESS;
+-}
++static ma_result ma_linear_resampler_get_heap_layout(const ma_linear_resampler_config* pConfig, ma_linear_resampler_heap_layout* pHeapLayout)
++{
++    MA_ASSERT(pHeapLayout != NULL);
++
++    MA_ZERO_OBJECT(pHeapLayout);
++
++    if (pConfig == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pConfig->format != ma_format_f32 && pConfig->format != ma_format_s16) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pConfig->channels == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    pHeapLayout->sizeInBytes = 0;
++
++    /* x0 */
++    pHeapLayout->x0Offset = pHeapLayout->sizeInBytes;
++    if (pConfig->format == ma_format_f32) {
++        if (!ma_heap_layout_add_array_checked(&pHeapLayout->sizeInBytes, sizeof(float), pConfig->channels)) {
++            return MA_TOO_BIG;
++        }
++    } else {
++        if (!ma_heap_layout_add_array_checked(&pHeapLayout->sizeInBytes, sizeof(ma_int16), pConfig->channels)) {
++            return MA_TOO_BIG;
++        }
++    }
++
++    /* x1 */
++    pHeapLayout->x1Offset = pHeapLayout->sizeInBytes;
++    if (pConfig->format == ma_format_f32) {
++        if (!ma_heap_layout_add_array_checked(&pHeapLayout->sizeInBytes, sizeof(float), pConfig->channels)) {
++            return MA_TOO_BIG;
++        }
++    } else {
++        if (!ma_heap_layout_add_array_checked(&pHeapLayout->sizeInBytes, sizeof(ma_int16), pConfig->channels)) {
++            return MA_TOO_BIG;
++        }
++    }
++
++    /* LPF */
++    if (!ma_heap_layout_align_64_checked(&pHeapLayout->sizeInBytes)) {
++        return MA_TOO_BIG;
++    }
++    pHeapLayout->lpfOffset = pHeapLayout->sizeInBytes;
++    {
++        ma_result result;
++        size_t lpfHeapSizeInBytes;
++        ma_lpf_config lpfConfig = ma_lpf_config_init(pConfig->format, pConfig->channels, 1, 1, pConfig->lpfOrder);  /* Sample rate and cutoff frequency do not matter. */
++
++        result = ma_lpf_get_heap_size(&lpfConfig, &lpfHeapSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++
++        if (!ma_heap_layout_add_size_checked(&pHeapLayout->sizeInBytes, lpfHeapSizeInBytes)) {
++            return MA_TOO_BIG;
++        }
++    }
++
++    /* Make sure allocation size is aligned. */
++    if (!ma_heap_layout_align_64_checked(&pHeapLayout->sizeInBytes)) {
++        return MA_TOO_BIG;
++    }
++
++    return MA_SUCCESS;
++}
+ 
+ MA_API ma_result ma_linear_resampler_get_heap_size(const ma_linear_resampler_config* pConfig, size_t* pHeapSizeInBytes)
+ {
+@@ -55485,66 +55632,78 @@ ma_channel_converter_get_heap_layout
+     return ma_channel_map_get_conversion_path(pConfig->pChannelMapIn, pConfig->channelsIn, pConfig->pChannelMapOut, pConfig->channelsOut, pConfig->mixingMode);
+ }
+ 
+-static ma_result ma_channel_converter_get_heap_layout(const ma_channel_converter_config* pConfig, ma_channel_converter_heap_layout* pHeapLayout)
+-{
+-    ma_channel_conversion_path conversionPath;
+-
+-    MA_ASSERT(pHeapLayout != NULL);
+-
+-    if (pConfig == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pConfig->channelsIn == 0 || pConfig->channelsOut == 0) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (!ma_channel_map_is_valid(pConfig->pChannelMapIn, pConfig->channelsIn)) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (!ma_channel_map_is_valid(pConfig->pChannelMapOut, pConfig->channelsOut)) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    pHeapLayout->sizeInBytes = 0;
+-
+-    /* Input channel map. Only need to allocate this if we have an input channel map (otherwise default channel map is assumed). */
+-    pHeapLayout->channelMapInOffset = pHeapLayout->sizeInBytes;
+-    if (pConfig->pChannelMapIn != NULL) {
+-        pHeapLayout->sizeInBytes += sizeof(ma_channel) * pConfig->channelsIn;
+-    }
+-
+-    /* Output channel map. Only need to allocate this if we have an output channel map (otherwise default channel map is assumed). */
+-    pHeapLayout->channelMapOutOffset = pHeapLayout->sizeInBytes;
+-    if (pConfig->pChannelMapOut != NULL) {
+-        pHeapLayout->sizeInBytes += sizeof(ma_channel) * pConfig->channelsOut;
+-    }
+-
+-    /* Alignment for the next section. */
+-    pHeapLayout->sizeInBytes = ma_align_64(pHeapLayout->sizeInBytes);
+-
+-    /* Whether or not we use weights of a shuffle table depends on the channel map themselves and the algorithm we've chosen. */
+-    conversionPath = ma_channel_converter_config_get_conversion_path(pConfig);
+-
+-    /* Shuffle table */
+-    pHeapLayout->shuffleTableOffset = pHeapLayout->sizeInBytes;
+-    if (conversionPath == ma_channel_conversion_path_shuffle) {
+-        pHeapLayout->sizeInBytes += sizeof(ma_uint8) * pConfig->channelsOut;
+-    }
+-
+-    /* Weights */
+-    pHeapLayout->weightsOffset = pHeapLayout->sizeInBytes;
+-    if (conversionPath == ma_channel_conversion_path_weights) {
+-        pHeapLayout->sizeInBytes += sizeof(float*) * pConfig->channelsIn;
+-        pHeapLayout->sizeInBytes += sizeof(float ) * pConfig->channelsIn * pConfig->channelsOut;
+-    }
+-
+-    /* Make sure allocation size is aligned. */
+-    pHeapLayout->sizeInBytes = ma_align_64(pHeapLayout->sizeInBytes);
+-
+-    return MA_SUCCESS;
+-}
++static ma_result ma_channel_converter_get_heap_layout(const ma_channel_converter_config* pConfig, ma_channel_converter_heap_layout* pHeapLayout)
++{
++    ma_channel_conversion_path conversionPath;
++
++    MA_ASSERT(pHeapLayout != NULL);
++
++    if (pConfig == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pConfig->channelsIn == 0 || pConfig->channelsOut == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (!ma_channel_map_is_valid(pConfig->pChannelMapIn, pConfig->channelsIn)) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (!ma_channel_map_is_valid(pConfig->pChannelMapOut, pConfig->channelsOut)) {
++        return MA_INVALID_ARGS;
++    }
++
++    pHeapLayout->sizeInBytes = 0;
++
++    /* Input channel map. Only need to allocate this if we have an input channel map (otherwise default channel map is assumed). */
++    pHeapLayout->channelMapInOffset = pHeapLayout->sizeInBytes;
++    if (pConfig->pChannelMapIn != NULL) {
++        if (!ma_heap_layout_add_array_checked(&pHeapLayout->sizeInBytes, sizeof(ma_channel), pConfig->channelsIn)) {
++            return MA_TOO_BIG;
++        }
++    }
++
++    /* Output channel map. Only need to allocate this if we have an output channel map (otherwise default channel map is assumed). */
++    pHeapLayout->channelMapOutOffset = pHeapLayout->sizeInBytes;
++    if (pConfig->pChannelMapOut != NULL) {
++        if (!ma_heap_layout_add_array_checked(&pHeapLayout->sizeInBytes, sizeof(ma_channel), pConfig->channelsOut)) {
++            return MA_TOO_BIG;
++        }
++    }
++
++    /* Alignment for the next section. */
++    if (!ma_heap_layout_align_64_checked(&pHeapLayout->sizeInBytes)) {
++        return MA_TOO_BIG;
++    }
++
++    /* Whether or not we use weights of a shuffle table depends on the channel map themselves and the algorithm we've chosen. */
++    conversionPath = ma_channel_converter_config_get_conversion_path(pConfig);
++
++    /* Shuffle table */
++    pHeapLayout->shuffleTableOffset = pHeapLayout->sizeInBytes;
++    if (conversionPath == ma_channel_conversion_path_shuffle) {
++        if (!ma_heap_layout_add_array_checked(&pHeapLayout->sizeInBytes, sizeof(ma_uint8), pConfig->channelsOut)) {
++            return MA_TOO_BIG;
++        }
++    }
++
++    /* Weights */
++    pHeapLayout->weightsOffset = pHeapLayout->sizeInBytes;
++    if (conversionPath == ma_channel_conversion_path_weights) {
++        if (!ma_heap_layout_add_array_checked(&pHeapLayout->sizeInBytes, sizeof(float*), pConfig->channelsIn) ||
++            !ma_heap_layout_add_array2_checked(&pHeapLayout->sizeInBytes, sizeof(float), pConfig->channelsIn, pConfig->channelsOut)) {
++            return MA_TOO_BIG;
++        }
++    }
++
++    /* Make sure allocation size is aligned. */
++    if (!ma_heap_layout_align_64_checked(&pHeapLayout->sizeInBytes)) {
++        return MA_TOO_BIG;
++    }
++
++    return MA_SUCCESS;
++}
+ 
+ MA_API ma_result ma_channel_converter_get_heap_size(const ma_channel_converter_config* pConfig, size_t* pHeapSizeInBytes)
+ {
+@@ -56309,57 +56468,63 @@ ma_data_converter_get_heap_layout
+     return resamplerConfig;
+ }
+ 
+-static ma_result ma_data_converter_get_heap_layout(const ma_data_converter_config* pConfig, ma_data_converter_heap_layout* pHeapLayout)
+-{
+-    ma_result result;
+-
+-    MA_ASSERT(pHeapLayout != NULL);
+-
+-    MA_ZERO_OBJECT(pHeapLayout);
+-
+-    if (pConfig == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pConfig->channelsIn == 0 || pConfig->channelsOut == 0) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    pHeapLayout->sizeInBytes = 0;
+-
+-    /* Channel converter. */
+-    pHeapLayout->channelConverterOffset = pHeapLayout->sizeInBytes;
+-    {
+-        size_t heapSizeInBytes;
+-        ma_channel_converter_config channelConverterConfig = ma_channel_converter_config_init_from_data_converter_config(pConfig);
+-
+-        result = ma_channel_converter_get_heap_size(&channelConverterConfig, &heapSizeInBytes);
+-        if (result != MA_SUCCESS) {
+-            return result;
+-        }
+-
+-        pHeapLayout->sizeInBytes += heapSizeInBytes;
+-    }
+-
+-    /* Resampler. */
+-    pHeapLayout->resamplerOffset = pHeapLayout->sizeInBytes;
+-    if (ma_data_converter_config_is_resampler_required(pConfig)) {
+-        size_t heapSizeInBytes;
+-        ma_resampler_config resamplerConfig = ma_resampler_config_init_from_data_converter_config(pConfig);
+-
+-        result = ma_resampler_get_heap_size(&resamplerConfig, &heapSizeInBytes);
+-        if (result != MA_SUCCESS) {
+-            return result;
+-        }
+-
+-        pHeapLayout->sizeInBytes += heapSizeInBytes;
+-    }
+-
+-    /* Make sure allocation size is aligned. */
+-    pHeapLayout->sizeInBytes = ma_align_64(pHeapLayout->sizeInBytes);
+-
+-    return MA_SUCCESS;
+-}
++static ma_result ma_data_converter_get_heap_layout(const ma_data_converter_config* pConfig, ma_data_converter_heap_layout* pHeapLayout)
++{
++    ma_result result;
++
++    MA_ASSERT(pHeapLayout != NULL);
++
++    MA_ZERO_OBJECT(pHeapLayout);
++
++    if (pConfig == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pConfig->channelsIn == 0 || pConfig->channelsOut == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    pHeapLayout->sizeInBytes = 0;
++
++    /* Channel converter. */
++    pHeapLayout->channelConverterOffset = pHeapLayout->sizeInBytes;
++    {
++        size_t heapSizeInBytes;
++        ma_channel_converter_config channelConverterConfig = ma_channel_converter_config_init_from_data_converter_config(pConfig);
++
++        result = ma_channel_converter_get_heap_size(&channelConverterConfig, &heapSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++
++        if (!ma_heap_layout_add_size_checked(&pHeapLayout->sizeInBytes, heapSizeInBytes)) {
++            return MA_TOO_BIG;
++        }
++    }
++
++    /* Resampler. */
++    pHeapLayout->resamplerOffset = pHeapLayout->sizeInBytes;
++    if (ma_data_converter_config_is_resampler_required(pConfig)) {
++        size_t heapSizeInBytes;
++        ma_resampler_config resamplerConfig = ma_resampler_config_init_from_data_converter_config(pConfig);
++
++        result = ma_resampler_get_heap_size(&resamplerConfig, &heapSizeInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++
++        if (!ma_heap_layout_add_size_checked(&pHeapLayout->sizeInBytes, heapSizeInBytes)) {
++            return MA_TOO_BIG;
++        }
++    }
++
++    /* Make sure allocation size is aligned. */
++    if (!ma_heap_layout_align_64_checked(&pHeapLayout->sizeInBytes)) {
++        return MA_TOO_BIG;
++    }
++
++    return MA_SUCCESS;
++}
+ 
+ MA_API ma_result ma_data_converter_get_heap_size(const ma_data_converter_config* pConfig, size_t* pHeapSizeInBytes)
+ {
+@@ -69178,65 +69343,84 @@ Pink/Brownian noise heap layout and bin alignment
+ #define MA_PINK_NOISE_BIN_SIZE 16
+ #endif
+ 
+-typedef struct
+-{
+-    size_t sizeInBytes;
+-    struct
+-    {
+-        size_t binOffset;
+-        size_t accumulationOffset;
+-        size_t counterOffset;
+-    } pink;
+-    struct
+-    {
+-        size_t accumulationOffset;
+-    } brownian;
+-} ma_noise_heap_layout;
+-
+-static ma_result ma_noise_get_heap_layout(const ma_noise_config* pConfig, ma_noise_heap_layout* pHeapLayout)
+-{
+-    MA_ASSERT(pHeapLayout != NULL);
+-
+-    MA_ZERO_OBJECT(pHeapLayout);
+-
+-    if (pConfig == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pConfig->channels == 0) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    pHeapLayout->sizeInBytes = 0;
+-
+-    /* Pink. */
+-    if (pConfig->type == ma_noise_type_pink) {
+-        /* bin */
+-        pHeapLayout->pink.binOffset = pHeapLayout->sizeInBytes;
+-        pHeapLayout->sizeInBytes += sizeof(double*) * pConfig->channels;
+-        pHeapLayout->sizeInBytes += sizeof(double ) * pConfig->channels * MA_PINK_NOISE_BIN_SIZE;
+-
+-        /* accumulation */
+-        pHeapLayout->pink.accumulationOffset = pHeapLayout->sizeInBytes;
+-        pHeapLayout->sizeInBytes += sizeof(double) * pConfig->channels;
+-
+-        /* counter */
+-        pHeapLayout->pink.counterOffset = pHeapLayout->sizeInBytes;
+-        pHeapLayout->sizeInBytes += sizeof(ma_uint32) * pConfig->channels;
+-    }
+-
+-    /* Brownian. */
+-    if (pConfig->type == ma_noise_type_brownian) {
+-        /* accumulation */
+-        pHeapLayout->brownian.accumulationOffset = pHeapLayout->sizeInBytes;
+-        pHeapLayout->sizeInBytes += sizeof(double) * pConfig->channels;
+-    }
+-
+-    /* Make sure allocation size is aligned. */
+-    pHeapLayout->sizeInBytes = ma_align_64(pHeapLayout->sizeInBytes);
+-
+-    return MA_SUCCESS;
+-}
++typedef struct
++{
++    size_t sizeInBytes;
++    struct
++    {
++        size_t binOffset;
++        size_t binDataOffset;
++        size_t accumulationOffset;
++        size_t counterOffset;
++    } pink;
++    struct
++    {
++        size_t accumulationOffset;
++    } brownian;
++} ma_noise_heap_layout;
++
++static ma_result ma_noise_get_heap_layout(const ma_noise_config* pConfig, ma_noise_heap_layout* pHeapLayout)
++{
++    MA_ASSERT(pHeapLayout != NULL);
++
++    MA_ZERO_OBJECT(pHeapLayout);
++
++    if (pConfig == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (pConfig->channels == 0) {
++        return MA_INVALID_ARGS;
++    }
++
++    pHeapLayout->sizeInBytes = 0;
++
++    /* Pink. */
++    if (pConfig->type == ma_noise_type_pink) {
++        /* bin */
++        pHeapLayout->pink.binOffset = pHeapLayout->sizeInBytes;
++        if (!ma_heap_layout_add_array_checked(&pHeapLayout->sizeInBytes, sizeof(double*), pConfig->channels)) {
++            return MA_TOO_BIG;
++        }
++
++        /* Align the per-channel double arrays for 32-bit targets. */
++        if (!ma_heap_layout_align_64_checked(&pHeapLayout->sizeInBytes)) {
++            return MA_TOO_BIG;
++        }
++        pHeapLayout->pink.binDataOffset = pHeapLayout->sizeInBytes;
++        if (!ma_heap_layout_add_array2_checked(&pHeapLayout->sizeInBytes, sizeof(double), pConfig->channels, MA_PINK_NOISE_BIN_SIZE)) {
++            return MA_TOO_BIG;
++        }
++
++        /* accumulation */
++        pHeapLayout->pink.accumulationOffset = pHeapLayout->sizeInBytes;
++        if (!ma_heap_layout_add_array_checked(&pHeapLayout->sizeInBytes, sizeof(double), pConfig->channels)) {
++            return MA_TOO_BIG;
++        }
++
++        /* counter */
++        pHeapLayout->pink.counterOffset = pHeapLayout->sizeInBytes;
++        if (!ma_heap_layout_add_array_checked(&pHeapLayout->sizeInBytes, sizeof(ma_uint32), pConfig->channels)) {
++            return MA_TOO_BIG;
++        }
++    }
++
++    /* Brownian. */
++    if (pConfig->type == ma_noise_type_brownian) {
++        /* accumulation */
++        pHeapLayout->brownian.accumulationOffset = pHeapLayout->sizeInBytes;
++        if (!ma_heap_layout_add_array_checked(&pHeapLayout->sizeInBytes, sizeof(double), pConfig->channels)) {
++            return MA_TOO_BIG;
++        }
++    }
++
++    /* Make sure allocation size is aligned. */
++    if (!ma_heap_layout_align_64_checked(&pHeapLayout->sizeInBytes)) {
++        return MA_TOO_BIG;
++    }
++
++    return MA_SUCCESS;
++}
+ 
+ MA_API ma_result ma_noise_get_heap_size(const ma_noise_config* pConfig, size_t* pHeapSizeInBytes)
+ {
+@@ -69297,7 +69481,7 @@ noise initializer uses aligned bin-data offset
+         pNoise->state.pink.counter      = (ma_uint32*)ma_offset_ptr(pHeap, heapLayout.pink.counterOffset);
+ 
+         for (iChannel = 0; iChannel < pConfig->channels; iChannel += 1) {
+-            pNoise->state.pink.bin[iChannel]          = (double*)ma_offset_ptr(pHeap, heapLayout.pink.binOffset + (sizeof(double*) * pConfig->channels) + (sizeof(double) * MA_PINK_NOISE_BIN_SIZE * iChannel));
++            pNoise->state.pink.bin[iChannel]          = (double*)ma_offset_ptr(pHeap, heapLayout.pink.binDataOffset + (sizeof(double) * MA_PINK_NOISE_BIN_SIZE * iChannel));
+             pNoise->state.pink.accumulation[iChannel] = 0;
+             pNoise->state.pink.counter[iChannel]      = 1;
+         }
