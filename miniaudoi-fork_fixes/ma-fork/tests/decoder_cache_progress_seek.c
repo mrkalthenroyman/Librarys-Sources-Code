@@ -407,6 +407,84 @@ static int test_seek_flushes_read_ahead_cache(void)
     return 0;
 }
 
+static int test_normal_read_and_eof(ma_bool32 useStackPath)
+{
+    test_source source;
+    test_resampler backend;
+    ma_decoder decoder;
+    ma_uint64 framesRead = 0;
+    float output[8] = {0};
+    ma_result result;
+
+    result = init_test_decoder(&source, &backend, &decoder, useStackPath);
+    if (result != MA_SUCCESS) return 1;
+    backend.consume = 4;
+    backend.produce = 4;
+    backend.result = MA_SUCCESS;
+
+    result = ma_decoder_read_pcm_frames(&decoder, output, 4, &framesRead);
+    if (result != MA_SUCCESS || framesRead != 4 || decoder.readPointerInPCMFrames != 4 ||
+        output[0] != 1.0f || output[3] != 4.0f) {
+        ma_decoder_uninit(&decoder);
+        return 2;
+    }
+
+    framesRead = 99;
+    result = ma_decoder_read_pcm_frames(&decoder, output, 4, &framesRead);
+    if (result != MA_AT_END || framesRead != 0 || decoder.readPointerInPCMFrames != 4) {
+        ma_decoder_uninit(&decoder);
+        return 3;
+    }
+
+    ma_decoder_uninit(&decoder);
+    return 0;
+}
+
+static int test_invalid_cache_state_is_rejected(void)
+{
+    test_source source;
+    test_resampler backend;
+    ma_decoder decoder;
+    ma_uint64 framesRead = 99;
+    float output[8] = {0};
+    ma_result result;
+
+    result = init_test_decoder(&source, &backend, &decoder, MA_FALSE);
+    if (result != MA_SUCCESS || decoder.pInputCache == NULL) return 1;
+    decoder.inputCacheConsumed = decoder.inputCacheCap + 1;
+
+    result = ma_decoder_read_pcm_frames(&decoder, output, 4, &framesRead);
+    if (result != MA_INVALID_DATA || framesRead != 0 || source.readCalls != 0 || decoder.readPointerInPCMFrames != 0) {
+        ma_decoder_uninit(&decoder);
+        return 2;
+    }
+
+    ma_decoder_uninit(&decoder);
+    return 0;
+}
+
+static int test_output_span_overflow_is_rejected(void)
+{
+    test_source source;
+    test_resampler backend;
+    ma_decoder decoder;
+    ma_uint64 framesRead = 99;
+    float output[8] = {0};
+    ma_result result;
+
+    result = init_test_decoder(&source, &backend, &decoder, MA_TRUE);
+    if (result != MA_SUCCESS) return 1;
+
+    result = ma_decoder_read_pcm_frames(&decoder, output, (ma_uint64)-1, &framesRead);
+    if (result != MA_TOO_BIG || framesRead != 0 || source.readCalls != 0 || decoder.readPointerInPCMFrames != 0) {
+        ma_decoder_uninit(&decoder);
+        return 2;
+    }
+
+    ma_decoder_uninit(&decoder);
+    return 0;
+}
+
 static int test_cursor_overflow_is_rejected(void)
 {
     test_source source;
@@ -442,6 +520,10 @@ int main(void)
     if (result == 0) result = test_empty_source_error_drains_buffered_output(MA_TRUE);
     if (result == 0) result = test_format_mismatch_is_rejected();
     if (result == 0) result = test_seek_flushes_read_ahead_cache();
+    if (result == 0) result = test_invalid_cache_state_is_rejected();
+    if (result == 0) result = test_normal_read_and_eof(MA_FALSE);
+    if (result == 0) result = test_normal_read_and_eof(MA_TRUE);
+    if (result == 0) result = test_output_span_overflow_is_rejected();
     if (result == 0) result = test_cursor_overflow_is_rejected();
 
     if (result != 0) {
