@@ -1,6 +1,6 @@
 --- a/miniaudio.h
 +++ b/miniaudio.h
-@@ -54424,16 +54424,47 @@ ma_linear_resampler_process_pcm_frames
+@@ -54424,16 +54424,56 @@ ma_linear_resampler_process_pcm_frames
 -MA_API ma_result ma_linear_resampler_process_pcm_frames(ma_linear_resampler* pResampler, const void* pFramesIn, ma_uint64* pFrameCountIn, void* pFramesOut, ma_uint64* pFrameCountOut)
 -{
 -    if (pResampler == NULL) {
@@ -19,6 +19,8 @@
 -}
 +MA_API ma_result ma_linear_resampler_process_pcm_frames(ma_linear_resampler* pResampler, const void* pFramesIn, ma_uint64* pFrameCountIn, void* pFramesOut, ma_uint64* pFrameCountOut)
 +{
++    ma_uint64 frameCountInLocal = 0;
++    ma_uint64 frameCountOutLocal = 0;
 +    size_t frameRangeSizeInBytes;
 +    ma_result result;
 +
@@ -26,8 +28,15 @@
 +        return MA_INVALID_ARGS;
 +    }
 +
-+    if (pFrameCountIn == NULL || pFrameCountOut == NULL) {
++    /* Match ma_resampler_process_pcm_frames(): either count pointer may be omitted, but not both. */
++    if (pFrameCountIn == NULL && pFrameCountOut == NULL) {
 +        return MA_INVALID_ARGS;
++    }
++    if (pFrameCountIn == NULL) {
++        pFrameCountIn = &frameCountInLocal;
++    }
++    if (pFrameCountOut == NULL) {
++        pFrameCountOut = &frameCountOutLocal;
 +    }
 +
 +    if ((pResampler->config.format != ma_format_s16 && pResampler->config.format != ma_format_f32) || pResampler->config.channels == 0) {
@@ -236,7 +245,7 @@
 +
 +    frameCount = ma_min(frameCountIn, frameCountOut);
 +
-+    /* Channel conversion has no temporal state; no common frames means no buffer work. */
++    /* Channel conversion has no temporal state; with no common frames no buffer work is needed. */
 +    if (frameCount == 0) {
 +        if (pFrameCountIn != NULL) {
 +            *pFrameCountIn = 0;
