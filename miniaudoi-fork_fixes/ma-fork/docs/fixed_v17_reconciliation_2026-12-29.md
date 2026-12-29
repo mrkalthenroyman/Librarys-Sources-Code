@@ -41,7 +41,7 @@ The following is a conservative crosswalk. “Partial overlap” means the exist
 
 | Earlier repair family | Topic | Current ma-fork evidence | Reconciliation status |
 |---|---|---|---|
-| REPAIR-001 | Preprocessor-safe `size_t` width selection | No equivalent numbered-patch hunk confirmed in this pass. | Needs complete-header inspection. |
+| REPAIR-001 | Preprocessor-safe `size_t` width selection | **Rebased as patch 0008** using the complete upstream locations: `MA_SIZE_MAX_IS_64BIT` is derived from `MA_SIZEOF_PTR`, and the two `#if MA_SIZE_MAX > 0xFFFFFFFF` conditions now use that flag. A regression source forces `SIZE_MAX` to `((size_t)-1)` and is wired into `make check`. | Added to the review branch; application/build/test still pending. |
 | REPAIR-002–004 | PCM ring-buffer byte arithmetic, dynamic channel counts, frame-size/range arithmetic | No full semantic equivalent confirmed in patches 0001–0007. | Candidate for function-by-function rebase. |
 | REPAIR-005 | Checked heap-layout arithmetic and Pink Noise alignment | Patch 0001 includes Engine cleanup, but that is not equivalent to checked heap-layout arithmetic. | Candidate; do not infer coverage from the Engine change. |
 | REPAIR-006 | Heap-backed initialization and repeat-safe teardown | Patch 0001 contains partial Engine initialization cleanup. This is narrower than the generic lifecycle repair. | Partial overlap only; inspect each allocator/queue/resampler path. |
@@ -66,6 +66,7 @@ The following is a conservative crosswalk. “Partial overlap” means the exist
 | 0005 — public custom-backend device notifications | Retain as an additive API candidate. Revisit when the callback backend and thread/notification contract are selected. |
 | 0006 — duplex silence | Retain. It covers the stale/unproduced-output case; it does not replace the full REPAIR-013/014 error and progress audit. |
 | 0007 — f32-to-integer NaN/huge-value handling | Retain. It overlaps one part of REPAIR-008; do not treat it as proof that all PCM conversion/range repairs are present. |
+| 0008 — preprocessor-safe `size_t` width | Added on the review branch for REPAIR-001. It inserts the width flag after `MA_SIZEOF_PTR`, changes only the two copy/zero preprocessor conditions, and adds `tests/size_max_preprocessor.c` to the `make check` path. Full-header patch application and test execution are still pending. |
 
 The extension review findings remain open and unchanged: checked allocation/finite-value handling and multi-writer assumptions in `ma_ext_nodes.h`; extreme-ratio and checked-size arithmetic in `ma_ext_resampler.h`; allocator pairing and device-slot/concurrent-control lifetime in `ma_ext_softdriver.h`.
 
@@ -78,17 +79,17 @@ For every candidate from REPAIR-001 through REPAIR-017:
 3. Mark the candidate as already present, genuinely missing, partially present, incompatible, or not applicable.
 4. Rebase only the missing behavior into a new numbered patch using full-header context. Do not paste a partial S1-S45 hunk directly.
 5. Verify that the new patch applies after 0001–0007 and does not change unrelated public structure layouts or API signatures.
-6. Rebuild `build/miniaudio.h`; then run the targeted regression, the existing `make check` / `make check-tsan` gates, warning checks, and the applicable configuration/architecture checks.
+6. Rebuild `build/miniaudio.h`; then run the targeted regression, the existing `make check` / `make check-tsan` gates, warning checks, and the applicable configuration/architecture checks. Patch 0008 is the first example of this rebasing procedure; it must pass these gates before being considered closed.
 7. Record exact source/patch/test hashes and native-platform limitations before closing the repair.
 
-No code patch has been added or modified by this reconciliation note. No full-header build or test is claimed by this audit.
+Patch 0008, its focused regression source, the Makefile check target, and the README patch entry were added on the review branch. They have not yet been validated by running `tools/apply-patches.sh`, `make header`, or `make check`; no full-header build/test pass is claimed.
 
 ## 6. Current work position
 
 - Partial-source repair stream: through **REPAIR-019** (`fixed_v17`).
 - Independent fork review: **CORE-AUDIT-016**.
 - Current integration task: **fixed-v17 reconciliation against the ma-fork numbered patch stack**.
-- Completed in this pass: REPAIR-018 and REPAIR-019 confirmed as already covered; overlap map for REPAIR-001–017 and patches 0001–0007 recorded.
-- Next code-transfer batch: inspect and rebase the arithmetic, PCM range and heap-layout repairs first (REPAIR-001–005), then lifecycle/DSP/PCM/Device/Decoder repairs (REPAIR-006–017), retaining separate evidence for every patch.
+- Completed in this pass: REPAIR-018 and REPAIR-019 confirmed as already covered; REPAIR-001 rebased as patch 0008 with a focused test wired into `make check`; overlap map for REPAIR-002–017 and patches 0001–0007 recorded.
+- Next code-transfer batch: inspect and rebase PCM byte/range arithmetic and checked heap-layout repairs (REPAIR-002–005), then lifecycle/DSP/PCM/Device/Decoder repairs (REPAIR-006–017), retaining separate evidence for every patch.
 
 **Do not merge this review branch to main until the generated full-header patch stack and its validation gates have been run.**
