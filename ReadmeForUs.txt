@@ -17920,3 +17920,11 @@ Acceptance boundary:
 ======================================================================
 END OF PATCH 0026 ACCEPTANCE RECORD
 ======================================================================
+
+
+
+PATCH 0027 REGRESSION CORRECTION — SIGN OF THE INT_MIN OFFSET EXPECTATION
+- The Fader setter clamps startOffsetInFrames symmetrically to [-INT_MAX, +INT_MAX] and stores cursorInFrames = -startOffsetInFrames.
+- Therefore an INT_MIN input offset is clamped to -INT_MAX and produces a positive cursor of +INT_MAX. The earlier test expected -INT_MAX; that expectation had the wrong sign.
+- Corrected CHECK(11) in tests/fader_cursor_overflow.c to expect +(ma_int64)INT_MAX. The 21-check sequential test count is unchanged.
+- This is a test expectation correction, not a change to the implementation patch. The exact updated test blob must be included in the final successful CI run.
