@@ -68,6 +68,8 @@ The following is a conservative crosswalk. “Partial overlap” means the exist
 | 0007 — f32-to-integer NaN/huge-value handling | Retain. It overlaps one part of REPAIR-008; do not treat it as proof that all PCM conversion/range repairs are present. |
 | 0008 — preprocessor-safe `size_t` width | Added on the review branch for REPAIR-001. It inserts the width flag after `MA_SIZEOF_PTR`, changes only the two copy/zero preprocessor conditions, and adds `tests/size_max_preprocessor.c` to the `make check` path. Full-header patch application and test execution are still pending. |
 
+Focused mechanism probe (not a full-header build): a GNU89 host harness with `SIZE_MAX` forced to `((size_t)-1)` reported `sizeof(size_t)=8`, legacy preprocessor path `0`, and new width-flag path `1`; the harness compiled with `-Wall -Wextra -pedantic -Werror` and exited 0. This confirms the mis-selection mechanism on the current 64-bit host, but does not prove patch application or the generated library build.
+
 The extension review findings remain open and unchanged: checked allocation/finite-value handling and multi-writer assumptions in `ma_ext_nodes.h`; extreme-ratio and checked-size arithmetic in `ma_ext_resampler.h`; allocator pairing and device-slot/concurrent-control lifetime in `ma_ext_softdriver.h`.
 
 ## 5. Safe transfer procedure for the remaining repairs
