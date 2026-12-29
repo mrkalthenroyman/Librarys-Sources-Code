@@ -96,7 +96,7 @@ static ma_result test_backend_process(void* pUserData, ma_resampling_backend* pB
     }
 }
 
-static const ma_resampling_backend_vtable g_testBackendVTable = {
+static ma_resampling_backend_vtable g_testBackendVTable = {
     test_backend_get_heap_size,
     test_backend_init,
     test_backend_uninit,
@@ -112,7 +112,7 @@ static const ma_resampling_backend_vtable g_testBackendVTable = {
 static ma_result init_test_resampler(test_backend_state* pState, ma_resampler* pResampler)
 {
     ma_resampler_config config = ma_resampler_config_init(ma_format_f32, 1, 48000, 24000, ma_resample_algorithm_custom);
-    config.pBackendVTable = (ma_resampling_backend_vtable*)&g_testBackendVTable;
+    config.pBackendVTable = &g_testBackendVTable;
     config.pBackendUserData = pState;
     return ma_resampler_init(&config, NULL, pResampler);
 }
