@@ -1,8 +1,8 @@
 --- a/miniaudio.h
 +++ b/miniaudio.h
-@@ -1,100 +1,103 @@
--static ma_result ma_decoder__init_data_converter(ma_decoder* pDecoder, const ma_decoder_config* pConfig)
--{
+@@ -64194,100 +64194,103 @@
+ static ma_result ma_decoder__init_data_converter(ma_decoder* pDecoder, const ma_decoder_config* pConfig)
+ {
 -    ma_result result;
 -    ma_data_converter_config converterConfig;
 -    ma_format internalFormat;
@@ -100,9 +100,6 @@
 -    }
 -
 -    return MA_SUCCESS;
--}
-+static ma_result ma_decoder__init_data_converter(ma_decoder* pDecoder, const ma_decoder_config* pConfig)
-+{
 +    ma_result result;
 +    ma_data_converter_config converterConfig;
 +    ma_format internalFormat;
@@ -203,10 +200,10 @@
 +    }
 +
 +    return MA_SUCCESS;
-+}
-@@ -1,167 +1,338 @@
--MA_API ma_result ma_decoder_read_pcm_frames(ma_decoder* pDecoder, void* pFramesOut, ma_uint64 frameCount, ma_uint64* pFramesRead)
--{
+ }
+@@ -68655,167 +68591,344 @@
+ MA_API ma_result ma_decoder_read_pcm_frames(ma_decoder* pDecoder, void* pFramesOut, ma_uint64 frameCount, ma_uint64* pFramesRead)
+ {
 -    ma_result result = MA_SUCCESS;
 -    ma_uint64 totalFramesReadOut;
 -    void* pRunningFramesOut;
@@ -371,9 +368,6 @@
 -    }
 -
 -    return result;
--}
-+MA_API ma_result ma_decoder_read_pcm_frames(ma_decoder* pDecoder, void* pFramesOut, ma_uint64 frameCount, ma_uint64* pFramesRead)
-+{
 +    ma_result result = MA_SUCCESS;
 +    ma_uint64 totalFramesReadOut = 0;
 +    void* pRunningFramesOut = pFramesOut;
@@ -681,10 +675,16 @@
 +                                break;
 +                            }
 +                            totalFramesReadOut += drainOutputFrameCount;
-+                            if (result != MA_SUCCESS || drainOutputFrameCount == 0) {
++                            if (result != MA_SUCCESS) {
++                                break;  /* Preserve a converter error instead of masking it with the source error. */
++                            }
++                            if (drainOutputFrameCount == 0) {
 +                                result = sourceReadResult;
 +                                break;
 +                            }
++                        }
++                        if (result == MA_SUCCESS) {
++                            result = sourceReadResult;
 +                        }
 +                        break;
 +                    }
@@ -709,10 +709,10 @@
 +    }
 +
 +    return result;
-+}
-@@ -1,41 +1,44 @@
--MA_API ma_result ma_decoder_seek_to_pcm_frame(ma_decoder* pDecoder, ma_uint64 frameIndex)
--{
+ }
+@@ -68823,41 +68885,44 @@
+ MA_API ma_result ma_decoder_seek_to_pcm_frame(ma_decoder* pDecoder, ma_uint64 frameIndex)
+ {
 -    if (pDecoder == NULL) {
 -        return MA_INVALID_ARGS;
 -    }
@@ -751,9 +751,6 @@
 -
 -    /* Should never get here, but if we do it means onSeekToPCMFrame was not set by the backend. */
 -    return MA_INVALID_ARGS;
--}
-+MA_API ma_result ma_decoder_seek_to_pcm_frame(ma_decoder* pDecoder, ma_uint64 frameIndex)
-+{
 +    if (pDecoder == NULL) {
 +        return MA_INVALID_ARGS;
 +    }
@@ -795,4 +792,4 @@
 +
 +    /* Should never get here, but if we do it means onSeekToPCMFrame was not set by the backend. */
 +    return MA_INVALID_ARGS;
-+}
+ }
