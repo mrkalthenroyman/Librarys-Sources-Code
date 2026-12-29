@@ -17928,3 +17928,56 @@ PATCH 0027 REGRESSION CORRECTION — SIGN OF THE INT_MIN OFFSET EXPECTATION
 - Therefore an INT_MIN input offset is clamped to -INT_MAX and produces a positive cursor of +INT_MAX. The earlier test expected -INT_MAX; that expectation had the wrong sign.
 - Corrected CHECK(11) in tests/fader_cursor_overflow.c to expect +(ma_int64)INT_MAX. The 21-check sequential test count is unchanged.
 - This is a test expectation correction, not a change to the implementation patch. The exact updated test blob must be included in the final successful CI run.
+
+
+
+======================================================================
+PATCH 0027 IMPLEMENTATION — FADER SIGNED CURSOR AND OFFSET GUARDS
+======================================================================
+
+Files:
+- Patch: miniaudoi-fork_fixes/ma-fork/patches/0027-fader-signed-cursor-and-offset-overflow-guards.patch
+- Regression: miniaudoi-fork_fixes/ma-fork/tests/fader_cursor_overflow.c
+- Make target: fader-cursor-overflow, included in make check and full-header CI.
+- Immutable upstream/miniaudio.h and patches 0001–0026 remain unchanged.
+
+Source findings and changes:
+1. Fader negative-preroll arithmetic:
+   - The cursor is signed and can legally be INT64_MIN when represented by a ma_fader object.
+   - The unsigned magnitude calculation remains defined, but adding that magnitude directly to a signed cursor can overflow at the exact INT64_MIN boundary.
+   - The update now detects when the requested preroll consumes the entire negative magnitude and writes zero directly. Otherwise it casts only a strictly smaller magnitude to ma_int64 and adds it safely.
+2. Preserve existing frame-range validation:
+   - Patch 0011 already inserted ma_get_pcm_frame_range_size() validation into ma_fader_process_pcm_frames().
+   - The first Patch 0027 draft replaced the whole function without preserving that pre-existing guard; CI correctly rejected its hunk.
+   - The rebased hunk retains the sizeInBytes/result locals and the frameCount range validation before touching the buffers. No protection from patch 0011 is discarded.
+3. Positive cursor upper bound:
+   - The old expression frameCount + cursorInFrames could overflow before its UINT_MAX comparison.
+   - The old subtraction UINT_MAX - cursorInFrames also underflowed if an invalid/already-exhausted cursor exceeded UINT_MAX.
+   - The new logic first checks cursorInFrames >= UINT_MAX and sets processable frameCount to zero. Otherwise it subtracts a known-smaller nonnegative cursor from UINT_MAX to compute maxFrameCount, then clamps by comparison.
+   - The Fader cursor therefore cannot be advanced beyond UINT_MAX by a normal processing call, and no unsigned/signed addition is used to test the bound.
+4. Signed fade-start offset:
+   - ma_fader_set_fade_ex() previously clamped only positive offsets to INT_MAX, leaving INT64_MIN negation undefined.
+   - The offset is now clamped symmetrically to [-INT_MAX, +INT_MAX] before storing cursorInFrames = -startOffsetInFrames. This makes the negation representable.
+5. Engine-node fade time:
+   - Added ma_engine_node_get_fade_start_offset_in_frames() to compare absolute unsigned global timestamps before subtracting.
+   - UINT64_MAX remains the sentinel for "start immediately".
+   - Future and past deltas are clamped to +/-INT_MAX before conversion to signed ma_int64, avoiding an out-of-range unsigned-to-signed cast and signed subtraction overflow.
+   - The engine-node fade setup now uses this helper rather than casting an absolute ma_uint64 timestamp to ma_int64 and subtracting current time.
+6. No public structure layout, public API signature or ABI changes.
+
+Focused regression:
+- fader_cursor_overflow.c has 21 sequential checks.
+- Covers future/past fade-start offsets, UINT64_MAX sentinel and signed-offset clamp limits, INT64_MIN/INT64_MAX/INT_MIN/INT_MAX setter inputs, UINT_MAX cursor clamp and exhausted-cursor handling, and processing from INT64_MIN negative preroll.
+- Both default and MA_NO_STDINT variants run ASan, UBSan and float-cast-overflow; LeakSanitizer is disabled consistently with the established suite.
+- The test defines MA_NO_DEVICE_IO and MA_NO_RESOURCE_MANAGER; it validates the software fader/engine-node control logic without a physical device or native backend.
+- CHECK(11) was corrected: a requested INT_MIN offset is clamped to -INT_MAX and then negated into a positive +INT_MAX cursor. The test's expectation now reflects the setter's documented sign convention.
+
+Validation:
+- A failed earlier full-stack run #52326238781 showed Patch 0027 hunk #1 failed because it did not include the earlier Patch 0011 frame-range validation prelude. Hunks #2–#4 succeeded.
+- A later draft also had an incorrect unified-diff count in hunk #1; this was corrected by comparing actual old/new line totals.
+- Patch 0027 is NOT yet accepted. The current full-stack CI run must apply all four hunks cleanly, show no Patch 0027 fuzz/reject, pass both 21-check variants, pass smoke/C89/C11/C++17 and MinGW compile-only checks, and produce a complete log before acceptance.
+- Patches 0021–0026 remain ACCEPTED within their recorded Ubuntu 24.04 x86_64/GCC boundaries. REPAIR-004 remains OPEN for broader native-platform/end-to-end validation; REPAIR-005 remains DEFERRED.
+
+======================================================================
+END OF PATCH 0027 IMPLEMENTATION — PENDING FULL CI
+======================================================================
