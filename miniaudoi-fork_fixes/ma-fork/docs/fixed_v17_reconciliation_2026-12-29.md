@@ -42,7 +42,10 @@ The following is a conservative crosswalk. “Partial overlap” means the exist
 | Earlier repair family | Topic | Current ma-fork evidence | Reconciliation status |
 |---|---|---|---|
 | REPAIR-001 | Preprocessor-safe `size_t` width selection | **Rebased as patch 0008** using the complete upstream locations: `MA_SIZE_MAX_IS_64BIT` is derived from `MA_SIZEOF_PTR`, and the two `#if MA_SIZE_MAX > 0xFFFFFFFF` conditions now use that flag. A regression source forces `SIZE_MAX` to `((size_t)-1)` and is wired into `make check`. | Added to the review branch; application/build/test still pending. |
-| REPAIR-002–004 | PCM ring-buffer byte arithmetic, dynamic channel counts, frame-size/range arithmetic | No full semantic equivalent confirmed in patches 0001–0007. | Candidate for function-by-function rebase. |
+| REPAIR-002 | PCM ring-buffer frame-to-byte conversion | **Rebased as patch 0009.** Adds a checked frame-count-to-`size_t` byte conversion helper used by acquire/commit/seek read/write, and checks the generic ring buffer's 32-bit subbuffer-size/stride limits before initialization. No existing patch 0001–0008 duplicates these wrapper fixes. | Added on review branch; patch application and regression execution pending. |
+| REPAIR-003 | Widened bytes-per-frame arithmetic and Delay allocation/indexing | No equivalent in patches 0001–0009. Must preserve dynamic channel support and avoid introducing a global `MA_MAX_CHANNELS` cap. | Candidate for full-header rebase after REPAIR-002; inspect allocation and pointer-range behavior before transfer. |
+| REPAIR-004 | Widened frame-size arithmetic and dependent PCM ranges / backend byte boundaries | Patch 0006 only silences unproduced duplex frames; it does not provide the broader frame-range validation, widened BPF helper, or native backend size guards. | Broad, multi-subsystem candidate; split into smaller patches after mapping overlaps with REPAIR-002/003. |
+| REPAIR-005 | Checked DSP heap-layout arithmetic and Pink Noise alignment | No equivalent in patches 0001–0009. | Candidate; audit each full-header heap-layout function and delegated backend size before porting. |
 | REPAIR-005 | Checked heap-layout arithmetic and Pink Noise alignment | Patch 0001 includes Engine cleanup, but that is not equivalent to checked heap-layout arithmetic. | Candidate; do not infer coverage from the Engine change. |
 | REPAIR-006 | Heap-backed initialization and repeat-safe teardown | Patch 0001 contains partial Engine initialization cleanup. This is narrower than the generic lifecycle repair. | Partial overlap only; inspect each allocator/queue/resampler path. |
 | REPAIR-007 | DSP numerical parameters and control inputs | Patch 0004 covers the resampler ratio precision/overflow part only. | Partial overlap; remaining finite-value and enum checks need review. |
@@ -91,7 +94,7 @@ Patch 0008, its focused regression source, the Makefile check target, and the RE
 - Partial-source repair stream: through **REPAIR-019** (`fixed_v17`).
 - Independent fork review: **CORE-AUDIT-016**.
 - Current integration task: **fixed-v17 reconciliation against the ma-fork numbered patch stack**.
-- Completed in this pass: REPAIR-018 and REPAIR-019 confirmed as already covered; REPAIR-001 rebased as patch 0008 with a focused test wired into `make check`; overlap map for REPAIR-002–017 and patches 0001–0007 recorded.
-- Next code-transfer batch: inspect and rebase PCM byte/range arithmetic and checked heap-layout repairs (REPAIR-002–005), then lifecycle/DSP/PCM/Device/Decoder repairs (REPAIR-006–017), retaining separate evidence for every patch.
+- Completed in this pass: REPAIR-018 and REPAIR-019 confirmed as already covered; REPAIR-001 rebased as patch 0008; REPAIR-002 rebased as patch 0009 with a focused test wired into `make check`. The new 0009 patch has not yet been applied or executed against the generated full header.
+- Next code-transfer batch: audit and rebase REPAIR-003 (BPF width and Delay) without duplicating the ring-buffer guards in 0009; then split REPAIR-004's wider PCM-range and native-backend work into reviewable patches; REPAIR-005 heap-layout arithmetic follows.
 
 **Do not merge this review branch to main until the generated full-header patch stack and its validation gates have been run.**
