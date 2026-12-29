@@ -240,6 +240,10 @@ static ma_result init_test_decoder(test_source* pSource, test_resampler* pBacken
     pBackend->result = MA_SUCCESS;
 
     pDecoder->pBackend = (ma_data_source*)pSource;
+    decoderConfig.resampling.format = ma_format_f32;
+    decoderConfig.resampling.channels = 1;
+    decoderConfig.resampling.sampleRateIn = pSource->sampleRate;
+    decoderConfig.resampling.sampleRateOut = decoderConfig.sampleRate;
     decoderConfig.resampling.algorithm = ma_resample_algorithm_custom;
     decoderConfig.resampling.pBackendVTable = useStackPath ? &g_testResamplerVTableStack : &g_testResamplerVTableCache;
     decoderConfig.resampling.pBackendUserData = pBackend;
