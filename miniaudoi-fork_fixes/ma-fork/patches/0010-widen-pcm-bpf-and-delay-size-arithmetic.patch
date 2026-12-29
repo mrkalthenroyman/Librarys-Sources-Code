@@ -1,0 +1,94 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -50580,25 +50580,43 @@ MA_API ma_result ma_delay_init(const ma_delay_config* pConfig, const ma_allocatio
+ {
++    ma_uint64 bytesPerFrame;
++    ma_uint64 bufferSizeInBytes;
++
+     if (pDelay == NULL) {
+         return MA_INVALID_ARGS;
+     }
+@@ -50591,6 +50594,10 @@ MA_API ma_result ma_delay_init(const ma_delay_config* pConfig, const ma_allocatio
+     if (pConfig == NULL) {
+         return MA_INVALID_ARGS;
+     }
+ 
++    if (pConfig->channels == 0) {
++        return MA_INVALID_ARGS;
++    }
++
+     if (pConfig->decay < 0 || pConfig->decay > 1) {
+         return MA_INVALID_ARGS;
+     }
+@@ -50602,13 +50609,22 @@ MA_API ma_result ma_delay_init(const ma_delay_config* pConfig, const ma_allocatio
+     pDelay->bufferSizeInFrames = pConfig->delayInFrames;
+     pDelay->cursor             = 0;
+ 
+-    pDelay->pBuffer = (float*)ma_malloc((size_t)(pDelay->bufferSizeInFrames * ma_get_bytes_per_frame(ma_format_f32, pConfig->channels)), pAllocationCallbacks);
++    bytesPerFrame = (ma_uint64)ma_get_bytes_per_sample(ma_format_f32) * (ma_uint64)pConfig->channels;
++    if (bytesPerFrame == 0 ||
++        (pDelay->bufferSizeInFrames != 0 && bytesPerFrame > ((ma_uint64)-1) / pDelay->bufferSizeInFrames)) {
++        return MA_TOO_BIG;
++    }
++
++    bufferSizeInBytes = (ma_uint64)pDelay->bufferSizeInFrames * bytesPerFrame;
++    if (bufferSizeInBytes > (ma_uint64)MA_SIZE_MAX) {
++        return MA_TOO_BIG;
++    }
++
++    pDelay->pBuffer = (float*)ma_malloc((size_t)bufferSizeInBytes, pAllocationCallbacks);
+     if (pDelay->pBuffer == NULL) {
+         return MA_OUT_OF_MEMORY;
+     }
+ 
+-    ma_silence_pcm_frames(pDelay->pBuffer, pDelay->bufferSizeInFrames, ma_format_f32, pConfig->channels);
++    ma_zero_memory_64(pDelay->pBuffer, bufferSizeInBytes);
+@@ -50619,18 +50635,35 @@ MA_API ma_result ma_delay_process_pcm_frames(ma_delay* pDelay, void* pFramesOut, const void* pFramesIn, ma_uint32 frameCount)
+ {
+     ma_uint32 iFrame;
+     ma_uint32 iChannel;
+     float* pFramesOutF32 = (float*)pFramesOut;
+     const float* pFramesInF32 = (const float*)pFramesIn;
++    ma_uint64 bytesPerFrame;
++    ma_uint64 frameRangeSizeInBytes;
+ 
+     if (pDelay == NULL || pFramesOut == NULL || pFramesIn == NULL) {
+         return MA_INVALID_ARGS;
+     }
+ 
++    if (pDelay->config.channels == 0 || (frameCount > 0 && pDelay->bufferSizeInFrames == 0)) {
++        return MA_INVALID_ARGS;
++    }
++
++    bytesPerFrame = (ma_uint64)ma_get_bytes_per_sample(ma_format_f32) * (ma_uint64)pDelay->config.channels;
++    if (bytesPerFrame == 0 ||
++        (frameCount != 0 && (ma_uint64)frameCount > ((ma_uint64)-1) / bytesPerFrame)) {
++        return MA_TOO_BIG;
++    }
++
++    frameRangeSizeInBytes = (ma_uint64)frameCount * bytesPerFrame;
++    if (frameRangeSizeInBytes > (ma_uint64)MA_SIZE_MAX) {
++        return MA_TOO_BIG;
++    }
++
+     for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
+         for (iChannel = 0; iChannel < pDelay->config.channels; iChannel += 1) {
+-            ma_uint32 iBuffer = (pDelay->cursor * pDelay->config.channels) + iChannel;
++            size_t iBuffer = ((size_t)pDelay->cursor * (size_t)pDelay->config.channels) + (size_t)iChannel;
+@@ -58850,18 +58883,23 @@ MA_API ma_result ma_pcm_rb_init_ex(ma_format format, ma_uint32 channels, ma_uint32 subbufferSizeInFrames, ma_uint32 subbufferCount, ma_uint32 subbufferStrideInFrames, void* pOptionalPreallocatedBuffer, const ma_allocation_callbacks* pAllocationCallbacks, ma_pcm_rb* pRB)
+ {
+     ma_uint32 bpf;
++    ma_uint64 bytesPerFrame;
+     ma_result result;
+@@ -58861,7 +58895,12 @@ MA_API ma_result ma_pcm_rb_init_ex(ma_format format, ma_uint32 channels, ma_uint32 subbufferSizeInFrames, ma_uint32 subbufferCount, ma_uint32 subbufferStrideInFrames, void* pOptionalPreallocatedBuffer, const ma_allocation_callbacks* pAllocationCallbacks, ma_pcm_rb* pRB)
+ 
+-    bpf = ma_get_bytes_per_frame(format, channels);
++    bytesPerFrame = (ma_uint64)ma_get_bytes_per_sample(format) * (ma_uint64)channels;
++    if (bytesPerFrame > (ma_uint64)0xFFFFFFFFU) {
++        return MA_TOO_BIG;
++    }
++
++    bpf = (ma_uint32)bytesPerFrame;
+     if (bpf == 0) {
+         return MA_INVALID_ARGS;
+     }
