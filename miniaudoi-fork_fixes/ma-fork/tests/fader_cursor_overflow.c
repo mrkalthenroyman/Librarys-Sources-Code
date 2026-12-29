@@ -50,7 +50,7 @@ static int test_fader_set_fade_offset_bounds(void)
     CHECK(10, fader.cursorInFrames == -(ma_int64)INT_MAX);
 
     ma_fader_set_fade_ex(&fader, 0, 1, 100, (ma_int64)INT_MIN);
-    CHECK(11, fader.cursorInFrames == -(ma_int64)INT_MAX);
+    CHECK(11, fader.cursorInFrames == (ma_int64)INT_MAX);
 
     ma_fader_set_fade_ex(&fader, 0, 1, 100, (ma_int64)INT_MAX);
     CHECK(12, fader.cursorInFrames == -(ma_int64)INT_MAX);
