@@ -179,7 +179,7 @@ Decoder stack-buffer capacities and pointer advances, full decode allocation, Re
 | ma_engine_node_process_pcm_frames__sound() | 2 | 77199, 77225 |
 | ma_sound_init_from_data_source_internal() | 1 | 78740 |
 
-## 3. Reconciliation with patches 0009–0015
+## 3. Reconciliation with patches 0009–0016
 
 | Existing patch | Call-site coverage confirmed | Remaining boundary |
 
@@ -190,7 +190,8 @@ Decoder stack-buffer capacities and pointer advances, full decode allocation, Re
 | 0012 — checked DSP heap-layout arithmetic | Covers selected DSP and conversion heap layouts, but not all processing-time frame ranges. | ma_node_get_heap_layout() has its own input/output cache-size accumulation and alignment path; it is not included in patch 0012's documented covered-function list and needs a separate check. |
 | 0013 — checked DSP processing frame ranges | Adds range validation to Biquad, LPF1/HPF1, composite LPF/HPF/BPF, Panner and Fader processing entry points. Widens frame counters to `ma_uint64`; replaces `ma_get_bytes_per_frame()`-based per-frame copy sizes in covered LPF/HPF/BPF paths with `size_t` expressions after validation; checks Fader's negative-cursor offset before mutating the cursor. | Does not yet cover `ma_channel_converter_process_pcm_frames()`, the six `ma_data_converter` execution paths, or the Linear Resampler's direct calls to the LPF per-frame helpers. It also does not cover decoder/device/backend consumers. |
 | 0014 — checked Channel Converter frame ranges | Validates output frame ranges always and input ranges when `pFramesIn != NULL`, preserving NULL input as silence. Replaces the three channel-converter output byte-size calculations that used the 32-bit BPF helper (passthrough copy, weights clear, public NULL-input silence) with checked `size_t` sizes. Widens the weights frame index and the weights loop in `ma_channel_map_apply_f32`; adds frame-range guards to that shared helper because it is also called directly by Spatializer/Engine. | The six Data Converter execution paths still contain internal BPF divisions/offsets and nullable input/output semantics to audit. Linear Resampler caller ranges and other data-source/device/backend consumers remain open. |
-| 0015 — checked Data Converter frame ranges and stack capacities | Adds checked span validation at the public boundary for actual non-NULL input/output buffers. Preserves NULL input as an unbounded zero source and NULL output as seek. Replaces frame-byte products and pointer advances in passthrough, format-only, resample-with-format-conversion, channels-only, resample-first and channels-first paths with checked range/offset helpers. Adds checked stack-buffer capacity calculation to prevent divide-by-zero and zero-capacity loops, and checks the fallback resampler-rate multiplication against `ma_uint64` overflow. | Direct Linear Resampler LPF-helper calls outside Data Converter remain open, along with Data Source/AudioBuffer/Decoder/Resource Manager/Engine, common Device and native backend consumers. |
+| 0015 — checked Data Converter frame ranges and stack capacities | Adds checked span validation at the public boundary for actual non-NULL input/output buffers. Preserves NULL input as an unbounded zero source and NULL output as seek. Replaces frame-byte products and pointer advances in passthrough, format-only, resample-with-format-conversion, channels-only, resample-first and channels-first paths with checked range/offset helpers. Adds checked stack-buffer capacity calculation to prevent divide-by-zero and zero-capacity loops, and checks the fallback resampler-rate multiplication against `ma_uint64` overflow. | Direct Data Source/AudioBuffer/Decoder/Resource Manager/Engine, common Device and native backend consumers remain open. |
+| 0016 — checked Linear Resampler ranges and zero-frame paths | The built-in Linear Resampler validates input and output spans through `ma_get_pcm_frame_range_size()` before processing. `NULL` input still means an infinite zero source; `NULL` output still means seek. If only one frame-count pointer is omitted, a local zero counter is used to preserve the public Resampler contract; both omitted remains invalid. Zero output capacity consumes no input and bypasses span checks. The same patch adds zero-output/no-common-frame early returns to Data Converter paths before stack-capacity calculations. | Direct Linear Resampler calls are now covered at the public entry point. Remaining consumer work is Data Source/AudioBuffer, Decoder/Resource Manager/Engine, common Device and native backend fields. |
 
 No global return-type change has been made: ma_get_bytes_per_frame() still returns ma_uint32 in immutable upstream. Several call sites assign it to narrow locals or pass the result to native structures. Widening the helper without simultaneously fixing those consumers could merely move truncation to a later assignment or create unsafe implicit narrowing.
 
@@ -263,7 +264,21 @@ The fallback estimate `(outputFrames * sampleRateIn) / sampleRateOut` now checks
 
 Still open: Linear Resampler LPF-helper caller ranges outside Data Converter; Data Source/AudioBuffer/Decoder/Resource Manager/Engine; common Device callbacks and native backends.
 
-## 8. Recommended transfer order
+## 8. Linear Resampler and zero-frame batch (patch 0016)
+
+Patch `0016-checked-linear-resampler-ranges-and-zero-frame-fast-paths.patch` closes the direct Linear Resampler LPF-helper caller-range gap and avoids unnecessary temporary-buffer capacity work for zero-frame requests.
+
+`ma_linear_resampler_process_pcm_frames()` validates real input/output spans through `ma_get_pcm_frame_range_size()` before invoking its processing loops. `NULL` input remains an infinite zero source; `NULL` output remains seek. Either frame-count pointer may be omitted: the missing side receives a local zero counter, matching the generic `ma_resampler_process_pcm_frames()` wrapper's contract. Both count pointers omitted remains invalid because no operation extent can be determined.
+
+When output capacity is zero, the Linear Resampler consumes no input and returns before validating unused spans or touching filter/resampler state.
+
+The Data Converter public wrapper now does the same when output count is zero or the output-count pointer is omitted. Its stateless channels-only path also returns early when the common input/output frame count is zero, avoiding stack-capacity rejection when no conversion will occur.
+
+`tests/linear_resampler_frame_range.c` covers oversized spans, preservation of caller counts on rejection, the one-missing-counter contract, zero-output fast return, initialized NULL-input zero-source and NULL-output seek behavior. `tests/data_converter_frame_range.c` now also covers zero-output and zero-common-frame requests. The new test target is `linear-resampler-frame-range`; both sources are wired into `make check`, but neither has been compiled or run.
+
+Still open within REPAIR-004: Data Source/AudioBuffer, Decoder/Resource Manager/Engine, common Device callbacks/caches and native backend size fields.
+
+## 9. Recommended transfer order
 
 1. Public DSP and converter processing paths (filters, Fader/Panner, Channel Converter and Data Converter).
 2. Data Source, AudioBuffer, Decoder and Resource Manager ranges/cursor/cache sizes.
@@ -271,7 +286,7 @@ Still open: Linear Resampler LPF-helper caller ranges outside Data Converter; Da
 4. Native backends one family at a time: Windows; PulseAudio/JACK; CoreAudio; sndio/audio(4)/OSS; OpenSL ES.
 5. Revisit the ma_get_bytes_per_frame() return type only after every call site's arithmetic width, local destination type, pointer offset and native field constraint has an explicit disposition.
 
-## 9. Validation boundary
+## 10. Validation boundary
 
 This inventory was generated from the immutable upstream header blob above, not a modified generated header. The 131-call count records the original upstream call sites before numbered patches; patches 0013, 0014 and 0015 remove/rewrite several BPF expressions in their covered functions. The new range helper is a separate helper. This is static source inventory only: no compilation, runtime test, sanitizer run, native SDK build or 32-bit runtime test is claimed.
 
