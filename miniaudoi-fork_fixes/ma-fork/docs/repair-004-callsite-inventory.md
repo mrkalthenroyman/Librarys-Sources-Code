@@ -179,7 +179,7 @@ Decoder stack-buffer capacities and pointer advances, full decode allocation, Re
 | ma_engine_node_process_pcm_frames__sound() | 2 | 77199, 77225 |
 | ma_sound_init_from_data_source_internal() | 1 | 78740 |
 
-## 3. Reconciliation with patches 0009–0013
+## 3. Reconciliation with patches 0009–0014
 
 | Existing patch | Call-site coverage confirmed | Remaining boundary |
 |---|---|---|
@@ -188,6 +188,7 @@ Decoder stack-buffer capacities and pointer advances, full decode allocation, Re
 | 0011 — checked common PCM frame ranges | Adds ma_get_pcm_frame_range_size() and routes ma_copy_pcm_frames(), ma_silence_pcm_frames(), and mutable/const PCM frame-offset helpers through it. | Does not automatically protect filters, Fader/Panner, converters, device paths, AudioBuffer/Decoder/Resource Manager or engine caches. |
 | 0012 — checked DSP heap-layout arithmetic | Covers selected DSP and conversion heap layouts, but not all processing-time frame ranges. | ma_node_get_heap_layout() has its own input/output cache-size accumulation and alignment path; it is not included in patch 0012's documented covered-function list and needs a separate check. |
 | 0013 — checked DSP processing frame ranges | Adds range validation to Biquad, LPF1/HPF1, composite LPF/HPF/BPF, Panner and Fader processing entry points. Widens frame counters to `ma_uint64`; replaces `ma_get_bytes_per_frame()`-based per-frame copy sizes in covered LPF/HPF/BPF paths with `size_t` expressions after validation; checks Fader's negative-cursor offset before mutating the cursor. | Does not yet cover `ma_channel_converter_process_pcm_frames()`, the six `ma_data_converter` execution paths, or the Linear Resampler's direct calls to the LPF per-frame helpers. It also does not cover decoder/device/backend consumers. |
+| 0014 — checked Channel Converter frame ranges | Validates output frame ranges always and input ranges when `pFramesIn != NULL`, preserving NULL input as silence. Replaces the three channel-converter output byte-size calculations that used the 32-bit BPF helper (passthrough copy, weights clear, public NULL-input silence) with checked `size_t` sizes. Widens the weights frame index and the weights loop in `ma_channel_map_apply_f32`; adds frame-range guards to that shared helper because it is also called directly by Spatializer/Engine. | The six Data Converter execution paths still contain internal BPF divisions/offsets and nullable input/output semantics to audit. Linear Resampler caller ranges and other data-source/device/backend consumers remain open. |
 
 No global return-type change has been made: ma_get_bytes_per_frame() still returns ma_uint32 in immutable upstream. Several call sites assign it to narrow locals or pass the result to native structures. Widening the helper without simultaneously fixing those consumers could merely move truncation to a later assignment or create unsafe implicit narrowing.
 
@@ -223,7 +224,20 @@ The focused regression source `tests/dsp_frame_range.c` is wired to the `dsp-fra
 
 Still open within REPAIR-004: Channel Converter, Data Converter (including all execution paths and temporary-buffer capacity divisions), Linear Resampler entry points, Data Source/AudioBuffer/Decoder/Resource Manager/Engine, common Device callback/caches and native backend sizes.
 
-## 6. Recommended transfer order
+## 6. Channel Converter batch (patch 0014)
+
+Patch `0014-checked-channel-converter-frame-ranges.patch` addresses the Channel Converter portion of REPAIR-004.
+
+Covered paths and decisions:
+- `ma_channel_converter_process_pcm_frames()` always validates the output byte range and validates the input byte range only when `pFramesIn` is non-NULL. This preserves the established contract that a NULL input buffer represents silence; the public function still rejects a NULL output buffer.
+- The public NULL-input silence path now zeroes exactly the checked output size rather than multiplying frame count by the 32-bit `ma_get_bytes_per_frame()` result.
+- The passthrough copy and weighted conversion clear paths now obtain a checked `size_t` byte count.
+- `ma_channel_converter_process_pcm_frames__weights()` widens its frame loop index to `ma_uint64` to match the frame count type.
+- `ma_channel_map_apply_f32()` also receives range guards and a widened frame loop index because it is called directly from Spatializer/Engine paths, not only through the Channel Converter object.
+
+`tests/channel_converter_range.c` covers rejection of unrepresentable ranges before dereferencing caller pointers, NULL-input silence, and an ordinary weighted stereo conversion. It is wired to `channel-converter-range` and aggregate `make check`.
+
+## 7. Recommended transfer order
 
 1. Public DSP and converter processing paths (filters, Fader/Panner, Channel Converter and Data Converter).
 2. Data Source, AudioBuffer, Decoder and Resource Manager ranges/cursor/cache sizes.
@@ -231,8 +245,8 @@ Still open within REPAIR-004: Channel Converter, Data Converter (including all e
 4. Native backends one family at a time: Windows; PulseAudio/JACK; CoreAudio; sndio/audio(4)/OSS; OpenSL ES.
 5. Revisit the ma_get_bytes_per_frame() return type only after every call site's arithmetic width, local destination type, pointer offset and native field constraint has an explicit disposition.
 
-## 7. Validation boundary
+## 8. Validation boundary
 
-This inventory was generated from the immutable upstream header blob above, not a modified generated header. The numbered patches do not change the existing set of these 131 original calls; the new range helper is a separate helper. This is static source inventory only: no compilation, runtime test, sanitizer run, native SDK build or 32-bit runtime test is claimed.
+This inventory was generated from the immutable upstream header blob above, not a modified generated header. The 131-call count records the original upstream call sites before numbered patches; patches 0013 and 0014 remove/rewrite several BPF expressions in their covered functions. The new range helper is a separate helper. This is static source inventory only: no compilation, runtime test, sanitizer run, native SDK build or 32-bit runtime test is claimed.
 
 **Inventory consistency:** 131 call sites across 9 consumer groups; 74 enclosing functions were identified.
