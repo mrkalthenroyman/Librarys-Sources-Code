@@ -179,7 +179,7 @@ Decoder stack-buffer capacities and pointer advances, full decode allocation, Re
 | ma_engine_node_process_pcm_frames__sound() | 2 | 77199, 77225 |
 | ma_sound_init_from_data_source_internal() | 1 | 78740 |
 
-## 3. Reconciliation with patches 0009–0019
+## 3. Reconciliation with patches 0009–0020
 
 | Existing patch | Call-site coverage confirmed | Remaining boundary |
 
@@ -195,6 +195,7 @@ Decoder stack-buffer capacities and pointer advances, full decode allocation, Re
 | 0017 — checked Data Source and AudioBuffer ranges | Validates writable output span in the generic data-source chaining helper before it can consume frames; recomputes per-iteration output pointers with `ma_offset_pcm_frames_ptr()`. In the backend discard path, obtains bytes-per-frame from the checked range helper and rejects a zero-frame stack-buffer capacity. AudioBufferRef read/map guard cursor bounds and use checked PCM frame offsets; read APIs return 0 before cursor mutation when an actual output span or backing buffer is not representable. AudioBuffer and paged page allocations use checked frame-to-byte conversion and check header+data addition against `SIZE_MAX`. | Decoder/Resource Manager/Engine, common Device and native backend size consumers remain open. |
 | 0018 — Data Converter partial-progress error handling | When a resampler returns an error after reporting valid input consumption/output production, the resample/format path now performs the required post-format conversion and counts that partial work before propagating the error. The channels-only path reports its actual completed frame count instead of unconditionally reporting the requested minimum. Resample-first and channels-first paths publish accurate input/output progress on error; channel-converter errors also preserve counts from earlier completed iterations. Existing 0015–0016 range checks, stack-capacity checks, zero-frame fast paths and NULL-buffer semantics are retained. | Device callback/cache helpers that consume Data Converter results remain open for a separate pass; patch 0018 does not claim to propagate errors through native backends. |
 | 0019 — custom Resampler backend count validation | `ma_resampler_process_pcm_frames()` snapshots the caller's requested input/output frame capacities before dispatching to a custom backend. If the backend over-reports either count, both non-NULL count outputs are reset to zero and `MA_INVALID_DATA` is returned. Valid smaller partial counts, including partial progress paired with a backend error, remain unchanged. This prevents a faulty third-party backend from feeding oversized counts into higher-level pointer offsets, cache accounting and loop bounds. | Regression target `resampler-custom-backend-count-guard` covers input and output over-reporting, one omitted count pointer at a time, the both-counts-omitted public error, and valid partial progress with `MA_IO_ERROR`. Test is wired to `make check`; it has not been compiled or run. |
+| 0020 — Decoder cache/progress/seek safety | Uses `ma_data_converter_get_stack_buffer_capacity()` and `ma_get_pcm_frame_range_size()` for persistent input-cache allocation; validates the full caller output span before consuming source data; rejects Decoder cursor overflow, invalid cache cursor/capacity states and backend data-format changes relative to the initialized converter. In both heap-cache and stack-intermediary paths, source-returned frames are converted even when the source returns an error, and Data Converter partial counts are accounted before propagating converter errors. Buffered resampler output is drained with zero new input before the source status is returned. A successful logical seek always repositions the backend even if its read-ahead cursor happens to equal the target, then clears input-cache counters and resets the converter. | `tests/decoder_cache_progress_seek.c` covers partial converter errors, source errors with valid/empty data on both paths, normal read/EOF, invalid cache state, output-span/cursor overflow, format mismatch and cache read-ahead seek invalidation. Target `decoder-cache-progress-seek` is in `make check`; it has not been compiled or run. |
 
 No global return-type change has been made: ma_get_bytes_per_frame() still returns ma_uint32 in immutable upstream. Several call sites assign it to narrow locals or pass the result to native structures. Widening the helper without simultaneously fixing those consumers could merely move truncation to a later assignment or create unsafe implicit narrowing.
 
@@ -273,6 +274,14 @@ Patch `0018-preserve-data-converter-partial-progress-on-errors.patch` rebases th
 
 This patch does not yet port the related Device read/send/duplex callback changes. Those functions and their generic/DirectSound/OpenSL call sites form a separate batch because they must be reconciled against the current public Data Converter range guards and the device callback error/notification contract.
 
+### 7.2. Custom Resampler backend count validation (patch 0019)
+
+The pinned upstream wrapper forwards `pFrameCountIn` and `pFrameCountOut` to `onProcess()` and immediately returns the backend result. It does not retain the original supplied capacities or verify that the backend's returned counts fit within them. A custom backend that over-reports can therefore make the caller believe more input was consumed or more output was written than the buffers actually contain.
+
+Patch `0019-reject-custom-resampler-overreported-frame-counts.patch` adds a guard at the custom-backend boundary. It snapshots the two capacities before the callback. If either returned count exceeds its original capacity, all available count outputs are reset to zero and `MA_INVALID_DATA` is returned. Smaller partial counts are retained, even when the backend returns an error; this is required for compatibility with patch 0018's partial-progress behavior. The patch does not change public structs or signatures.
+
+`tests/resampler_custom_backend_count_guard.c` covers both over-report directions, each optional count-pointer form, the both-counts-omitted invalid-argument case, and valid partial counts accompanying `MA_IO_ERROR`. The Makefile target is `resampler-custom-backend-count-guard` and is part of `make check`. It has not been compiled or run.
+
 Still open: Linear Resampler LPF-helper caller ranges outside Data Converter; Data Source/AudioBuffer/Decoder/Resource Manager/Engine; common Device callbacks and native backends.
 
 ## 8. Linear Resampler and zero-frame batch (patch 0016)
@@ -303,16 +312,22 @@ Owned AudioBuffer and paged-page allocation paths calculate frame data bytes thr
 
 `tests/data_source_audio_buffer_range.c` covers oversized reads without cursor mutation, ordinary/partial reads, invalid map cursors, discard-buffer capacity rejection, normal AudioBuffer copying and oversized AudioBuffer/paged-page allocations. The target is `data-source-audio-buffer-range` and is part of `make check`; it has not been compiled or executed.
 
-Still open within REPAIR-004: Decoder/Resource Manager/Engine consumers, common Device callbacks/caches and native backend fields.
-### 7.2. Custom Resampler backend count validation (patch 0019)
+Still open within REPAIR-004: Resource Manager/Engine consumers, remaining Decoder integration checks, common Device callbacks/caches and native backend fields.
+## 10. Decoder cache/progress/seek batch (patch 0020)
 
-The pinned upstream wrapper forwards `pFrameCountIn` and `pFrameCountOut` to `onProcess()` and immediately returns the backend result. It does not retain the original supplied capacities or verify that the backend's returned counts fit within them. A custom backend that over-reports can therefore make the caller believe more input was consumed or more output was written than the buffers actually contain.
+The Decoder portion of REPAIR-004 was reviewed against the immutable 0.11.26 implementation. Patch 0020 changes only three internal/public function bodies and does not change public structure layout or API signatures.
 
-Patch `0019-reject-custom-resampler-overreported-frame-counts.patch` adds a guard at the custom-backend boundary. It snapshots the two capacities before the callback. If either returned count exceeds its original capacity, all available count outputs are reset to zero and `MA_INVALID_DATA` is returned. Smaller partial counts are retained, even when the backend returns an error; this is required for compatibility with patch 0018's partial-progress behavior. The patch does not change public structs or signatures.
+`ma_decoder__init_data_converter()` now derives the optional heap input-cache capacity through the checked stack-buffer capacity helper and sizes its allocation with checked frame-to-byte conversion. This removes the original unchecked divide/multiply chain and rejects a configuration where one complete internal PCM frame cannot fit in the fixed buffer.
 
-`tests/resampler_custom_backend_count_guard.c` covers both over-report directions, each optional count-pointer form, the both-counts-omitted invalid-argument case, and valid partial counts accompanying `MA_IO_ERROR`. The Makefile target is `resampler-custom-backend-count-guard` and is part of `make check`. It has not been compiled or run.
+`ma_decoder_read_pcm_frames()` validates the requested output span and logical cursor addition before source reads. It validates cache cursor state before computing input pointers, uses checked PCM-frame pointer offsets for both cache and output buffers, and ensures a backend's internal format/rate continues to match the Data Converter configuration. In heap-cache and stack-intermediary modes it accounts input/output counts even when the Data Converter returns an error (required by patch 0018). Frames returned by a source together with `MA_IO_ERROR` or `MA_AT_END` are still offered to the converter. After available input is consumed, the resampler gets zero-input calls to drain buffered output before the original source status is propagated. Converter errors are not overwritten by the source error.
 
-## 10. Recommended transfer order
+`ma_decoder_seek_to_pcm_frame()` now compares the requested frame with the Decoder's logical cursor rather than a backend cursor that may be ahead due to cache read-ahead. When the logical position changes, it always seeks the backend, then on success clears cache consumed/remaining state and resets the converter. A failed backend seek leaves the old converter/cache state intact.
+
+`tests/decoder_cache_progress_seek.c` exercises cache and stack paths for partial converter errors, source errors accompanied by data, empty-source error draining, normal read/EOF, invalid cache state, backend format mismatch, oversized output spans, cursor overflow, and seek cache invalidation/read-ahead. The target is `decoder-cache-progress-seek` and is part of `make check`; no compiler or runtime result is claimed.
+
+This is the Decoder core batch only. Resource Manager page/stream cursor arithmetic, Engine cached-node paths, and common Device callback/cache handling remain separate review targets.
+
+## 11. Recommended transfer order
 
 1. Public DSP and converter processing paths (filters, Fader/Panner, Channel Converter and Data Converter).
 2. Data Source, AudioBuffer, Decoder and Resource Manager ranges/cursor/cache sizes.
@@ -320,8 +335,8 @@ Patch `0019-reject-custom-resampler-overreported-frame-counts.patch` adds a guar
 4. Native backends one family at a time: Windows; PulseAudio/JACK; CoreAudio; sndio/audio(4)/OSS; OpenSL ES.
 5. Revisit the ma_get_bytes_per_frame() return type only after every call site's arithmetic width, local destination type, pointer offset and native field constraint has an explicit disposition.
 
-## 11. Validation boundary
+## 12. Validation boundary
 
-This inventory was generated from the immutable upstream header blob above, not a modified generated header. The 131-call count records the original upstream call sites before numbered patches; patches 0013, 0014 and 0015 remove/rewrite several BPF expressions in their covered functions. The new range helper is a separate helper. Patch 0018 adds error-progress accounting but does not alter the original call-site count. The complete 0001–0018 stack has been checked for static hunk applicability; no compilation, runtime test, sanitizer run, native SDK build or 32-bit runtime test is claimed.
+This inventory was generated from the immutable upstream header blob above, not a modified generated header. The 131-call count records the original upstream call sites before numbered patches; patches 0013, 0014 and 0015 remove/rewrite several BPF expressions in their covered functions. The new range helper is a separate helper. Patches 0018–0020 add progress/error/cache guards without changing the original call-site count. The complete 0001–0019 stack has been checked for static hunk applicability (167 hunks); patch 0020's three old-side Decoder contexts were matched in a focused replay after 0001. The combined 0001–0020 replay, compilation, runtime tests, sanitizer run, native SDK build and 32-bit runtime remain unverified.
 
 **Inventory consistency:** 131 call sites across 9 consumer groups; 74 enclosing functions were identified.
