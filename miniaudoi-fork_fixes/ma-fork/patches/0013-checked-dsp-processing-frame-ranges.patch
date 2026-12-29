@@ -1,0 +1,955 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -47622,35 +47622,42 @@ ma_biquad_process_pcm_frames
+-MA_API ma_result ma_biquad_process_pcm_frames(ma_biquad* pBQ, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
+-{
+-    ma_uint32 n;
+-
+-    if (pBQ == NULL || pFramesOut == NULL || pFramesIn == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    /* Note that the logic below needs to support in-place filtering. That is, it must support the case where pFramesOut and pFramesIn are the same. */
+-
+-    if (pBQ->format == ma_format_f32) {
+-        /* */ float* pY = (      float*)pFramesOut;
+-        const float* pX = (const float*)pFramesIn;
+-
+-        for (n = 0; n < frameCount; n += 1) {
+-            ma_biquad_process_pcm_frame_f32__direct_form_2_transposed(pBQ, pY, pX);
+-            pY += pBQ->channels;
+-            pX += pBQ->channels;
+-        }
+-    } else if (pBQ->format == ma_format_s16) {
+-        /* */ ma_int16* pY = (      ma_int16*)pFramesOut;
+-        const ma_int16* pX = (const ma_int16*)pFramesIn;
+-
+-        for (n = 0; n < frameCount; n += 1) {
+-            ma_biquad_process_pcm_frame_s16__direct_form_2_transposed(pBQ, pY, pX);
+-            pY += pBQ->channels;
+-            pX += pBQ->channels;
+-        }
+-    } else {
+-        MA_ASSERT(MA_FALSE);
+-        return MA_INVALID_ARGS; /* Format not supported. Should never hit this because it's checked in ma_biquad_init() and ma_biquad_reinit(). */
+-    }
+-
+-    return MA_SUCCESS;
+-}
++MA_API ma_result ma_biquad_process_pcm_frames(ma_biquad* pBQ, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
++{
++    ma_uint64 n;
++    size_t frameRangeSizeInBytes;
++    ma_result result;
++
++    if (pBQ == NULL || pFramesOut == NULL || pFramesIn == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    result = ma_get_pcm_frame_range_size(pBQ->format, pBQ->channels, frameCount, &frameRangeSizeInBytes);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    /* Note that the logic below needs to support in-place filtering. That is, it must support the case where pFramesOut and pFramesIn are the same. */
++
++    if (pBQ->format == ma_format_f32) {
++        /* */ float* pY = (      float*)pFramesOut;
++        const float* pX = (const float*)pFramesIn;
++
++        for (n = 0; n < frameCount; n += 1) {
++            ma_biquad_process_pcm_frame_f32__direct_form_2_transposed(pBQ, pY, pX);
++            pY += pBQ->channels;
++            pX += pBQ->channels;
++        }
++    } else if (pBQ->format == ma_format_s16) {
++        /* */ ma_int16* pY = (      ma_int16*)pFramesOut;
++        const ma_int16* pX = (const ma_int16*)pFramesIn;
++
++        for (n = 0; n < frameCount; n += 1) {
++            ma_biquad_process_pcm_frame_s16__direct_form_2_transposed(pBQ, pY, pX);
++            pY += pBQ->channels;
++            pX += pBQ->channels;
++        }
++    } else {
++        MA_ASSERT(MA_FALSE);
++        return MA_INVALID_ARGS; /* Format not supported. Should never hit this because it's checked in ma_biquad_init() and ma_biquad_reinit(). */
++    }
++
++    return MA_SUCCESS;
++}
+@@ -47913,35 +47913,42 @@ ma_lpf1_process_pcm_frames
+-MA_API ma_result ma_lpf1_process_pcm_frames(ma_lpf1* pLPF, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
+-{
+-    ma_uint32 n;
+-
+-    if (pLPF == NULL || pFramesOut == NULL || pFramesIn == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    /* Note that the logic below needs to support in-place filtering. That is, it must support the case where pFramesOut and pFramesIn are the same. */
+-
+-    if (pLPF->format == ma_format_f32) {
+-        /* */ float* pY = (      float*)pFramesOut;
+-        const float* pX = (const float*)pFramesIn;
+-
+-        for (n = 0; n < frameCount; n += 1) {
+-            ma_lpf1_process_pcm_frame_f32(pLPF, pY, pX);
+-            pY += pLPF->channels;
+-            pX += pLPF->channels;
+-        }
+-    } else if (pLPF->format == ma_format_s16) {
+-        /* */ ma_int16* pY = (      ma_int16*)pFramesOut;
+-        const ma_int16* pX = (const ma_int16*)pFramesIn;
+-
+-        for (n = 0; n < frameCount; n += 1) {
+-            ma_lpf1_process_pcm_frame_s16(pLPF, pY, pX);
+-            pY += pLPF->channels;
+-            pX += pLPF->channels;
+-        }
+-    } else {
+-        MA_ASSERT(MA_FALSE);
+-        return MA_INVALID_ARGS; /* Format not supported. Should never hit this because it's checked in ma_biquad_init() and ma_biquad_reinit(). */
+-    }
+-
+-    return MA_SUCCESS;
+-}
++MA_API ma_result ma_lpf1_process_pcm_frames(ma_lpf1* pLPF, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
++{
++    ma_uint64 n;
++    size_t frameRangeSizeInBytes;
++    ma_result result;
++
++    if (pLPF == NULL || pFramesOut == NULL || pFramesIn == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    result = ma_get_pcm_frame_range_size(pLPF->format, pLPF->channels, frameCount, &frameRangeSizeInBytes);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    /* Note that the logic below needs to support in-place filtering. That is, it must support the case where pFramesOut and pFramesIn are the same. */
++
++    if (pLPF->format == ma_format_f32) {
++        /* */ float* pY = (      float*)pFramesOut;
++        const float* pX = (const float*)pFramesIn;
++
++        for (n = 0; n < frameCount; n += 1) {
++            ma_lpf1_process_pcm_frame_f32(pLPF, pY, pX);
++            pY += pLPF->channels;
++            pX += pLPF->channels;
++        }
++    } else if (pLPF->format == ma_format_s16) {
++        /* */ ma_int16* pY = (      ma_int16*)pFramesOut;
++        const ma_int16* pX = (const ma_int16*)pFramesIn;
++
++        for (n = 0; n < frameCount; n += 1) {
++            ma_lpf1_process_pcm_frame_s16(pLPF, pY, pX);
++            pY += pLPF->channels;
++            pX += pLPF->channels;
++        }
++    } else {
++        MA_ASSERT(MA_FALSE);
++        return MA_INVALID_ARGS; /* Format not supported. Should never hit this because it's checked in ma_biquad_init() and ma_biquad_reinit(). */
++    }
++
++    return MA_SUCCESS;
++}
+@@ -48452,17 +48452,17 @@ ma_lpf_process_pcm_frame_f32
+-static MA_INLINE void ma_lpf_process_pcm_frame_f32(ma_lpf* pLPF, float* pY, const void* pX)
+-{
+-    ma_uint32 ilpf1;
+-    ma_uint32 ilpf2;
+-
+-    MA_ASSERT(pLPF->format == ma_format_f32);
+-
+-    MA_MOVE_MEMORY(pY, pX, ma_get_bytes_per_frame(pLPF->format, pLPF->channels));
+-
+-    for (ilpf1 = 0; ilpf1 < pLPF->lpf1Count; ilpf1 += 1) {
+-        ma_lpf1_process_pcm_frame_f32(&pLPF->pLPF1[ilpf1], pY, pY);
+-    }
+-
+-    for (ilpf2 = 0; ilpf2 < pLPF->lpf2Count; ilpf2 += 1) {
+-        ma_lpf2_process_pcm_frame_f32(&pLPF->pLPF2[ilpf2], pY, pY);
+-    }
+-}
++static MA_INLINE void ma_lpf_process_pcm_frame_f32(ma_lpf* pLPF, float* pY, const void* pX)
++{
++    ma_uint32 ilpf1;
++    ma_uint32 ilpf2;
++
++    MA_ASSERT(pLPF->format == ma_format_f32);
++
++    MA_MOVE_MEMORY(pY, pX, (size_t)sizeof(float) * (size_t)pLPF->channels);
++
++    for (ilpf1 = 0; ilpf1 < pLPF->lpf1Count; ilpf1 += 1) {
++        ma_lpf1_process_pcm_frame_f32(&pLPF->pLPF1[ilpf1], pY, pY);
++    }
++
++    for (ilpf2 = 0; ilpf2 < pLPF->lpf2Count; ilpf2 += 1) {
++        ma_lpf2_process_pcm_frame_f32(&pLPF->pLPF2[ilpf2], pY, pY);
++    }
++}
+@@ -48470,17 +48470,17 @@ ma_lpf_process_pcm_frame_s16
+-static MA_INLINE void ma_lpf_process_pcm_frame_s16(ma_lpf* pLPF, ma_int16* pY, const ma_int16* pX)
+-{
+-    ma_uint32 ilpf1;
+-    ma_uint32 ilpf2;
+-
+-    MA_ASSERT(pLPF->format == ma_format_s16);
+-
+-    MA_MOVE_MEMORY(pY, pX, ma_get_bytes_per_frame(pLPF->format, pLPF->channels));
+-
+-    for (ilpf1 = 0; ilpf1 < pLPF->lpf1Count; ilpf1 += 1) {
+-        ma_lpf1_process_pcm_frame_s16(&pLPF->pLPF1[ilpf1], pY, pY);
+-    }
+-
+-    for (ilpf2 = 0; ilpf2 < pLPF->lpf2Count; ilpf2 += 1) {
+-        ma_lpf2_process_pcm_frame_s16(&pLPF->pLPF2[ilpf2], pY, pY);
+-    }
+-}
++static MA_INLINE void ma_lpf_process_pcm_frame_s16(ma_lpf* pLPF, ma_int16* pY, const ma_int16* pX)
++{
++    ma_uint32 ilpf1;
++    ma_uint32 ilpf2;
++
++    MA_ASSERT(pLPF->format == ma_format_s16);
++
++    MA_MOVE_MEMORY(pY, pX, (size_t)sizeof(ma_int16) * (size_t)pLPF->channels);
++
++    for (ilpf1 = 0; ilpf1 < pLPF->lpf1Count; ilpf1 += 1) {
++        ma_lpf1_process_pcm_frame_s16(&pLPF->pLPF1[ilpf1], pY, pY);
++    }
++
++    for (ilpf2 = 0; ilpf2 < pLPF->lpf2Count; ilpf2 += 1) {
++        ma_lpf2_process_pcm_frame_s16(&pLPF->pLPF2[ilpf2], pY, pY);
++    }
++}
+@@ -48488,57 +48488,69 @@ ma_lpf_process_pcm_frames
+-MA_API ma_result ma_lpf_process_pcm_frames(ma_lpf* pLPF, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
+-{
+-    ma_result result;
+-    ma_uint32 ilpf1;
+-    ma_uint32 ilpf2;
+-
+-    if (pLPF == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    /* Faster path for in-place. */
+-    if (pFramesOut == pFramesIn) {
+-        for (ilpf1 = 0; ilpf1 < pLPF->lpf1Count; ilpf1 += 1) {
+-            result = ma_lpf1_process_pcm_frames(&pLPF->pLPF1[ilpf1], pFramesOut, pFramesOut, frameCount);
+-            if (result != MA_SUCCESS) {
+-                return result;
+-            }
+-        }
+-
+-        for (ilpf2 = 0; ilpf2 < pLPF->lpf2Count; ilpf2 += 1) {
+-            result = ma_lpf2_process_pcm_frames(&pLPF->pLPF2[ilpf2], pFramesOut, pFramesOut, frameCount);
+-            if (result != MA_SUCCESS) {
+-                return result;
+-            }
+-        }
+-    }
+-
+-    /* Slightly slower path for copying. */
+-    if (pFramesOut != pFramesIn) {
+-        ma_uint32 iFrame;
+-
+-        /*  */ if (pLPF->format == ma_format_f32) {
+-            /* */ float* pFramesOutF32 = (      float*)pFramesOut;
+-            const float* pFramesInF32  = (const float*)pFramesIn;
+-
+-            for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
+-                ma_lpf_process_pcm_frame_f32(pLPF, pFramesOutF32, pFramesInF32);
+-                pFramesOutF32 += pLPF->channels;
+-                pFramesInF32  += pLPF->channels;
+-            }
+-        } else if (pLPF->format == ma_format_s16) {
+-            /* */ ma_int16* pFramesOutS16 = (      ma_int16*)pFramesOut;
+-            const ma_int16* pFramesInS16  = (const ma_int16*)pFramesIn;
+-
+-            for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
+-                ma_lpf_process_pcm_frame_s16(pLPF, pFramesOutS16, pFramesInS16);
+-                pFramesOutS16 += pLPF->channels;
+-                pFramesInS16  += pLPF->channels;
+-            }
+-        } else {
+-            MA_ASSERT(MA_FALSE);
+-            return MA_INVALID_OPERATION;    /* Should never hit this. */
+-        }
+-    }
+-
+-    return MA_SUCCESS;
+-}
++MA_API ma_result ma_lpf_process_pcm_frames(ma_lpf* pLPF, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
++{
++    ma_result result;
++    ma_uint64 iFrame;
++    size_t frameRangeSizeInBytes;
++    ma_uint32 ilpf2;
++
++    if (pLPF == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (frameCount == 0) {
++        return MA_SUCCESS;
++    }
++    if (pFramesOut == NULL || pFramesIn == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    result = ma_get_pcm_frame_range_size(pLPF->format, pLPF->channels, frameCount, &frameRangeSizeInBytes);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    /* Faster path for in-place. */
++    if (pFramesOut == pFramesIn) {
++        for (ilpf1 = 0; ilpf1 < pLPF->lpf1Count; ilpf1 += 1) {
++            result = ma_lpf1_process_pcm_frames(&pLPF->pLPF1[ilpf1], pFramesOut, pFramesOut, frameCount);
++            if (result != MA_SUCCESS) {
++                return result;
++            }
++        }
++
++        for (ilpf2 = 0; ilpf2 < pLPF->lpf2Count; ilpf2 += 1) {
++            result = ma_lpf2_process_pcm_frames(&pLPF->pLPF2[ilpf2], pFramesOut, pFramesOut, frameCount);
++            if (result != MA_SUCCESS) {
++                return result;
++            }
++        }
++    }
++
++    /* Slightly slower path for copying. */
++    if (pFramesOut != pFramesIn) {
++    
++        /*  */ if (pLPF->format == ma_format_f32) {
++            /* */ float* pFramesOutF32 = (      float*)pFramesOut;
++            const float* pFramesInF32  = (const float*)pFramesIn;
++
++            for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
++                ma_lpf_process_pcm_frame_f32(pLPF, pFramesOutF32, pFramesInF32);
++                pFramesOutF32 += pLPF->channels;
++                pFramesInF32  += pLPF->channels;
++            }
++        } else if (pLPF->format == ma_format_s16) {
++            /* */ ma_int16* pFramesOutS16 = (      ma_int16*)pFramesOut;
++            const ma_int16* pFramesInS16  = (const ma_int16*)pFramesIn;
++
++            for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
++                ma_lpf_process_pcm_frame_s16(pLPF, pFramesOutS16, pFramesInS16);
++                pFramesOutS16 += pLPF->channels;
++                pFramesInS16  += pLPF->channels;
++            }
++        } else {
++            MA_ASSERT(MA_FALSE);
++            return MA_INVALID_OPERATION;    /* Should never hit this. */
++        }
++    }
++
++    return MA_SUCCESS;
++}
+@@ -48785,35 +48785,42 @@ ma_hpf1_process_pcm_frames
+-MA_API ma_result ma_hpf1_process_pcm_frames(ma_hpf1* pHPF, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
+-{
+-    ma_uint32 n;
+-
+-    if (pHPF == NULL || pFramesOut == NULL || pFramesIn == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    /* Note that the logic below needs to support in-place filtering. That is, it must support the case where pFramesOut and pFramesIn are the same. */
+-
+-    if (pHPF->format == ma_format_f32) {
+-        /* */ float* pY = (      float*)pFramesOut;
+-        const float* pX = (const float*)pFramesIn;
+-
+-        for (n = 0; n < frameCount; n += 1) {
+-            ma_hpf1_process_pcm_frame_f32(pHPF, pY, pX);
+-            pY += pHPF->channels;
+-            pX += pHPF->channels;
+-        }
+-    } else if (pHPF->format == ma_format_s16) {
+-        /* */ ma_int16* pY = (      ma_int16*)pFramesOut;
+-        const ma_int16* pX = (const ma_int16*)pFramesIn;
+-
+-        for (n = 0; n < frameCount; n += 1) {
+-            ma_hpf1_process_pcm_frame_s16(pHPF, pY, pX);
+-            pY += pHPF->channels;
+-            pX += pHPF->channels;
+-        }
+-    } else {
+-        MA_ASSERT(MA_FALSE);
+-        return MA_INVALID_ARGS; /* Format not supported. Should never hit this because it's checked in ma_biquad_init() and ma_biquad_reinit(). */
+-    }
+-
+-    return MA_SUCCESS;
+-}
++MA_API ma_result ma_hpf1_process_pcm_frames(ma_hpf1* pHPF, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
++{
++    ma_uint64 n;
++    size_t frameRangeSizeInBytes;
++    ma_result result;
++
++    if (pHPF == NULL || pFramesOut == NULL || pFramesIn == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    result = ma_get_pcm_frame_range_size(pHPF->format, pHPF->channels, frameCount, &frameRangeSizeInBytes);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    /* Note that the logic below needs to support in-place filtering. That is, it must support the case where pFramesOut and pFramesIn are the same. */
++
++    if (pHPF->format == ma_format_f32) {
++        /* */ float* pY = (      float*)pFramesOut;
++        const float* pX = (const float*)pFramesIn;
++
++        for (n = 0; n < frameCount; n += 1) {
++            ma_hpf1_process_pcm_frame_f32(pHPF, pY, pX);
++            pY += pHPF->channels;
++            pX += pHPF->channels;
++        }
++    } else if (pHPF->format == ma_format_s16) {
++        /* */ ma_int16* pY = (      ma_int16*)pFramesOut;
++        const ma_int16* pX = (const ma_int16*)pFramesIn;
++
++        for (n = 0; n < frameCount; n += 1) {
++            ma_hpf1_process_pcm_frame_s16(pHPF, pY, pX);
++            pY += pHPF->channels;
++            pX += pHPF->channels;
++        }
++    } else {
++        MA_ASSERT(MA_FALSE);
++        return MA_INVALID_ARGS; /* Format not supported. Should never hit this because it's checked in ma_biquad_init() and ma_biquad_reinit(). */
++    }
++
++    return MA_SUCCESS;
++}
+@@ -49293,75 +49293,87 @@ ma_hpf_process_pcm_frames
+-MA_API ma_result ma_hpf_process_pcm_frames(ma_hpf* pHPF, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
+-{
+-    ma_result result;
+-    ma_uint32 ihpf1;
+-    ma_uint32 ihpf2;
+-
+-    if (pHPF == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    /* Faster path for in-place. */
+-    if (pFramesOut == pFramesIn) {
+-        for (ihpf1 = 0; ihpf1 < pHPF->hpf1Count; ihpf1 += 1) {
+-            result = ma_hpf1_process_pcm_frames(&pHPF->pHPF1[ihpf1], pFramesOut, pFramesOut, frameCount);
+-            if (result != MA_SUCCESS) {
+-                return result;
+-            }
+-        }
+-
+-        for (ihpf2 = 0; ihpf2 < pHPF->hpf2Count; ihpf2 += 1) {
+-            result = ma_hpf2_process_pcm_frames(&pHPF->pHPF2[ihpf2], pFramesOut, pFramesOut, frameCount);
+-            if (result != MA_SUCCESS) {
+-                return result;
+-            }
+-        }
+-    }
+-
+-    /* Slightly slower path for copying. */
+-    if (pFramesOut != pFramesIn) {
+-        ma_uint32 iFrame;
+-
+-        /*  */ if (pHPF->format == ma_format_f32) {
+-            /* */ float* pFramesOutF32 = (      float*)pFramesOut;
+-            const float* pFramesInF32  = (const float*)pFramesIn;
+-
+-            for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
+-                MA_COPY_MEMORY(pFramesOutF32, pFramesInF32, ma_get_bytes_per_frame(pHPF->format, pHPF->channels));
+-
+-                for (ihpf1 = 0; ihpf1 < pHPF->hpf1Count; ihpf1 += 1) {
+-                    ma_hpf1_process_pcm_frame_f32(&pHPF->pHPF1[ihpf1], pFramesOutF32, pFramesOutF32);
+-                }
+-
+-                for (ihpf2 = 0; ihpf2 < pHPF->hpf2Count; ihpf2 += 1) {
+-                    ma_hpf2_process_pcm_frame_f32(&pHPF->pHPF2[ihpf2], pFramesOutF32, pFramesOutF32);
+-                }
+-
+-                pFramesOutF32 += pHPF->channels;
+-                pFramesInF32  += pHPF->channels;
+-            }
+-        } else if (pHPF->format == ma_format_s16) {
+-            /* */ ma_int16* pFramesOutS16 = (      ma_int16*)pFramesOut;
+-            const ma_int16* pFramesInS16  = (const ma_int16*)pFramesIn;
+-
+-            for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
+-                MA_COPY_MEMORY(pFramesOutS16, pFramesInS16, ma_get_bytes_per_frame(pHPF->format, pHPF->channels));
+-
+-                for (ihpf1 = 0; ihpf1 < pHPF->hpf1Count; ihpf1 += 1) {
+-                    ma_hpf1_process_pcm_frame_s16(&pHPF->pHPF1[ihpf1], pFramesOutS16, pFramesOutS16);
+-                }
+-
+-                for (ihpf2 = 0; ihpf2 < pHPF->hpf2Count; ihpf2 += 1) {
+-                    ma_hpf2_process_pcm_frame_s16(&pHPF->pHPF2[ihpf2], pFramesOutS16, pFramesOutS16);
+-                }
+-
+-                pFramesOutS16 += pHPF->channels;
+-                pFramesInS16  += pHPF->channels;
+-            }
+-        } else {
+-            MA_ASSERT(MA_FALSE);
+-            return MA_INVALID_OPERATION;    /* Should never hit this. */
+-        }
+-    }
+-
+-    return MA_SUCCESS;
+-}
++MA_API ma_result ma_hpf_process_pcm_frames(ma_hpf* pHPF, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
++{
++    ma_result result;
++    ma_uint64 iFrame;
++    size_t frameRangeSizeInBytes;
++    ma_uint32 ihpf2;
++
++    if (pHPF == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (frameCount == 0) {
++        return MA_SUCCESS;
++    }
++    if (pFramesOut == NULL || pFramesIn == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    result = ma_get_pcm_frame_range_size(pHPF->format, pHPF->channels, frameCount, &frameRangeSizeInBytes);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    /* Faster path for in-place. */
++    if (pFramesOut == pFramesIn) {
++        for (ihpf1 = 0; ihpf1 < pHPF->hpf1Count; ihpf1 += 1) {
++            result = ma_hpf1_process_pcm_frames(&pHPF->pHPF1[ihpf1], pFramesOut, pFramesOut, frameCount);
++            if (result != MA_SUCCESS) {
++                return result;
++            }
++        }
++
++        for (ihpf2 = 0; ihpf2 < pHPF->hpf2Count; ihpf2 += 1) {
++            result = ma_hpf2_process_pcm_frames(&pHPF->pHPF2[ihpf2], pFramesOut, pFramesOut, frameCount);
++            if (result != MA_SUCCESS) {
++                return result;
++            }
++        }
++    }
++
++    /* Slightly slower path for copying. */
++    if (pFramesOut != pFramesIn) {
++    
++        /*  */ if (pHPF->format == ma_format_f32) {
++            /* */ float* pFramesOutF32 = (      float*)pFramesOut;
++            const float* pFramesInF32  = (const float*)pFramesIn;
++
++            for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
++                MA_COPY_MEMORY(pFramesOutF32, pFramesInF32, (size_t)sizeof(float) * (size_t)pHPF->channels);
++
++                for (ihpf1 = 0; ihpf1 < pHPF->hpf1Count; ihpf1 += 1) {
++                    ma_hpf1_process_pcm_frame_f32(&pHPF->pHPF1[ihpf1], pFramesOutF32, pFramesOutF32);
++                }
++
++                for (ihpf2 = 0; ihpf2 < pHPF->hpf2Count; ihpf2 += 1) {
++                    ma_hpf2_process_pcm_frame_f32(&pHPF->pHPF2[ihpf2], pFramesOutF32, pFramesOutF32);
++                }
++
++                pFramesOutF32 += pHPF->channels;
++                pFramesInF32  += pHPF->channels;
++            }
++        } else if (pHPF->format == ma_format_s16) {
++            /* */ ma_int16* pFramesOutS16 = (      ma_int16*)pFramesOut;
++            const ma_int16* pFramesInS16  = (const ma_int16*)pFramesIn;
++
++            for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
++                MA_COPY_MEMORY(pFramesOutS16, pFramesInS16, (size_t)sizeof(ma_int16) * (size_t)pHPF->channels);
++
++                for (ihpf1 = 0; ihpf1 < pHPF->hpf1Count; ihpf1 += 1) {
++                    ma_hpf1_process_pcm_frame_s16(&pHPF->pHPF1[ihpf1], pFramesOutS16, pFramesOutS16);
++                }
++
++                for (ihpf2 = 0; ihpf2 < pHPF->hpf2Count; ihpf2 += 1) {
++                    ma_hpf2_process_pcm_frame_s16(&pHPF->pHPF2[ihpf2], pFramesOutS16, pFramesOutS16);
++                }
++
++                pFramesOutS16 += pHPF->channels;
++                pFramesInS16  += pHPF->channels;
++            }
++        } else {
++            MA_ASSERT(MA_FALSE);
++            return MA_INVALID_OPERATION;    /* Should never hit this. */
++        }
++    }
++
++    return MA_SUCCESS;
++}
+@@ -49795,59 +49795,71 @@ ma_bpf_process_pcm_frames
+-MA_API ma_result ma_bpf_process_pcm_frames(ma_bpf* pBPF, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
+-{
+-    ma_result result;
+-    ma_uint32 ibpf2;
+-
+-    if (pBPF == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    /* Faster path for in-place. */
+-    if (pFramesOut == pFramesIn) {
+-        for (ibpf2 = 0; ibpf2 < pBPF->bpf2Count; ibpf2 += 1) {
+-            result = ma_bpf2_process_pcm_frames(&pBPF->pBPF2[ibpf2], pFramesOut, pFramesOut, frameCount);
+-            if (result != MA_SUCCESS) {
+-                return result;
+-            }
+-        }
+-    }
+-
+-    /* Slightly slower path for copying. */
+-    if (pFramesOut != pFramesIn) {
+-        ma_uint32 iFrame;
+-
+-        /*  */ if (pBPF->format == ma_format_f32) {
+-            /* */ float* pFramesOutF32 = (      float*)pFramesOut;
+-            const float* pFramesInF32  = (const float*)pFramesIn;
+-
+-            for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
+-                MA_COPY_MEMORY(pFramesOutF32, pFramesInF32, ma_get_bytes_per_frame(pBPF->format, pBPF->channels));
+-
+-                for (ibpf2 = 0; ibpf2 < pBPF->bpf2Count; ibpf2 += 1) {
+-                    ma_bpf2_process_pcm_frame_f32(&pBPF->pBPF2[ibpf2], pFramesOutF32, pFramesOutF32);
+-                }
+-
+-                pFramesOutF32 += pBPF->channels;
+-                pFramesInF32  += pBPF->channels;
+-            }
+-        } else if (pBPF->format == ma_format_s16) {
+-            /* */ ma_int16* pFramesOutS16 = (      ma_int16*)pFramesOut;
+-            const ma_int16* pFramesInS16  = (const ma_int16*)pFramesIn;
+-
+-            for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
+-                MA_COPY_MEMORY(pFramesOutS16, pFramesInS16, ma_get_bytes_per_frame(pBPF->format, pBPF->channels));
+-
+-                for (ibpf2 = 0; ibpf2 < pBPF->bpf2Count; ibpf2 += 1) {
+-                    ma_bpf2_process_pcm_frame_s16(&pBPF->pBPF2[ibpf2], pFramesOutS16, pFramesOutS16);
+-                }
+-
+-                pFramesOutS16 += pBPF->channels;
+-                pFramesInS16  += pBPF->channels;
+-            }
+-        } else {
+-            MA_ASSERT(MA_FALSE);
+-            return MA_INVALID_OPERATION;    /* Should never hit this. */
+-        }
+-    }
+-
+-    return MA_SUCCESS;
+-}
++MA_API ma_result ma_bpf_process_pcm_frames(ma_bpf* pBPF, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
++{
++    ma_result result;
++    ma_uint64 iFrame;
++    size_t frameRangeSizeInBytes;
++
++    if (pBPF == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (frameCount == 0) {
++        return MA_SUCCESS;
++    }
++    if (pFramesOut == NULL || pFramesIn == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    result = ma_get_pcm_frame_range_size(pBPF->format, pBPF->channels, frameCount, &frameRangeSizeInBytes);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    /* Faster path for in-place. */
++    if (pFramesOut == pFramesIn) {
++        for (ibpf2 = 0; ibpf2 < pBPF->bpf2Count; ibpf2 += 1) {
++            result = ma_bpf2_process_pcm_frames(&pBPF->pBPF2[ibpf2], pFramesOut, pFramesOut, frameCount);
++            if (result != MA_SUCCESS) {
++                return result;
++            }
++        }
++    }
++
++    /* Slightly slower path for copying. */
++    if (pFramesOut != pFramesIn) {
++    
++        /*  */ if (pBPF->format == ma_format_f32) {
++            /* */ float* pFramesOutF32 = (      float*)pFramesOut;
++            const float* pFramesInF32  = (const float*)pFramesIn;
++
++            for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
++                MA_COPY_MEMORY(pFramesOutF32, pFramesInF32, (size_t)sizeof(float) * (size_t)pBPF->channels);
++
++                for (ibpf2 = 0; ibpf2 < pBPF->bpf2Count; ibpf2 += 1) {
++                    ma_bpf2_process_pcm_frame_f32(&pBPF->pBPF2[ibpf2], pFramesOutF32, pFramesOutF32);
++                }
++
++                pFramesOutF32 += pBPF->channels;
++                pFramesInF32  += pBPF->channels;
++            }
++        } else if (pBPF->format == ma_format_s16) {
++            /* */ ma_int16* pFramesOutS16 = (      ma_int16*)pFramesOut;
++            const ma_int16* pFramesInS16  = (const ma_int16*)pFramesIn;
++
++            for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
++                MA_COPY_MEMORY(pFramesOutS16, pFramesInS16, (size_t)sizeof(ma_int16) * (size_t)pBPF->channels);
++
++                for (ibpf2 = 0; ibpf2 < pBPF->bpf2Count; ibpf2 += 1) {
++                    ma_bpf2_process_pcm_frame_s16(&pBPF->pBPF2[ibpf2], pFramesOutS16, pFramesOutS16);
++                }
++
++                pFramesOutS16 += pBPF->channels;
++                pFramesInS16  += pBPF->channels;
++            }
++        } else {
++            MA_ASSERT(MA_FALSE);
++            return MA_INVALID_OPERATION;    /* Should never hit this. */
++        }
++    }
++
++    return MA_SUCCESS;
++}
+@@ -51420,25 +51420,33 @@ ma_panner_process_pcm_frames
+-MA_API ma_result ma_panner_process_pcm_frames(ma_panner* pPanner, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
+-{
+-    if (pPanner == NULL || pFramesOut == NULL || pFramesIn == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    if (pPanner->channels == 2) {
+-        /* Stereo case. For now assume channel 0 is left and channel right is 1, but should probably add support for a channel map. */
+-        if (pPanner->mode == ma_pan_mode_balance) {
+-            ma_stereo_balance_pcm_frames(pFramesOut, pFramesIn, frameCount, pPanner->format, pPanner->pan);
+-        } else {
+-            ma_stereo_pan_pcm_frames(pFramesOut, pFramesIn, frameCount, pPanner->format, pPanner->pan);
+-        }
+-    } else {
+-        if (pPanner->channels == 1) {
+-            /* Panning has no effect on mono streams. */
+-            ma_copy_pcm_frames(pFramesOut, pFramesIn, frameCount, pPanner->format, pPanner->channels);
+-        } else {
+-            /* For now we're not going to support non-stereo set ups. Not sure how I want to handle this case just yet. */
+-            ma_copy_pcm_frames(pFramesOut, pFramesIn, frameCount, pPanner->format, pPanner->channels);
+-        }
+-    }
+-
+-    return MA_SUCCESS;
+-}
++MA_API ma_result ma_panner_process_pcm_frames(ma_panner* pPanner, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
++{
++    size_t frameRangeSizeInBytes;
++    ma_result result;
++
++    if (pPanner == NULL || pFramesOut == NULL || pFramesIn == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    result = ma_get_pcm_frame_range_size(pPanner->format, pPanner->channels, frameCount, &frameRangeSizeInBytes);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    if (pPanner->channels == 2) {
++        /* Stereo case. For now assume channel 0 is left and channel right is 1, but should probably add support for a channel map. */
++        if (pPanner->mode == ma_pan_mode_balance) {
++            ma_stereo_balance_pcm_frames(pFramesOut, pFramesIn, frameCount, pPanner->format, pPanner->pan);
++        } else {
++            ma_stereo_pan_pcm_frames(pFramesOut, pFramesIn, frameCount, pPanner->format, pPanner->pan);
++        }
++    } else {
++        if (pPanner->channels == 1) {
++            /* Panning has no effect on mono streams. */
++            ma_copy_pcm_frames(pFramesOut, pFramesIn, frameCount, pPanner->format, pPanner->channels);
++        } else {
++            /* For now we're not going to support non-stereo set ups. Not sure how I want to handle this case just yet. */
++            ma_copy_pcm_frames(pFramesOut, pFramesIn, frameCount, pPanner->format, pPanner->channels);
++        }
++    }
++
++    return MA_SUCCESS;
++}
+@@ -51524,73 +51524,95 @@ ma_fader_process_pcm_frames
+-MA_API ma_result ma_fader_process_pcm_frames(ma_fader* pFader, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
+-{
+-    if (pFader == NULL) {
+-        return MA_INVALID_ARGS;
+-    }
+-
+-    /* If the cursor is still negative we need to just copy the absolute number of those frames, but no more than frameCount. */
+-    if (pFader->cursorInFrames < 0) {
+-        ma_uint64 absCursorInFrames = (ma_uint64)0 - pFader->cursorInFrames;
+-        if (absCursorInFrames > frameCount) {
+-            absCursorInFrames = frameCount;
+-        }
+-
+-        ma_copy_pcm_frames(pFramesOut, pFramesIn, absCursorInFrames, pFader->config.format, pFader->config.channels);
+-
+-        pFader->cursorInFrames += absCursorInFrames;
+-        frameCount -= absCursorInFrames;
+-        pFramesOut  = ma_offset_ptr(pFramesOut, ma_get_bytes_per_frame(pFader->config.format, pFader->config.channels)*absCursorInFrames);
+-        pFramesIn   = ma_offset_ptr(pFramesIn,  ma_get_bytes_per_frame(pFader->config.format, pFader->config.channels)*absCursorInFrames);
+-    }
+-
+-    if (pFader->cursorInFrames >= 0) {
+-        /*
+-        For now we need to clamp frameCount so that the cursor never overflows 32-bits. This is required for
+-        the conversion to a float which we use for the linear interpolation. This might be changed later.
+-        */
+-        if (frameCount + pFader->cursorInFrames > UINT_MAX) {
+-            frameCount = UINT_MAX - pFader->cursorInFrames;
+-        }
+-
+-        /* Optimized path if volumeBeg and volumeEnd are equal. */
+-        if (pFader->volumeBeg == pFader->volumeEnd) {
+-            if (pFader->volumeBeg == 1) {
+-                /* Straight copy. */
+-                ma_copy_pcm_frames(pFramesOut, pFramesIn, frameCount, pFader->config.format, pFader->config.channels);
+-            } else {
+-                /* Copy with volume. */
+-                ma_copy_and_apply_volume_and_clip_pcm_frames(pFramesOut, pFramesIn, frameCount, pFader->config.format, pFader->config.channels, pFader->volumeBeg);
+-            }
+-        } else {
+-            /* Slower path. Volumes are different, so may need to do an interpolation. */
+-            if ((ma_uint64)pFader->cursorInFrames >= pFader->lengthInFrames) {
+-                /* Fast path. We've gone past the end of the fade period so just apply the end volume to all samples. */
+-                ma_copy_and_apply_volume_and_clip_pcm_frames(pFramesOut, pFramesIn, frameCount, pFader->config.format, pFader->config.channels, pFader->volumeEnd);
+-            } else {
+-                /* Slow path. This is where we do the actual fading. */
+-                ma_uint64 iFrame;
+-                ma_uint32 iChannel;
+-
+-                /* For now we only support f32. Support for other formats might be added later. */
+-                if (pFader->config.format == ma_format_f32) {
+-                    const float* pFramesInF32  = (const float*)pFramesIn;
+-                    /* */ float* pFramesOutF32 = (      float*)pFramesOut;
+-
+-                    for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
+-                        float a = (ma_uint32)ma_min(pFader->cursorInFrames + iFrame, pFader->lengthInFrames) / (float)((ma_uint32)pFader->lengthInFrames);   /* Safe cast due to the frameCount clamp at the top of this function. */
+-                        float volume = ma_mix_f32_fast(pFader->volumeBeg, pFader->volumeEnd, a);
+-
+-                        for (iChannel = 0; iChannel < pFader->config.channels; iChannel += 1) {
+-                            pFramesOutF32[iFrame*pFader->config.channels + iChannel] = pFramesInF32[iFrame*pFader->config.channels + iChannel] * volume;
+-                        }
+-                    }
+-                } else {
+-                    return MA_NOT_IMPLEMENTED;
+-                }
+-            }
+-        }
+-    }
+-
+-    pFader->cursorInFrames += frameCount;
+-
+-    return MA_SUCCESS;
+-}
++MA_API ma_result ma_fader_process_pcm_frames(ma_fader* pFader, void* pFramesOut, const void* pFramesIn, ma_uint64 frameCount)
++{
++    size_t frameRangeSizeInBytes;
++    size_t offsetInBytes;
++    ma_result result;
++
++    if (pFader == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    if (frameCount == 0) {
++        return MA_SUCCESS;
++    }
++
++    if (pFramesOut == NULL || pFramesIn == NULL) {
++        return MA_INVALID_ARGS;
++    }
++
++    result = ma_get_pcm_frame_range_size(pFader->config.format, pFader->config.channels, frameCount, &frameRangeSizeInBytes);
++    if (result != MA_SUCCESS) {
++        return result;
++    }
++
++    /* If the cursor is still negative we need to just copy the absolute number of those frames, but no more than frameCount. */
++    if (pFader->cursorInFrames < 0) {
++        ma_uint64 absCursorInFrames = (ma_uint64)0 - pFader->cursorInFrames;
++        if (absCursorInFrames > frameCount) {
++            absCursorInFrames = frameCount;
++        }
++
++        result = ma_get_pcm_frame_range_size(pFader->config.format, pFader->config.channels, absCursorInFrames, &offsetInBytes);
++        if (result != MA_SUCCESS) {
++            return result;
++        }
++
++        ma_copy_pcm_frames(pFramesOut, pFramesIn, absCursorInFrames, pFader->config.format, pFader->config.channels);
++
++        pFader->cursorInFrames += absCursorInFrames;
++        frameCount -= absCursorInFrames;
++        pFramesOut  = ma_offset_ptr(pFramesOut, offsetInBytes);
++        pFramesIn   = ma_offset_ptr(pFramesIn,  offsetInBytes);
++    }
++
++    if (pFader->cursorInFrames >= 0) {
++        /*
++        For now we need to clamp frameCount so that the cursor never overflows 32-bits. This is required for
++        the conversion to a float which we use for the linear interpolation. This might be changed later.
++        */
++        if (frameCount + pFader->cursorInFrames > UINT_MAX) {
++            frameCount = UINT_MAX - pFader->cursorInFrames;
++        }
++
++        /* Optimized path if volumeBeg and volumeEnd are equal. */
++        if (pFader->volumeBeg == pFader->volumeEnd) {
++            if (pFader->volumeBeg == 1) {
++                /* Straight copy. */
++                ma_copy_pcm_frames(pFramesOut, pFramesIn, frameCount, pFader->config.format, pFader->config.channels);
++            } else {
++                /* Copy with volume. */
++                ma_copy_and_apply_volume_and_clip_pcm_frames(pFramesOut, pFramesIn, frameCount, pFader->config.format, pFader->config.channels, pFader->volumeBeg);
++            }
++        } else {
++            /* Slower path. Volumes are different, so may need to do an interpolation. */
++            if ((ma_uint64)pFader->cursorInFrames >= pFader->lengthInFrames) {
++                /* Fast path. We've gone past the end of the fade period so just apply the end volume to all samples. */
++                ma_copy_and_apply_volume_and_clip_pcm_frames(pFramesOut, pFramesIn, frameCount, pFader->config.format, pFader->config.channels, pFader->volumeEnd);
++            } else {
++                /* Slow path. This is where we do the actual fading. */
++                ma_uint64 iFrame;
++                ma_uint32 iChannel;
++
++                /* For now we only support f32. Support for other formats might be added later. */
++                if (pFader->config.format == ma_format_f32) {
++                    const float* pFramesInF32  = (const float*)pFramesIn;
++                    /* */ float* pFramesOutF32 = (      float*)pFramesOut;
++
++                    for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
++                        float a = (ma_uint32)ma_min(pFader->cursorInFrames + iFrame, pFader->lengthInFrames) / (float)((ma_uint32)pFader->lengthInFrames);   /* Safe cast due to the frameCount clamp at the top of this function. */
++                        float volume = ma_mix_f32_fast(pFader->volumeBeg, pFader->volumeEnd, a);
++
++                        for (iChannel = 0; iChannel < pFader->config.channels; iChannel += 1) {
++                            pFramesOutF32[iFrame*pFader->config.channels + iChannel] = pFramesInF32[iFrame*pFader->config.channels + iChannel] * volume;
++                        }
++                    }
++                } else {
++                    return MA_NOT_IMPLEMENTED;
++                }
++            }
++        }
++    }
++
++    pFader->cursorInFrames += frameCount;
++
++    return MA_SUCCESS;
++}
