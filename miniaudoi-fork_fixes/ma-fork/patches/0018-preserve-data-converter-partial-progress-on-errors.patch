@@ -1,0 +1,182 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -57340,9 +57340,6 @@
+                 result = ma_resampler_process_pcm_frames(&pConverter->resampler, pTempBufferIn, &frameCountInThisIteration, pFramesOutThisIteration, &frameCountOutThisIteration);
+             }
+ 
+-            if (result != MA_SUCCESS) {
+-                break;
+-            }
+         } else {
+             /* No pre-format required. Just read straight from the input buffer. */
+             MA_ASSERT(pConverter->hasPostFormatConversion == MA_TRUE);
+@@ -57354,9 +57351,6 @@
+             }
+ 
+             result = ma_resampler_process_pcm_frames(&pConverter->resampler, pFramesInThisIteration, &frameCountInThisIteration, pTempBufferOut, &frameCountOutThisIteration);
+-            if (result != MA_SUCCESS) {
+-                break;
+-            }
+         }
+ 
+         /* If we are doing a post format conversion we need to do that now. */
+@@ -57372,6 +57366,10 @@
+         MA_ASSERT(framesProcessedIn  <= frameCountIn);
+         MA_ASSERT(framesProcessedOut <= frameCountOut);
+ 
++        if (result != MA_SUCCESS) {
++            break;  /* Report valid progress made before the resampler error. */
++        }
++
+         if (frameCountOutThisIteration == 0) {
+             break;  /* Consumed all of our input data. */
+         }
+@@ -57406,6 +57406,7 @@
+     ma_uint64 frameCountIn;
+     ma_uint64 frameCountOut;
+     ma_uint64 frameCount;
++    ma_uint64 framesProcessed;
+     ma_uint64 tempBufferInCap = 0;
+     ma_uint64 tempBufferOutCap = 0;
+ 
+@@ -57422,6 +57423,7 @@
+     }
+ 
+     frameCount = ma_min(frameCountIn, frameCountOut);
++    framesProcessed = 0;
+ 
+     /* Channel conversion has no temporal state; with no common frames no buffer work is needed. */
+     if (frameCount == 0) {
+@@ -57461,12 +57463,11 @@
+     if (pConverter->hasPreFormatConversion == MA_FALSE && pConverter->hasPostFormatConversion == MA_FALSE) {
+         /* No format conversion required. */
+         result = ma_channel_converter_process_pcm_frames(&pConverter->channelConverter, pFramesOut, pFramesIn, frameCount);
++        if (result == MA_SUCCESS) {
++            framesProcessed = frameCount;
+-        if (result != MA_SUCCESS) {
+-            return result;
+         }
+     } else {
+         /* Format conversion required. */
+-        ma_uint64 framesProcessed = 0;
+ 
+         while (framesProcessed < frameCount) {
+             ma_uint8 pTempBufferOut[MA_DATA_CONVERTER_STACK_BUFFER_SIZE];
+@@ -57551,12 +57552,12 @@
+     }
+ 
+     if (pFrameCountIn != NULL) {
++        *pFrameCountIn = framesProcessed;
+-        *pFrameCountIn = frameCount;
+     }
+     if (pFrameCountOut != NULL) {
++        *pFrameCountOut = framesProcessed;
+-        *pFrameCountOut = frameCount;
+     }
+ 
++    return result;
+-    return MA_SUCCESS;
+ }
+ 
+@@ -57563,6 +57563,7 @@
+ static ma_result ma_data_converter_process_pcm_frames__resample_first(ma_data_converter* pConverter, const void* pFramesIn, ma_uint64* pFrameCountIn, void* pFramesOut, ma_uint64* pFrameCountOut)
+ {
+     ma_result result;
++    ma_result resamplerResult;
+     ma_uint64 frameCountIn;
+     ma_uint64 frameCountOut;
+     ma_uint64 framesProcessedIn;
+@@ -57684,10 +57685,8 @@
+             pResampleBufferIn = pRunningFramesIn;
+         }
+ 
++        resamplerResult = ma_resampler_process_pcm_frames(&pConverter->resampler, pResampleBufferIn, &frameCountInThisIteration, pTempBufferMid, &frameCountOutThisIteration);
++        result = resamplerResult;
+-        result = ma_resampler_process_pcm_frames(&pConverter->resampler, pResampleBufferIn, &frameCountInThisIteration, pTempBufferMid, &frameCountOutThisIteration);
+-        if (result != MA_SUCCESS) {
+-            return result;
+-        }
+ 
+ 
+         /*
+@@ -57701,10 +57700,20 @@
+                 pChannelsBufferOut = pRunningFramesOut;
+             }
+ 
++            {
++                ma_result channelResult = ma_channel_converter_process_pcm_frames(&pConverter->channelConverter, pChannelsBufferOut, pTempBufferMid, frameCountOutThisIteration);
++                if (channelResult != MA_SUCCESS) {
++                    framesProcessedIn += frameCountInThisIteration;
++                    if (pFrameCountIn != NULL) {
++                        *pFrameCountIn = framesProcessedIn;
++                    }
++                    if (pFrameCountOut != NULL) {
++                        *pFrameCountOut = framesProcessedOut;
++                    }
++                    return channelResult;
++                }
+-            result = ma_channel_converter_process_pcm_frames(&pConverter->channelConverter, pChannelsBufferOut, pTempBufferMid, frameCountOutThisIteration);
+-            if (result != MA_SUCCESS) {
+-                return result;
+             }
++            result = resamplerResult;
+ 
+             /* Finally we do post format conversion. */
+             if (pConverter->hasPostFormatConversion) {
+@@ -57719,6 +57728,16 @@
+         MA_ASSERT(framesProcessedIn  <= frameCountIn);
+         MA_ASSERT(framesProcessedOut <= frameCountOut);
+ 
++        if (result != MA_SUCCESS) {
++            if (pFrameCountIn != NULL) {
++                *pFrameCountIn = framesProcessedIn;
++            }
++            if (pFrameCountOut != NULL) {
++                *pFrameCountOut = framesProcessedOut;
++            }
++            return result;
++        }
++
+         if (frameCountOutThisIteration == 0) {
+             break;  /* Consumed all of our input data. */
+         }
+@@ -57876,6 +57876,12 @@
+         /* Channel conversion. */
+         result = ma_channel_converter_process_pcm_frames(&pConverter->channelConverter, pTempBufferMid, pChannelsBufferIn, frameCountInThisIteration);
+         if (result != MA_SUCCESS) {
++            if (pFrameCountIn != NULL) {
++                *pFrameCountIn = framesProcessedIn;
++            }
++            if (pFrameCountOut != NULL) {
++                *pFrameCountOut = framesProcessedOut;
++            }
+             return result;
+         }
+ 
+@@ -57888,9 +57894,6 @@
+         }
+ 
+         result = ma_resampler_process_pcm_frames(&pConverter->resampler, pTempBufferMid, &frameCountInThisIteration, pResampleBufferOut, &frameCountOutThisIteration);
+-        if (result != MA_SUCCESS) {
+-            return result;
+-        }
+ 
+ 
+         /* Post format conversion. */
+@@ -57907,6 +57910,16 @@
+         MA_ASSERT(framesProcessedIn  <= frameCountIn);
+         MA_ASSERT(framesProcessedOut <= frameCountOut);
+ 
++        if (result != MA_SUCCESS) {
++            if (pFrameCountIn != NULL) {
++                *pFrameCountIn = framesProcessedIn;
++            }
++            if (pFrameCountOut != NULL) {
++                *pFrameCountOut = framesProcessedOut;
++            }
++            return result;
++        }
++
+         if (frameCountOutThisIteration == 0) {
+             break;  /* Consumed all of our input data. */
+         }
