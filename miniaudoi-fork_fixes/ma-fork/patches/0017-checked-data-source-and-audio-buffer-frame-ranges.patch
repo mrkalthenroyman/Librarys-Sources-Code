@@ -550,7 +550,7 @@
 +    ma_uint64 framesAvailable;
 +    ma_uint64 frameCount = 0;
 +    size_t cursorOffsetInBytes;
-+    size_t mappedRangeSizeInBytes;
++    size_t sourceEndOffsetInBytes;
 +
 +    if (ppFramesOut != NULL) {
 +        *ppFramesOut = NULL;    /* Safety. */
@@ -574,11 +574,12 @@
 +        frameCount = framesAvailable;
 +    }
 +
-+    if (frameCount > 0) {
-+        result = ma_get_pcm_frame_range_size(pAudioBufferRef->format, pAudioBufferRef->channels, frameCount, &mappedRangeSizeInBytes);
-+        if (result != MA_SUCCESS) {
-+            return result;
-+        }
++    if (frameCount > ((ma_uint64)-1) - pAudioBufferRef->cursor) {
++        return MA_TOO_BIG;
++    }
++    result = ma_get_pcm_frame_range_size(pAudioBufferRef->format, pAudioBufferRef->channels, pAudioBufferRef->cursor + frameCount, &sourceEndOffsetInBytes);
++    if (result != MA_SUCCESS) {
++        return result;
 +    }
 +    result = ma_get_pcm_frame_range_size(pAudioBufferRef->format, pAudioBufferRef->channels, pAudioBufferRef->cursor, &cursorOffsetInBytes);
 +    if (result != MA_SUCCESS) {
