@@ -1,0 +1,213 @@
+# REPAIR-004 — Full-header ma_get_bytes_per_frame() consumer inventory
+
+**Audit date:** 2026-12-29  
+**Repository:** mrkalthenroyman/Librarys-Sources-Code  
+**Review branch:** review/ma-fork-fixed-v17-reconciliation  
+**Immutable source:** ma-fork/upstream/miniaudio.h  
+**Upstream version:** miniaudio 0.11.26  
+**Upstream header blob:** b8f61372d97c88b54b97227a5d1d60902726b8e4  
+**Header size:** 4161918 bytes; 1 physical lines.
+
+## 1. Scope and count
+
+A source-level inventory of the pinned complete header found **132 textual occurrences** of ma_get_bytes_per_frame(: one function definition and **131 call sites**. The definition is at upstream line 6,171. The call-site count excludes that definition.
+
+This document is an inventory and initial risk classification. It does **not** claim that every call site has already received a complete semantic/overflow audit, and it does not authorize changing the helper's return type until each consumer's destination type and native API contract has been handled.
+
+## 2. Consumer groups
+### 1. Device core: callbacks, caches and common setup
+
+**Call sites:** 20  
+**Upstream line range:** 20,447–21,393; 42,834; 44,071–44,097
+
+Common callback loops, client/device-format conversion, temporary buffers, frame offsets and intermediary-cache sizing. These require separate capture/playback input/output capacity checks.
+
+| Function | Count | Upstream lines |
+|---|---:|---|
+| ma_device__handle_data_callback() | 2 | 20447, 20448 |
+| ma_device__read_frames_from_client() | 3 | 20534, 20552, 20584 |
+| ma_device__send_frames_to_client() | 2 | 20606, 20628 |
+| ma_device__handle_duplex_callback_capture() | 2 | 20656, 20687 |
+| ma_device__handle_duplex_callback_playback() | 2 | 20731, 20751 |
+| ma_device_audio_thread__default_read_write() | 5 | 20830, 20838, 20874, 20875, 20878 |
+| ma_device_read__null() | 1 | 21393 |
+| ma_device__post_init_setup() | 1 | 42834 |
+| ma_device_init() | 2 | 44071, 44097 |
+
+### 2. Windows: DirectSound, WinMM and period-size helper
+
+**Call sites:** 13  
+**Upstream line range:** 26,302–28,051; 27,231
+
+Native buffer lengths and heap offsets feed Windows APIs with fixed-width byte-size fields. Validate before narrowing and before multiplying period size × count × bytes per frame.
+
+| Function | Count | Upstream lines |
+|---|---:|---|
+| ma_device_init__dsound() | 3 | 26302, 26303, 26470 |
+| ma_device_data_loop__dsound() | 4 | 26491, 26492, 26583, 26585 |
+| ma_get_period_size_in_bytes() | 1 | 27231 |
+| ma_device_init__winmm() | 3 | 27744, 27747, 27795 |
+| ma_device_write__winmm() | 1 | 27962 |
+| ma_device_read__winmm() | 1 | 28051 |
+
+### 3. PulseAudio and JACK
+
+**Call sites:** 8  
+**Upstream line range:** 31,809–33,372
+
+PulseAudio buffer attributes use a 32-bit byte-length field; JACK allocates intermediary memory. These need different policies rather than one shared cast.
+
+| Function | Count | Upstream lines |
+|---|---:|---|
+| ma_device__pa_buffer_attr_new() | 1 | 31809 |
+| ma_device_on_read__pulse() | 1 | 31856 |
+| ma_device_write_to_stream__pulse() | 1 | 31906 |
+| ma_device_on_write__pulse() | 1 | 31975 |
+| ma_device_init__pulse() | 2 | 32286, 32451 |
+| ma_device_init__jack() | 2 | 33320, 33372 |
+
+### 4. CoreAudio
+
+**Call sites:** 5  
+**Upstream line range:** 35,169–35,405
+
+AudioBufferList allocation and per-buffer byte-size/frame-count fields are separate constraints; CoreAudio byte-size fields must be checked before assignment.
+
+| Function | Count | Upstream lines |
+|---|---:|---|
+| ma_allocate_AudioBufferList__coreaudio() | 1 | 35169 |
+| ma_on_output__coreaudio() | 2 | 35242, 35277 |
+| ma_on_input__coreaudio() | 2 | 35377, 35405 |
+
+### 5. Unix backends: sndio, audio(4), OSS
+
+**Call sites:** 16  
+**Upstream line range:** 37,588–39,156
+
+sndio read/write byte counts, audio(4) block sizes and signed syscall results, and OSS period rounding/byte counts have distinct signedness and range limits.
+
+| Function | Count | Upstream lines |
+|---|---:|---|
+| ma_device_write__sndio() | 1 | 37588 |
+| ma_device_read__sndio() | 1 | 37609 |
+| ma_device_init_fd__audio4() | 4 | 38292, 38314, 38345, 38370 |
+| ma_device_write__audio4() | 2 | 38523, 38530 |
+| ma_device_read__audio4() | 2 | 38544, 38551 |
+| ma_device_init_fd__oss() | 2 | 38995, 39027 |
+| ma_device_write__oss() | 2 | 39121, 39128 |
+| ma_device_read__oss() | 2 | 39149, 39156 |
+
+### 6. Android OpenSL ES
+
+**Call sites:** 7  
+**Upstream line range:** 40,877–41,376
+
+SLuint32 per-buffer sizes coexist with size_t aggregate allocation and runtime queue offsets. All must be checked before native state is changed.
+
+| Function | Count | Upstream lines |
+|---|---:|---|
+| ma_buffer_queue_callback_capture__opensl_android() | 1 | 40877 |
+| ma_buffer_queue_callback_playback__opensl_android() | 1 | 40911 |
+| ma_device_init__opensl() | 2 | 41192, 41315 |
+| ma_device_start__opensl() | 3 | 41351, 41371, 41376 |
+
+### 7. Generic PCM, DSP and conversion
+
+**Call sites:** 37  
+**Upstream line range:** 44,789–57,000
+
+This includes public frame-copy/pointer helpers, LPF/HPF/BPF, Delay, Fader, Panner, Channel Converter and all Data Converter execution paths. Entry points must validate caller ranges before nested loops, copies and pointer offsets.
+
+| Function | Count | Upstream lines |
+|---|---:|---|
+| ma_copy_pcm_frames() | 1 | 44789 |
+| ma_silence_pcm_frames() | 1 | 44801 |
+| ma_offset_pcm_frames_ptr() | 1 | 44807 |
+| ma_offset_pcm_frames_const_ptr() | 1 | 44812 |
+| ma_lpf_process_pcm_frame_f32() | 1 | 48459 |
+| ma_lpf_process_pcm_frame_s16() | 1 | 48477 |
+| ma_hpf_process_pcm_frames() | 2 | 49329, 49347 |
+| ma_bpf_process_pcm_frames() | 2 | 49823, 49837 |
+| ma_delay_init() | 1 | 50600 |
+| ma_fader_process_pcm_frames() | 2 | 51541, 51542 |
+| ma_channel_converter_process_pcm_frames__passthrough() | 1 | 55734 |
+| ma_channel_converter_process_pcm_frames__weights() | 1 | 55954 |
+| ma_channel_converter_process_pcm_frames() | 1 | 56058 |
+| ma_data_converter_process_pcm_frames__passthrough() | 2 | 56483, 56485 |
+| ma_data_converter_process_pcm_frames__format_only() | 1 | 56523 |
+| ma_data_converter_process_pcm_frames__resample_with_format_conversion() | 4 | 56563, 56570, 56576, 56584 |
+| ma_data_converter_process_pcm_frames__channels_only() | 4 | 56710, 56716, 56722, 56730 |
+| ma_data_converter_process_pcm_frames__resample_first() | 5 | 56828, 56829, 56830, 56841, 56844 |
+| ma_data_converter_process_pcm_frames__channels_first() | 5 | 56984, 56985, 56986, 56997, 57000 |
+
+### 8. Ring buffer, data source and audio buffers
+
+**Call sites:** 10  
+**Upstream line range:** 58,847–60,807
+
+Ring-buffer byte storage has private 32-bit offset constraints; data-source discard/offset paths and AudioBuffer/AudioBufferRef/page allocations use frame-count × bytes-per-frame arithmetic.
+
+| Function | Count | Upstream lines |
+|---|---:|---|
+| ma_pcm_rb_get_bpf() | 1 | 58847 |
+| ma_pcm_rb_init_ex() | 1 | 58861 |
+| ma_data_source_read_pcm_frames_from_backend() | 1 | 59433 |
+| ma_data_source_read_pcm_frames() | 1 | 59663 |
+| ma_audio_buffer_ref_read_pcm_frames() | 2 | 60317, 60317 |
+| ma_audio_buffer_ref_map() | 1 | 60375 |
+| ma_audio_buffer_init_ex() | 1 | 60517 |
+| ma_audio_buffer_alloc_and_init() | 1 | 60590 |
+| ma_paged_audio_buffer_data_allocate_page() | 1 | 60807 |
+
+### 9. Decoder, Resource Manager and Engine
+
+**Call sites:** 15  
+**Upstream line range:** 63,212–78,740
+
+Decoder stack-buffer capacities and pointer advances, full decode allocation, Resource Manager decoded pages/streams, node cache heap layout and Sound processing-cache allocation need checked byte ranges.
+
+| Function | Count | Upstream lines |
+|---|---:|---|
+| ma_decoder__init_data_converter() | 2 | 63212, 63215 |
+| ma_decoder_read_pcm_frames() | 3 | 67666, 67688, 67734 |
+| ma_decoder__full_decode_and_uninit() | 1 | 67922 |
+| ma_resource_manager_data_buffer_node_init_supply_decoded() | 1 | 70719 |
+| ma_resource_manager_data_buffer_node_decode_next_page() | 1 | 70802 |
+| ma_resource_manager_data_stream_get_page_data_pointer() | 1 | 72309 |
+| ma_job_process__resource_manager__load_data_stream() | 1 | 73503 |
+| ma_node_get_heap_layout() | 2 | 74801, 74805 |
+| ma_engine_node_process_pcm_frames__sound() | 2 | 77199, 77225 |
+| ma_sound_init_from_data_source_internal() | 1 | 78740 |
+
+## 3. Reconciliation with patches 0009–0012
+
+| Existing patch | Call-site coverage confirmed | Remaining boundary |
+|---|---|---|
+| 0009 — checked PCM ring-buffer frame-to-byte conversion | Adds checked conversion for acquire/commit/seek read/write and checks the generic ring buffer's 32-bit byte-size/stride limits. | ma_pcm_rb_get_bpf() remains ma_uint32 intentionally because the generic ring-buffer representation has 32-bit byte offsets; ma_pcm_rb_init_ex() must reject an unrepresentable BPF before narrowing. |
+| 0010 — widened PCM BPF and Delay arithmetic | Calculates PCM ring-buffer BPF in ma_uint64 before validating/narrowing; checks Delay allocation multiplication against ma_uint64 and MA_SIZE_MAX; checks Delay process range and uses size_t for its channel/sample index. | Does not cover the other 129 occurrences outside those ring-buffer/Delay paths. |
+| 0011 — checked common PCM frame ranges | Adds ma_get_pcm_frame_range_size() and routes ma_copy_pcm_frames(), ma_silence_pcm_frames(), and mutable/const PCM frame-offset helpers through it. | Does not automatically protect filters, Fader/Panner, converters, device paths, AudioBuffer/Decoder/Resource Manager or engine caches. |
+| 0012 — checked DSP heap-layout arithmetic | Covers selected DSP and conversion heap layouts, but not all processing-time frame ranges. | ma_node_get_heap_layout() has its own input/output cache-size accumulation and alignment path; it is not included in patch 0012's documented covered-function list and needs a separate check. |
+
+No global return-type change has been made: ma_get_bytes_per_frame() still returns ma_uint32 in immutable upstream. Several call sites assign it to narrow locals or pass the result to native structures. Widening the helper without simultaneously fixing those consumers could merely move truncation to a later assignment or create unsafe implicit narrowing.
+
+## 4. Specific issues to carry forward
+
+1. **DSP and converters:** LPF1/HPF1 and biquad-backed filters advance typed pointers by channel count; LPF/HPF/BPF copy one frame at a time; Fader calculates byte offsets; Channel Converter has direct copy/zero paths; Data Converter has six execution-path helpers that calculate internal buffer capacities and offsets. Add range checks at the public/lowest common entry points, including both input and output ranges, before nested loops or pointer arithmetic.
+2. **Decoder and buffer allocation:** Decoder conversion caches divide a fixed stack-buffer size by BPF and multiply cache capacity by BPF. AudioBuffer, AudioBufferRef, paged buffers and Resource Manager data streams use BPF in offsets and allocation sizes. Guard zero BPF, multiplication overflow, MA_SIZE_MAX, and cursor additions.
+3. **Device core:** Common callback/caching paths hold BPF in ma_uint32 locals and use the values for divisions, copies and pointer advances. These need a distinct input/output audit; the callback's partial-progress contract must be preserved.
+4. **Native backends:** each native field has its own width/signedness. Do not use one global saturation policy: reject invalid device configurations where the backend cannot represent a valid request; use a documented backend sentinel only where the API defines one; check signed syscall results before converting to frame counts.
+5. **Node/Sound cache layout:** ma_node_get_heap_layout() sums per-bus cache sizes into size_t and aligns the total; ma_sound_init_from_data_source_internal() allocates a processing cache using a capacity × BPF expression. These are adjacent heap-size consumers and should be reviewed along with the frame-range work.
+
+## 5. Recommended transfer order
+
+1. Public DSP and converter processing paths (filters, Fader/Panner, Channel Converter and Data Converter).
+2. Data Source, AudioBuffer, Decoder and Resource Manager ranges/cursor/cache sizes.
+3. Common Device callback and intermediary-cache paths, preserving partial progress and silence behavior.
+4. Native backends one family at a time: Windows; PulseAudio/JACK; CoreAudio; sndio/audio(4)/OSS; OpenSL ES.
+5. Revisit the ma_get_bytes_per_frame() return type only after every call site's arithmetic width, local destination type, pointer offset and native field constraint has an explicit disposition.
+
+## 6. Validation boundary
+
+This inventory was generated from the immutable upstream header blob above, not a modified generated header. The numbered patches do not change the existing set of these 131 original calls; the new range helper is a separate helper. This is static source inventory only: no compilation, runtime test, sanitizer run, native SDK build or 32-bit runtime test is claimed.
+
+**Inventory consistency:** 131 call sites across 9 consumer groups; 74 enclosing functions were identified.
