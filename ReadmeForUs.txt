@@ -16171,3 +16171,22 @@ This validation supersedes the earlier note that patch 0023 was still pending:
 the node-free queue-saturation case is now resolved by the tested patch.
 Do not generalize this result to the still-open buffer/stream cleanup and
 out-of-order re-post failure paths.
+
+
+CI TRANSITION NOTE FOR PATCH 0023
+
+An intermediate push containing patch 0023 but still using the old
+"REPRODUCED" baseline assertion triggered run 52859152076 and failed only at
+the lifecycle assertion. Its actual marker was:
+QUEUE_NODE_FREE_NOT_REPRODUCED loadJob=-22 empty=-32 alloc=4 free=4
+
+This was the expected signal that the leak had disappeared while the test
+still required the old one-allocation leak. The test was then inverted to
+require RESOLVED and balanced counts. Run 52859173641 completed successfully
+with:
+QUEUE_NODE_FREE_SATURATION=RESOLVED loadJob=-22 empty=-32 alloc=4 free=4
+RESOURCE_MANAGER_DECODER_LIFECYCLE=PASS
+
+Therefore the intermediate failure was an assertion/implementation transition
+between the patch-only commit and the regression-update commit, not a failure
+of patch replay, compilation, or the final corrected test.
