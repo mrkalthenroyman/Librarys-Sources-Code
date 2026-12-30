@@ -424,12 +424,14 @@ static int test_decoded_buffer_allocation_failure_cleans_decoder(void)
     test_context context;
     ma_result result;
     ma_uint32 allocationsBefore;
+    ma_uint32 successfulAllocationsBefore;
     ma_uint32 freesBefore;
 
     result = test_context_init(&context, MA_SUCCESS, 64, 0);
     if (result != MA_SUCCESS) return 1;
 
     allocationsBefore = context.allocator.allocationCalls;
+    successfulAllocationsBefore = context.allocator.successfulAllocations;
     freesBefore = context.allocator.freeCalls;
     context.allocator.failAtCall = allocationsBefore + 3; /* Node, decoder, then decoded PCM allocation. */
 
@@ -446,7 +448,7 @@ static int test_decoded_buffer_allocation_failure_cleans_decoder(void)
         context.vfs.openCalls != 1 ||
         context.vfs.closeCalls != 1 ||
         context.resourceManager.pRootDataBufferNode != NULL ||
-        context.allocator.successfulAllocations - freesBefore != 0 ||
+        context.allocator.successfulAllocations - successfulAllocationsBefore != 2 ||
         context.allocator.freeCalls - freesBefore != 2) {
         test_context_uninit(&context);
         return 2;
