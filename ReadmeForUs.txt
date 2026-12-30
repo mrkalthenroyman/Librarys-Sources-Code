@@ -15557,3 +15557,30 @@ Branch and merge discipline:
 ======================================================================
 END OF PATCH 0021 CORRECTION APPLIED
 ======================================================================
+
+
+======================================================================
+CI BUILD-RECIPE FIX — 2026-12-30
+======================================================================
+
+The first review-branch workflow run (run 52751172061, commit
+dd0856a6166744bd79df0c379661eb57d76ebfae) failed before patch replay:
+Git records tools/apply-patches.sh as mode 100644, while the Makefile's
+header recipe attempted to execute it directly. The runner reported:
+  make: tools/apply-patches.sh: Permission denied
+
+Correction committed in the Makefile:
+  header:   ; sh tools/apply-patches.sh
+
+This preserves the script's non-executable file mode and invokes it using
+the POSIX shell. The follow-up workflow run 52751291214 uses the corrected
+Makefile (commit 55c88b248c4105ca5a3dc48280be2e301c4e18a5). The first run is
+an infrastructure/recipe failure and did not reach patch replay or test
+execution. Do not interpret it as a regression failure in the C changes.
+
+Follow-up run result is still pending at the time of this note. Record its
+actual patch-replay, paged-cursor regression, and warning-check outcomes
+separately when completed.
+======================================================================
+END OF CI BUILD-RECIPE FIX
+======================================================================
