@@ -178,7 +178,7 @@
 +        ma_copy_pcm_frames(pFramesOutThisIteration, pFramesInThisIteration, framesToReadThisIteration, format, channels);
 +        totalFramesRead += framesToReadThisIteration;
 +        pPagedAudioBuffer->absoluteCursor += framesToReadThisIteration;
-+        pPagedAudioBuffer->relativeCursor += (ma_uint32)framesToReadThisIteration;
++        pPagedAudioBuffer->relativeCursor += framesToReadThisIteration;
 +
 +        if (pPagedAudioBuffer->relativeCursor == pCurrent->sizeInFrames) {
 +            ma_paged_audio_buffer_page* pNext = (ma_paged_audio_buffer_page*)ma_atomic_load_ptr(&pCurrent->pNext);
@@ -249,7 +249,7 @@
 +    ma_paged_audio_buffer_page* pPage;
 +    ma_paged_audio_buffer_page* pFoundPage = NULL;
 +    ma_uint64 runningCursor = 0;
-+    ma_uint32 foundRelativeCursor = 0;
++    ma_uint64 foundRelativeCursor = 0;
 +    ma_paged_audio_buffer_page* pHead;
 +    ma_paged_audio_buffer_page* pTail;
 +
@@ -283,7 +283,7 @@
 +        if (frameIndex >= pageRangeBeg &&
 +            (frameIndex < pageRangeEnd || (frameIndex == pageRangeEnd && pPage == pTail))) {
 +            pFoundPage = pPage;
-+            foundRelativeCursor = (ma_uint32)(frameIndex - pageRangeBeg);
++            foundRelativeCursor = frameIndex - pageRangeBeg;
 +            break;
 +        }
 +        runningCursor = pageRangeEnd;
