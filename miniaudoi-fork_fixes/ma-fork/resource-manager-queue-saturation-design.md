@@ -108,3 +108,55 @@ The test currently expects the defect to be reproduced so the CI remains green
 while preserving proof of the baseline. After a verified fix is implemented,
 change the expected condition to require the cleanup to be resolved and
 counters to balance. Keep this test in the lifecycle target.
+
+
+## Patch 0023 — deferred node cleanup after queue saturation
+
+Patch 0023 implements the narrow first repair: the last-reference
+`FREE_DATA_BUFFER_NODE` path when the Resource Manager job queue rejects the
+free job with `MA_OUT_OF_MEMORY`.
+
+The implementation deliberately does not dequeue or execute unrelated queue
+items, does not grow the queue, and does not change public structure layouts or
+the public API. It preserves the existing per-node execution order:
+
+1. Under the BST lock, reserve the final free order first, then mark the node
+   `MA_UNAVAILABLE`. This closes admission to later page jobs before the
+   unqueued free order is considered for rollback.
+2. If posting `FREE_DATA_BUFFER_NODE` fails with `MA_OUT_OF_MEMORY`, reacquire
+   the BST lock and compare-exchange the execution counter from
+   `job.order + 1` back to `job.order`. The node has already been made
+   unavailable under the same lock, so no later node job can reserve another
+   order.
+3. The load-node and page-node handlers retire their execution pointer through
+   a shared completion helper. The helper serializes completion with rollback
+   under the BST lock and frees the detached zero-reference node once the
+   execution pointer catches the counter.
+4. The final free is claimed with an atomic transition from
+   `MA_UNAVAILABLE` to `MA_CANCELLED`, preventing a second helper from
+   claiming the same node. The synchronous already-loaded path also serializes
+   its final execution-counter check and free with the BST lock.
+5. The `WAIT_INIT` load-node path already owns the BST lock while executing
+   inline, so the completion helper accepts an explicit lock-held flag and
+   does not recursively acquire the mutex.
+
+The regression was changed from a baseline reproducer into a required
+resolution test. It still proves the queue is empty after the earlier load
+job retires, but now requires symmetric allocation/free accounting:
+`QUEUE_NODE_FREE_SATURATION=RESOLVED loadJob=-22 empty=-32 alloc=4 free=4`.
+The full lifecycle test reports `RESOURCE_MANAGER_DECODER_LIFECYCLE=PASS`.
+
+GitHub Actions run
+[52859173641](https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52859173641)
+completed successfully. It verified the immutable upstream checksum, replayed
+patches 0001–0023 in order, passed the paged-buffer cursor and decoded-page
+progress tests, passed the lifecycle test with the resolved marker above, and
+passed the GCC warning build (GNU89, C11, and C++17 checks).
+
+Scope boundary: Patch 0023 fixes only queue-saturation cleanup of
+`FREE_DATA_BUFFER_NODE`. The separately identified
+`FREE_DATA_BUFFER` and `FREE_DATA_STREAM` post-failure paths, as well as
+out-of-order handlers whose re-post can fail, remain open for separate
+analysis and regression coverage. The deterministic regression validates the
+one-slot manual-pump scenario; broader multi-worker stress coverage remains a
+separate validation item.

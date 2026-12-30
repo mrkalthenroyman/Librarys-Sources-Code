@@ -16117,3 +16117,57 @@ remain green while preserving a deterministic proof of the baseline. After a
 real fix is implemented, invert the assertion to require the bug to be
 RESOLVED, the free operation to complete, and all allocation/free counts to
 balance. Do not mark patch 0023 complete yet.
+
+
+RESOURCE MANAGER NODE FREE QUEUE-SATURATION FIX — PATCH 0023 — 2026-12-31
+
+Patch:
+miniaudoi-fork_fixes/ma-fork/patches/0023-resource-manager-node-free-queue-saturation.patch
+
+Regression:
+miniaudoi-fork_fixes/ma-fork/tests/resource_manager_decoder_lifecycle.c
+The former baseline test was converted to:
+test_queue_full_node_free_is_deferred()
+
+Implementation notes:
+- Scope is deliberately limited to FREE_DATA_BUFFER_NODE when queue posting
+  fails with MA_OUT_OF_MEMORY. FREE_DATA_BUFFER, FREE_DATA_STREAM, and failed
+  out-of-order re-posts remain separate work.
+- No queue pop/helping loop, queue growth, public API addition, or public
+  structure-layout change was introduced.
+- node_unacquire() reserves the final execution order and then marks the node
+  MA_UNAVAILABLE while holding the BST lock.
+- If posting the free job fails due to queue saturation, a compare-exchange
+  rolls executionCounter back from job.order + 1 to job.order while the same
+  BST lock is held. The unavailable state prevents any later page job from
+  reserving an execution order.
+- The load-node and page-node handlers now retire their executionPointer via
+  a common completion helper. It serializes the pointer update and possible
+  final free under the BST lock.
+- When refCount is zero and executionPointer equals executionCounter, the
+  helper claims final cleanup by atomically changing MA_UNAVAILABLE to
+  MA_CANCELLED, then releases the node and its owned data exactly once.
+- The inline WAIT_INIT load-node path already holds the BST lock; the helper
+  therefore receives a lock-held argument so it does not recursively lock.
+- The already-loaded synchronous cleanup path also performs its final
+  execution-pointer/counter check and free while holding the BST lock.
+
+Validation:
+GitHub Actions run 52859173641:
+https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52859173641
+
+Observed output:
+QUEUE_NODE_FREE_SATURATION=RESOLVED loadJob=-22 empty=-32 alloc=4 free=4
+RESOURCE_MANAGER_DECODER_LIFECYCLE=PASS
+PAGED_AUDIO_BUFFER_CURSOR=PASS
+RESOURCE_MANAGER_DECODED_PAGE_PROGRESS=PASS
+
+CI also verified the immutable upstream checksum, replayed ordered patches
+0001 through 0023, and passed the GCC warning build. Local patch replay
+against the post-0022 header succeeded; C89 and C++17 checks emitted no
+warnings, and the C11 warning count matched the pre-patch baseline.
+
+This validation supersedes the earlier note that patch 0023 was still pending:
+the node-free queue-saturation case is now resolved by the tested patch.
+Do not generalize this result to the still-open buffer/stream cleanup and
+out-of-order re-post failure paths.

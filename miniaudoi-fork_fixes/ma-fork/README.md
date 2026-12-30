@@ -241,3 +241,30 @@ CI run [52851851113](https://github.com/mrkalthenroyman/Librarys-Sources-Code/ac
 buffer cursor and decoded-page tests, the lifecycle suite, and the GCC warning
 build all passed. Once the implementation is corrected, invert the reproducer
 so it requires a balanced allocation/free count and no missing free job.
+
+
+## Resource Manager node cleanup under queue saturation — Patch 0023
+
+Patch 0023 fixes the confirmed last-reference node leak when posting
+`FREE_DATA_BUFFER_NODE` fails because the Resource Manager job queue is full.
+Instead of trying to consume unrelated jobs or waiting on the queue's blocking
+pop API, it rolls back the unqueued free order under the BST lock and lets the
+last earlier node job retire the node. The completion and final-free paths are
+serialized with that lock, including the synchronous already-loaded path and
+the inline `WAIT_INIT` case.
+
+The regression now requires balanced allocation/free accounting and reports:
+
+`QUEUE_NODE_FREE_SATURATION=RESOLVED loadJob=-22 empty=-32 alloc=4 free=4`
+
+GitHub Actions run
+[52859173641](https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52859173641)
+passed immutable upstream verification, ordered patch replay 0001–0023,
+`PAGED_AUDIO_BUFFER_CURSOR=PASS`,
+`RESOURCE_MANAGER_DECODED_PAGE_PROGRESS=PASS`,
+`RESOURCE_MANAGER_DECODER_LIFECYCLE=PASS`, and the GCC warning build.
+
+The earlier "baseline reproducer" sections above describe the pre-0023
+behavior and are retained as historical evidence. Patch 0023 is intentionally
+limited to node freeing: queue-full handling for `FREE_DATA_BUFFER` and
+`FREE_DATA_STREAM`, plus failed re-posts of out-of-order jobs, remains open.
