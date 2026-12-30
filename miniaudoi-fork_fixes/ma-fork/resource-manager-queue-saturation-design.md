@@ -67,3 +67,44 @@ Use `MA_RESOURCE_MANAGER_FLAG_NON_BLOCKING`, zero worker threads and bounded man
 ## Explicit non-goals for patch 0023
 
 Do not silently claim that all Resource Manager queue-saturation paths are fixed. Stream init/seek/unmap admission failures and generic out-of-order re-post failures need a separate patch/test batch unless their repair is required by the final 0023 implementation. Do not add a blind `fetch_sub` to execution counters: that can create order reuse or free a node while an older job still references it.
+
+
+## Deterministic queue-full node-free reproducer — baseline confirmed
+
+Added `test_queue_full_reproduces_missing_node_free_job()` to
+`tests/resource_manager_decoder_lifecycle.c`. This is a pre-fix reproducer,
+not a claim that the queue-saturation defect has been repaired.
+
+Test setup and sequence:
+- Resource Manager flag: `MA_RESOURCE_MANAGER_FLAG_NON_BLOCKING`.
+- Worker count: 0; the test manually pumps the real Resource Manager queue.
+- Queue capacity: 2. One slot is occupied by the queue's dummy head at
+  initialization, leaving exactly one usable queued-job slot.
+- Data source flags: `DECODE | ASYNC | UNKNOWN_LENGTH`.
+- Node acquisition posts `LOAD_DATA_BUFFER_NODE` into the only usable slot.
+- Posting `LOAD_DATA_BUFFER` then fails with `MA_OUT_OF_MEMORY`.
+- Patch 0022's failure cleanup calls node unacquire. The node is detached from
+  the BST and marked unavailable, but posting `FREE_DATA_BUFFER_NODE` also
+  fails because the earlier load-node job still occupies the queue.
+- Pumping the queued load-node job returns `MA_UNAVAILABLE`; the next queue
+  read returns `MA_NO_DATA_AVAILABLE`. No free-node job is waiting behind it.
+- After Resource Manager teardown, the test allocator reports 4 successful
+  allocations and 3 frees: exactly one allocation remains orphaned.
+
+The first version of the regression had an invalid accounting baseline: it
+started measuring after Resource Manager initialization, then counted the
+queue's teardown free without counting the queue's earlier allocation. The
+test was corrected to use the allocator counters from zero, so initialization
+and teardown are measured symmetrically. No library code was changed.
+
+GitHub Actions run [52851851113](https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52851851113) passed:
+- `QUEUE_NODE_FREE_SATURATION=REPRODUCED loadJob=-22 empty=-32 alloc=4 free=3 leakedAllocations=1`
+- `RESOURCE_MANAGER_DECODER_LIFECYCLE=PASS`
+- Paged buffer cursor and decoded-page progress tests passed.
+- Ordered patch replay 0001–0022 passed.
+- GCC warning build passed.
+
+The test currently expects the defect to be reproduced so the CI remains green
+while preserving proof of the baseline. After a verified fix is implemented,
+change the expected condition to require the cleanup to be resolved and
+counters to balance. Keep this test in the lifecycle target.
