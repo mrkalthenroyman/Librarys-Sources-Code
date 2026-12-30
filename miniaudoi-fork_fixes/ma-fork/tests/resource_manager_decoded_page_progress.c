@@ -132,6 +132,24 @@ static const ma_data_source_vtable g_testSourceVTable = {
     0
 };
 
+static void* test_decoder_malloc(size_t size, void* pUserData)
+{
+    (void)pUserData;
+    return malloc(size);
+}
+
+static void* test_decoder_realloc(void* pMemory, size_t size, void* pUserData)
+{
+    (void)pUserData;
+    return realloc(pMemory, size);
+}
+
+static void test_decoder_free(void* pMemory, void* pUserData)
+{
+    (void)pUserData;
+    free(pMemory);
+}
+
 static ma_result test_context_init(test_context* pContext, ma_result readResult, ma_uint64 framesAvailable)
 {
     ma_data_source_config sourceConfig;
@@ -145,7 +163,10 @@ static ma_result test_context_init(test_context* pContext, ma_result readResult,
     pContext->resourceManager.config.allocationCallbacks.onFree = test_rm_free;
 
     result = ma_paged_audio_buffer_data_init(ma_format_f32, 1, &pContext->node.data.backend.decodedPaged.data);
-    if (result != MA_SUCCESS) return result;
+    if (result != MA_SUCCESS) {
+        printf("INIT paged data failed: %d\n", result);
+        return result;
+    }
     pContext->pageDataInitialized = MA_TRUE;
     pContext->node.data.backend.decodedPaged.sampleRate = 48000;
     ma_resource_manager_data_buffer_node_set_data_supply_type(
@@ -160,14 +181,23 @@ static ma_result test_context_init(test_context* pContext, ma_result readResult,
     sourceConfig = ma_data_source_config_init();
     sourceConfig.vtable = &g_testSourceVTable;
     result = ma_data_source_init(&sourceConfig, (ma_data_source*)&pContext->source);
-    if (result != MA_SUCCESS) return result;
+    if (result != MA_SUCCESS) {
+        printf("INIT data source failed: %d\n", result);
+        return result;
+    }
     pContext->sourceInitialized = MA_TRUE;
 
     MA_ZERO_OBJECT(&pContext->decoder);
     pContext->decoder.pBackend = (ma_data_source*)&pContext->source;
+    pContext->decoder.allocationCallbacks.onMalloc = test_decoder_malloc;
+    pContext->decoder.allocationCallbacks.onRealloc = test_decoder_realloc;
+    pContext->decoder.allocationCallbacks.onFree = test_decoder_free;
     decoderConfig = ma_decoder_config_init(ma_format_f32, 1, 48000);
     result = ma_decoder__init_data_converter(&pContext->decoder, &decoderConfig);
-    if (result != MA_SUCCESS) return result;
+    if (result != MA_SUCCESS) {
+        printf("INIT decoder converter failed: %d\n", result);
+        return result;
+    }
     pContext->decoderInitialized = MA_TRUE;
 
     return MA_SUCCESS;
