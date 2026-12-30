@@ -333,7 +333,7 @@ static ma_decoding_backend_vtable* g_testDecoderBackendVTables[] = {
     &g_testDecoderBackendVTable
 };
 
-static ma_result test_context_init(test_context* pContext, ma_result lengthResult, ma_uint64 lengthInFrames, ma_uint32 decodedChannels)
+static ma_result test_context_init(test_context* pContext, ma_uint32 resourceManagerFlags, ma_uint32 jobQueueCapacity, ma_result lengthResult, ma_uint64 lengthInFrames, ma_uint32 decodedChannels)
 {
     ma_resource_manager_config config;
     ma_result result;
@@ -358,8 +358,11 @@ static ma_result test_context_init(test_context* pContext, ma_result lengthResul
     pContext->vfs.callbacks.onInfo = test_vfs_info;
 
     config = ma_resource_manager_config_init();
-    config.flags = MA_RESOURCE_MANAGER_FLAG_NO_THREADING;
+    config.flags = resourceManagerFlags;
     config.jobThreadCount = 0;
+    if (jobQueueCapacity > 0) {
+        config.jobQueueCapacity = jobQueueCapacity;
+    }
     config.decodedChannels = decodedChannels;
     config.pVFS = (ma_vfs*)&pContext->vfs.callbacks;
     config.ppCustomDecodingBackendVTables = g_testDecoderBackendVTables;
@@ -401,7 +404,7 @@ static int test_length_query_failure_cleans_decoder_and_node(void)
     ma_uint32 allocationsBefore;
     ma_uint32 freesBefore;
 
-    result = test_context_init(&context, MA_IO_ERROR, 32, 0);
+    result = test_context_init(&context, MA_RESOURCE_MANAGER_FLAG_NO_THREADING, 0, MA_IO_ERROR, 32, 0);
     if (result != MA_SUCCESS) return 1;
 
     allocationsBefore = context.allocator.successfulAllocations;
@@ -440,7 +443,7 @@ static int test_decoder_postinit_failure_closes_vfs_once(void)
     test_context context;
     ma_result result;
 
-    result = test_context_init(&context, MA_SUCCESS, 32, MA_MAX_CHANNELS + 1);
+    result = test_context_init(&context, MA_RESOURCE_MANAGER_FLAG_NO_THREADING, 0, MA_SUCCESS, 32, MA_MAX_CHANNELS + 1);
     if (result != MA_SUCCESS) return 1;
 
     result = ma_resource_manager_data_buffer_init_ex(
@@ -477,7 +480,7 @@ static int test_decoded_buffer_allocation_failure_cleans_decoder(void)
     ma_uint32 successfulAllocationsBefore;
     ma_uint32 freesBefore;
 
-    result = test_context_init(&context, MA_SUCCESS, 64, 0);
+    result = test_context_init(&context, MA_RESOURCE_MANAGER_FLAG_NO_THREADING, 0, MA_SUCCESS, 64, 0);
     if (result != MA_SUCCESS) return 1;
 
     allocationsBefore = context.allocator.allocationCalls;
@@ -521,7 +524,7 @@ static int test_unknown_length_bypasses_length_query(void)
     test_context context;
     ma_result result;
 
-    result = test_context_init(&context, MA_IO_ERROR, 32, 0);
+    result = test_context_init(&context, MA_RESOURCE_MANAGER_FLAG_NO_THREADING, 0, MA_IO_ERROR, 32, 0);
     if (result != MA_SUCCESS) return 1;
 
     context.dataSourceConfig.flags |= MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_UNKNOWN_LENGTH;
@@ -565,7 +568,7 @@ static int test_connector_failure_releases_encoded_node_and_source(void)
     ma_uint32 allocationsBefore;
     ma_uint32 freesBefore;
 
-    result = test_context_init(&context, MA_SUCCESS, 32, 0);
+    result = test_context_init(&context, MA_RESOURCE_MANAGER_FLAG_NO_THREADING, 0, MA_SUCCESS, 32, 0);
     if (result != MA_SUCCESS) return 1;
 
     /* The file load succeeds, but no built-in or custom memory decoder is available. */
@@ -622,6 +625,174 @@ static int test_connector_failure_releases_encoded_node_and_source(void)
     return 0;
 }
 
+static int test_async_regular_path_drains_jobs_in_order(void)
+{
+    test_context context;
+    ma_resource_manager_data_buffer_node* pNode;
+    ma_result result;
+    ma_uint32 jobsProcessed = 0;
+
+    result = test_context_init(
+        &context,
+        MA_RESOURCE_MANAGER_FLAG_NON_BLOCKING,
+        16,
+        MA_SUCCESS,
+        0,
+        0
+    );
+    if (result != MA_SUCCESS) return 1;
+
+    context.dataSourceConfig.flags =
+        MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_DECODE |
+        MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_ASYNC |
+        MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_UNKNOWN_LENGTH;
+
+    result = ma_resource_manager_data_buffer_init_ex(
+        &context.resourceManager,
+        &context.dataSourceConfig,
+        &context.dataBuffer
+    );
+    if (result != MA_SUCCESS) {
+        printf("ASYNC_INIT result=%d\\n", (int)result);
+        test_context_uninit(&context);
+        return 2;
+    }
+    context.dataBufferInitialized = MA_TRUE;
+    pNode = context.dataBuffer.pNode;
+
+    if (ma_resource_manager_data_buffer_has_connector(&context.dataBuffer) != MA_FALSE) {
+        printf("ASYNC_INIT unexpectedly initialized connector before queued jobs\\n");
+        test_context_uninit(&context);
+        return 3;
+    }
+
+    for (;;) {
+        result = ma_resource_manager_process_next_job(&context.resourceManager);
+        if (result == MA_NO_DATA_AVAILABLE) {
+            break;
+        }
+        if (result != MA_SUCCESS && result != MA_BUSY) {
+            printf("ASYNC_PUMP result=%d after=%u jobs\\n", (int)result, (unsigned)jobsProcessed);
+            test_context_uninit(&context);
+            return 4;
+        }
+        jobsProcessed += 1;
+        if (jobsProcessed > 16) {
+            printf("ASYNC_PUMP exceeded expected job budget\\n");
+            test_context_uninit(&context);
+            return 5;
+        }
+    }
+
+    if (jobsProcessed < 3 ||
+        ma_resource_manager_data_buffer_result(&context.dataBuffer) != MA_SUCCESS ||
+        ma_resource_manager_data_buffer_node_result(pNode) != MA_SUCCESS ||
+        ma_resource_manager_data_buffer_has_connector(&context.dataBuffer) == MA_FALSE ||
+        ma_atomic_load_32(&pNode->executionPointer) != ma_atomic_load_32(&pNode->executionCounter) ||
+        ma_atomic_load_32(&context.dataBuffer.executionPointer) != ma_atomic_load_32(&context.dataBuffer.executionCounter)) {
+        printf("ASYNC_ORDER jobs=%u buffer=%d node=%d nodeExec=%u/%u bufferExec=%u/%u connector=%u\\n",
+            (unsigned)jobsProcessed,
+            (int)ma_resource_manager_data_buffer_result(&context.dataBuffer),
+            (int)ma_resource_manager_data_buffer_node_result(pNode),
+            (unsigned)ma_atomic_load_32(&pNode->executionPointer),
+            (unsigned)ma_atomic_load_32(&pNode->executionCounter),
+            (unsigned)ma_atomic_load_32(&context.dataBuffer.executionPointer),
+            (unsigned)ma_atomic_load_32(&context.dataBuffer.executionCounter),
+            (unsigned)ma_resource_manager_data_buffer_has_connector(&context.dataBuffer));
+        test_context_uninit(&context);
+        return 6;
+    }
+
+    test_context_uninit(&context);
+    return 0;
+}
+
+static int test_async_wait_init_initializes_connector_and_drains_jobs(void)
+{
+    test_context context;
+    ma_resource_manager_data_buffer_node* pNode;
+    ma_result result;
+    ma_uint32 jobsProcessed = 0;
+
+    result = test_context_init(
+        &context,
+        MA_RESOURCE_MANAGER_FLAG_NON_BLOCKING,
+        16,
+        MA_SUCCESS,
+        0,
+        0
+    );
+    if (result != MA_SUCCESS) return 1;
+
+    context.dataSourceConfig.flags =
+        MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_DECODE |
+        MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_ASYNC |
+        MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_WAIT_INIT |
+        MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_UNKNOWN_LENGTH;
+
+    result = ma_resource_manager_data_buffer_init_ex(
+        &context.resourceManager,
+        &context.dataSourceConfig,
+        &context.dataBuffer
+    );
+    if (result != MA_SUCCESS) {
+        printf("WAIT_INIT result=%d\\n", (int)result);
+        test_context_uninit(&context);
+        return 2;
+    }
+    context.dataBufferInitialized = MA_TRUE;
+    pNode = context.dataBuffer.pNode;
+
+    /* WAIT_INIT must return after the connector is ready, even while page decoding is queued. */
+    if (ma_resource_manager_data_buffer_has_connector(&context.dataBuffer) == MA_FALSE ||
+        ma_resource_manager_data_buffer_node_result(pNode) != MA_BUSY) {
+        printf("WAIT_INIT state connector=%u node=%d\\n",
+            (unsigned)ma_resource_manager_data_buffer_has_connector(&context.dataBuffer),
+            (int)ma_resource_manager_data_buffer_node_result(pNode));
+        test_context_uninit(&context);
+        return 3;
+    }
+
+    for (;;) {
+        result = ma_resource_manager_process_next_job(&context.resourceManager);
+        if (result == MA_NO_DATA_AVAILABLE) {
+            break;
+        }
+        if (result != MA_SUCCESS && result != MA_BUSY) {
+            printf("WAIT_INIT_PUMP result=%d after=%u jobs\\n", (int)result, (unsigned)jobsProcessed);
+            test_context_uninit(&context);
+            return 4;
+        }
+        jobsProcessed += 1;
+        if (jobsProcessed > 16) {
+            printf("WAIT_INIT_PUMP exceeded expected job budget\\n");
+            test_context_uninit(&context);
+            return 5;
+        }
+    }
+
+    if (jobsProcessed < 2 ||
+        ma_resource_manager_data_buffer_result(&context.dataBuffer) != MA_SUCCESS ||
+        ma_resource_manager_data_buffer_node_result(pNode) != MA_SUCCESS ||
+        ma_resource_manager_data_buffer_has_connector(&context.dataBuffer) == MA_FALSE ||
+        ma_atomic_load_32(&pNode->executionPointer) != ma_atomic_load_32(&pNode->executionCounter) ||
+        ma_atomic_load_32(&context.dataBuffer.executionPointer) != ma_atomic_load_32(&context.dataBuffer.executionCounter)) {
+        printf("WAIT_INIT_ORDER jobs=%u buffer=%d node=%d nodeExec=%u/%u bufferExec=%u/%u\\n",
+            (unsigned)jobsProcessed,
+            (int)ma_resource_manager_data_buffer_result(&context.dataBuffer),
+            (int)ma_resource_manager_data_buffer_node_result(pNode),
+            (unsigned)ma_atomic_load_32(&pNode->executionPointer),
+            (unsigned)ma_atomic_load_32(&pNode->executionCounter),
+            (unsigned)ma_atomic_load_32(&context.dataBuffer.executionPointer),
+            (unsigned)ma_atomic_load_32(&context.dataBuffer.executionCounter));
+        test_context_uninit(&context);
+        return 6;
+    }
+
+    test_context_uninit(&context);
+    return 0;
+}
+
 int main(void)
 {
     int result;
@@ -631,6 +802,8 @@ int main(void)
     if (result == 0) result = test_decoded_buffer_allocation_failure_cleans_decoder();
     if (result == 0) result = test_unknown_length_bypasses_length_query();
     if (result == 0) result = test_connector_failure_releases_encoded_node_and_source();
+    if (result == 0) result = test_async_regular_path_drains_jobs_in_order();
+    if (result == 0) result = test_async_wait_init_initializes_connector_and_drains_jobs();
 
     if (result != 0) {
         printf("RESOURCE_MANAGER_DECODER_LIFECYCLE=FAIL (%d)\n", result);
