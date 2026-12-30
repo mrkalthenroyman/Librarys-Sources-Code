@@ -109,7 +109,7 @@
      result = ma_rb_acquire_write(&pRB->rb, &sizeInBytes, ppBufferOut);
      if (result != MA_SUCCESS) {
          return result;
-@@ -59184,31 +59233,55 @@
+@@ -59184,30 +59233,54 @@
  }
  
  MA_API ma_result ma_pcm_rb_commit_write(ma_pcm_rb* pRB, ma_uint32 sizeInFrames)
