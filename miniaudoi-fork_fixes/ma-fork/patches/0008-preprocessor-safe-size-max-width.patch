@@ -1,11 +1,6 @@
 --- a/miniaudio.h
 +++ b/miniaudio.h
-@@ -3851,5 +3851,12 @@
- #if defined(SIZE_MAX)
-     #define MA_SIZE_MAX    SIZE_MAX
- #else
-     #define MA_SIZE_MAX    0xFFFFFFFF  /* When SIZE_MAX is not defined by the standard library just default to the maximum 32-bit unsigned integer. */
- #endif
+@@ -3855,0 +3856,7 @@
 +
 +/* The preprocessor does not apply C type semantics to a cast inside #if. */
 +#if MA_SIZEOF_PTR == 8
