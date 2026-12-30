@@ -817,7 +817,7 @@
 +
 +    return MA_SUCCESS;
 +}
-@@ -61708,36 +61708,44 @@ ma_paged_audio_buffer_data_allocate_page
+@@ -61708,36 +61708,45 @@ ma_paged_audio_buffer_data_allocate_page
 -MA_API ma_result ma_paged_audio_buffer_data_allocate_page(ma_paged_audio_buffer_data* pData, ma_uint64 pageSizeInFrames, const void* pInitialData, const ma_allocation_callbacks* pAllocationCallbacks, ma_paged_audio_buffer_page** ppPage)
 -{
 -    ma_paged_audio_buffer_page* pPage;
