@@ -15495,3 +15495,65 @@ Decision:
 ======================================================================
 END OF SUPPLEMENTAL STATIC REVIEW — PATCH 0021
 ======================================================================
+
+
+======================================================================
+PATCH 0021 CORRECTION APPLIED — 2026-12-30
+======================================================================
+
+The source correction identified above has now been applied to the patch file
+on review/ma-fork-fixed-v17-reconciliation.
+
+Corrected lines in:
+  miniaudoi-fork_fixes/ma-fork/patches/
+    0021-harden-resource-manager-decoded-pages-and-paged-buffer-cursors.patch
+
+1. Read cursor update:
+   Before:
+     relativeCursor += (ma_uint32)framesToReadThisIteration;
+   After:
+     relativeCursor += framesToReadThisIteration;
+
+2. Seek temporary:
+   Before:
+     ma_uint32 foundRelativeCursor = 0;
+   After:
+     ma_uint64 foundRelativeCursor = 0;
+
+3. Seek assignment:
+   Before:
+     foundRelativeCursor = (ma_uint32)(frameIndex - pageRangeBeg);
+   After:
+     foundRelativeCursor = frameIndex - pageRangeBeg;
+
+The public structure layout is unchanged. The patch now preserves the 64-bit
+semantics of the pinned upstream page-size and cursor fields.
+
+New regression source:
+  miniaudoi-fork_fixes/ma-fork/tests/paged_audio_buffer_cursor.c
+
+Makefile:
+- Added paged-audio-buffer-cursor.
+- Added the target to the aggregate make check dependency list.
+- Coverage: >UINT32_MAX seek, cumulative page-length overflow, failed-seek
+  state preservation, and short-read count/data correctness.
+
+Validation status:
+- Source and Makefile changes have been committed to the review branch.
+- The test has NOT been compiled or executed here; do not record PASS until
+  the generated header has been built and the target has run.
+- The Resource Manager-specific part of patch 0021 still has no focused
+  regression source. It needs explicit partial-decode, over-reporting,
+  append-failure/cleanup, and cumulative-counter tests.
+- Full ordered replay 0001–0021 and the complete check/sanitizer matrix remain
+  pending.
+
+Branch and merge discipline:
+- main remains unchanged.
+- reconcile/fixed-v17-s1-s45 remains a divergent branch with a different
+  patch sequence. Its successful CI run does not test this review branch.
+- Do not merge the review branch until the patch replay and validation gates
+  above pass.
+======================================================================
+END OF PATCH 0021 CORRECTION APPLIED
+======================================================================
