@@ -16059,3 +16059,61 @@ The stream init/seek/unmap admission failures and generic out-of-order re-post
 failures are recorded as a separate follow-up batch. No implementation has
 been changed and none of these newly identified paths is claimed fixed. Queue
 saturation regression tests and threaded sanitizer stress remain required.
+
+
+RESOURCE MANAGER NODE FREE QUEUE-SATURATION REPRODUCER — 2026-12-30
+
+A deterministic pre-fix regression was added to
+`miniaudoi-fork_fixes/ma-fork/tests/resource_manager_decoder_lifecycle.c`:
+`test_queue_full_reproduces_missing_node_free_job()`.
+
+Setup:
+- NON_BLOCKING Resource Manager flag.
+- jobThreadCount = 0; jobs are manually pumped using
+  ma_resource_manager_process_next_job(). Threading is not disabled at the
+  Resource Manager flag level, so ASYNC remains active.
+- jobQueueCapacity = 2. The queue allocates its dummy head slot at init, so
+  the test has exactly one usable job slot.
+- Data source flags: DECODE | ASYNC | UNKNOWN_LENGTH.
+
+Reproduction sequence:
+1. Node acquisition posts LOAD_DATA_BUFFER_NODE into the single usable slot.
+2. Data-buffer initialization tries to post LOAD_DATA_BUFFER and receives
+   MA_OUT_OF_MEMORY because the queue is full.
+3. Patch 0022's shared failure cleanup calls node_unacquire(). The node is
+   removed from the BST and marked MA_UNAVAILABLE, but posting
+   FREE_DATA_BUFFER_NODE also fails because the load-node job still occupies
+   the queue slot.
+4. Manual pumping executes the earlier load-node job. It returns
+   MA_UNAVAILABLE and advances its node execution pointer.
+5. The next queue read returns MA_NO_DATA_AVAILABLE: the free-node job was
+   never queued.
+6. Resource Manager teardown cannot find the detached node in the BST. The
+   allocator totals after symmetric setup/teardown accounting are 4 successful
+   allocations and 3 frees: one orphaned allocation.
+
+Observed CI marker:
+QUEUE_NODE_FREE_SATURATION=REPRODUCED loadJob=-22 empty=-32 alloc=4 free=3 leakedAllocations=1
+
+GitHub Actions run 52851851113 passed:
+https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52851851113
+- SHA256 verification and complete ordered replay 0001–0022 passed.
+- PAGED_AUDIO_BUFFER_CURSOR=PASS.
+- RESOURCE_MANAGER_DECODED_PAGE_PROGRESS=PASS.
+- RESOURCE_MANAGER_DECODER_LIFECYCLE=PASS.
+- GCC warning build passed.
+
+Test-accounting correction:
+The first attempt took allocation/free baselines after Resource Manager init.
+That caused the queue's teardown free to be counted without its setup
+allocation, producing a false negative (alloc=2/free=3). The test now uses the
+counters from zero, since test_context_init() resets them before initialization.
+The corrected baseline records alloc=4/free=3 and proves one outstanding
+allocation. This was a test-measurement correction only; no library behavior
+was modified.
+
+Important: the test currently asserts that the defect is REPRODUCED so CI can
+remain green while preserving a deterministic proof of the baseline. After a
+real fix is implemented, invert the assertion to require the bug to be
+RESOLVED, the free operation to complete, and all allocation/free counts to
+balance. Do not mark patch 0023 complete yet.
