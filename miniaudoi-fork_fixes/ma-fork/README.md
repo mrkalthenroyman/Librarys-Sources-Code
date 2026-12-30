@@ -33,6 +33,9 @@ New functionality lives in `ext/` and only uses miniaudio's public API, so it su
 | 0019 | Guards the custom `ma_resampling_backend_vtable.onProcess` boundary against input/output frame counts larger than the original caller capacities. If either count is over-reported, both returned counts are cleared and `MA_INVALID_DATA` is returned; valid partial progress and backend errors are preserved unchanged. | `tests/resampler_custom_backend_count_guard.c` checks over-reported input and output, optional count-pointer forms, both-null rejection, and valid partial progress returned with `MA_IO_ERROR`; `resampler-custom-backend-count-guard` is part of `make check`. | Added on review branch; one focused patch hunk; compile/runtime/sanitizer test pending. |
 | 0020 | Hardens Decoder cache allocation, read progress, and seek state. Uses checked stack-buffer/frame-byte sizing; validates the full caller output span, backend format stability, cache cursor invariants and decoder cursor addition; accounts Data Converter partial progress even when it reports an error; processes frames returned alongside source errors and drains buffered resampler output before propagating source status; flushes read-ahead cache and resets converter state after a successful logical seek. | `tests/decoder_cache_progress_seek.c` covers partial converter errors, source errors with available/empty input in heap and stack paths, normal EOF, invalid cache state, format mismatch, output-span and cursor overflow, and seek read-ahead invalidation; `decoder-cache-progress-seek` is wired into `make check`. | Three hunk contexts matched against pinned upstream after patch 0001; full 0001–0020 replay and compile/runtime/sanitizer test pending. |
 
+| 0021 | Hardens paged audio-buffer total-length accumulation, read spans, empty-page traversal, absolute-cursor overflow and transactional seek. Resource Manager decoded-page loading now checks decoder frame counts and cumulative counters, retains valid partial frames alongside decoder errors, frees discarded pages, and releases the Decoder if the length query or subsequent decoded allocation/init fails. Preserves 64-bit page sizes and cursors. | `tests/paged_audio_buffer_cursor.c` and `tests/resource_manager_decoded_page_progress.c`; covers >`UINT32_MAX` cursors, page-length overflow, failed-seek state preservation, partial/empty-page reads, partial decoder progress, over-reports, counter overflow and page ownership. | Full ordered replay 0001–0022; focused tests pass with ASan/UBSan; GCC library/extension warning build passes with no compiler warnings (Ubuntu 24.04 CI, run 52778598096). |
+| 0022 | Cleans up a partially initialized `ma_resource_manager_data_buffer` when connector initialization fails. Both synchronous connector failure and asynchronous/job failure now release the acquired node reference, uninitialize the data-source base and zero the public buffer object before returning the error. No public struct or API change. | `tests/resource_manager_decoder_lifecycle.c` exercises decoder length-query failure, Decoder post-init failure/VFS close, decoded PCM allocation failure, unknown-length bypass, and encoded-file load success followed by connector decoder failure; verifies backend/VFS ownership, node removal, zeroed object and allocation/free balance. | Reproduced the connector-failure leak before the fix; after patch 0022 the complete 0001–0022 replay, all three focused regression executables and `make warnings CC=gcc` pass (Ubuntu 24.04 CI, run 52778598096). |
+
 ## Extensions (`ext/`, additive)
 | File | Provides | Verified |
 |------|----------|----------|
@@ -99,28 +102,66 @@ The regression source is wired to `make check` but is not yet compiled or run. S
 
 ## Paged audio buffer and Resource Manager cursor safety (patch 0021)
 
-Patch 0021 adds overflow-checked paged-buffer length accumulation, guarded reads,
-transactional seek state updates, checked decoded-buffer sizing, decoder cleanup
-when a length query fails, and preservation of valid partial frames decoded
-alongside a non-success result.
+Patch 0021 adds overflow-checked paged-buffer length accumulation, guarded
+reads, empty-page traversal, transactional seek state updates, checked decoded
+buffer sizing, Decoder cleanup when a length query fails, and preservation of
+valid partial frames decoded alongside a non-success result.
 
 A static review against the immutable 0.11.26 declarations caught and corrected
-two unintended 64-bit-to-32-bit conversions in the first draft:
+two unintended 64-bit-to-32-bit conversions:
 - `ma_paged_audio_buffer.relativeCursor` and
   `ma_paged_audio_buffer_page.sizeInFrames` are both `ma_uint64`.
-- The read cursor now adds the full `ma_uint64` frame count.
-- The seek-local `foundRelativeCursor` is now `ma_uint64`, with no narrowing
-  cast when the page-relative position is stored.
+- Read updates add the full `ma_uint64` frame count.
+- Seek uses a `ma_uint64 foundRelativeCursor` and stores the full page-relative
+  offset without narrowing.
 
-Regression source `tests/paged_audio_buffer_cursor.c` is now wired to the
-`paged-audio-buffer-cursor` target and the aggregate `make check` target. It
-covers a seek beyond `UINT32_MAX`, cumulative page-length overflow, unchanged
-live cursor state after a failed seek, and a short read that returns the actual
-frame count and data.
+Focused tests now pass:
+- `paged-audio-buffer-cursor`: >`UINT32_MAX` seek, cumulative page-length
+  overflow, failed-seek state preservation, short reads and empty-page skip.
+- `resource-manager-decoded-page-progress`: retained partial frames for
+  success/error statuses, normalized partial EOF, zero-frame page freeing,
+  over-reported count rejection, decoded counter overflow and page allocation
+  failure/ownership.
 
-**Validation remains pending:** the new test has not yet been compiled or run
-against the generated header in this environment. The Resource Manager portion
-of patch 0021 still needs its own focused tests for decoder partial progress,
-over-reported counts, page ownership and failure cleanup. The complete ordered
-0001–0021 replay, warning checks, sanitizer runs and platform-specific builds
-must pass before patch 0021 is accepted.
+## Resource Manager failed-connector cleanup (patch 0022)
+
+A new end-to-end test using a fake VFS and custom decoder backend reproduced a
+real lifecycle defect in `ma_resource_manager_data_buffer_init_ex_internal()`.
+When file loading succeeded but `ma_resource_manager_data_buffer_init_connector()`
+failed, the synchronous branch signalled the notification and jumped to
+`done`, skipping the shared error path. The acquired node reference and
+initialized data-source base remained owned by the failed public object.
+
+Patch 0022 now releases the node reference, uninitializes the data-source base,
+and zeroes `ma_resource_manager_data_buffer` on synchronous connector failure.
+The shared asynchronous error path performs the same source cleanup and
+zeroing after releasing the node. The patch does not alter public layouts or
+signatures.
+
+`tests/resource_manager_decoder_lifecycle.c` covers:
+- Decoder length-query failure: backend and VFS handles are closed, node removed,
+  all successful allocations balanced by frees.
+- Decoder converter/post-init failure: VFS file is closed exactly once.
+- Decoded PCM allocation failure after the length query: Decoder is uninitialized
+  and all resources are freed.
+- `UNKNOWN_LENGTH`: length query is bypassed and paged decoding initializes.
+- Encoded data loads successfully but connector Decoder initialization fails:
+  the node is removed, the data-source base and public buffer are reset, and
+  allocation/free counts balance.
+
+## Final focused CI validation (2026-12-30)
+
+GitHub Actions run
+[52778598096](https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52778598096)
+passed on Ubuntu 24.04 / GCC:
+- SHA256 verification and complete ordered patch replay, 0001–0022.
+- `PAGED_AUDIO_BUFFER_CURSOR=PASS`
+- `RESOURCE_MANAGER_DECODED_PAGE_PROGRESS=PASS`
+- `RESOURCE_MANAGER_DECODER_LIFECYCLE=PASS`
+- `make warnings CC=gcc` with no compiler warnings in the captured log.
+
+This was a focused suite plus the library/extension warning build, not the
+entire broader `make check` suite. Real hardware/backends, other OSes, 32-bit
+and ARM targets remain unvalidated. The defensive `append_page` failure-only
+branch is still not dynamically exercised: valid Resource Manager inputs cannot
+cause the append function's NULL-argument checks to fail.
