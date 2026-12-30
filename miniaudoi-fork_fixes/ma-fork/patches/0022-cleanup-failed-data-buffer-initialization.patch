@@ -1,6 +1,6 @@
 --- a/miniaudio.h
 +++ b/miniaudio.h
-@@ -71408,8 +71408,13 @@
+@@ -71408,8 +71408,14 @@
          if (async == MA_FALSE || ma_resource_manager_data_buffer_node_result(pDataBufferNode) == MA_SUCCESS) {
              /* Loading synchronously or the data has already been fully loaded. We can just initialize the connector from here without a job. */
              result = ma_resource_manager_data_buffer_init_connector(pDataBuffer, pConfig, NULL, NULL);
@@ -15,7 +15,7 @@
              ma_resource_manager_pipeline_notifications_signal_all_notifications(&notifications);
              goto done;
          } else {
-@@ -71491,4 +71496,6 @@
+@@ -71491,4 +71497,6 @@
          if (result != MA_SUCCESS) {
              ma_resource_manager_data_buffer_node_unacquire(pResourceManager, pDataBufferNode, NULL, NULL);
 +            ma_data_source_uninit(&pDataBuffer->ds);
