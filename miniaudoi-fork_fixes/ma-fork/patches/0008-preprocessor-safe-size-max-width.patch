@@ -1,6 +1,6 @@
 --- a/miniaudio.h
 +++ b/miniaudio.h
-@@ -3851,4 +3851,11 @@
+@@ -3851,5 +3851,12 @@
  #if defined(SIZE_MAX)
      #define MA_SIZE_MAX    SIZE_MAX
  #else
