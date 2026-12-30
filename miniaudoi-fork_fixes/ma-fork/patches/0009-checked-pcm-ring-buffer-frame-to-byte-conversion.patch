@@ -1,6 +1,13 @@
 --- a/miniaudio.h
 +++ b/miniaudio.h
-@@ -58849,0 +58850,28 @@
+@@ -58843,8 +58843,36 @@
+ static MA_INLINE ma_uint32 ma_pcm_rb_get_bpf(ma_pcm_rb* pRB)
+ {
+     MA_ASSERT(pRB != NULL);
+ 
+     return ma_get_bytes_per_frame(pRB->format, pRB->channels);
+ }
+ 
 +/* Convert a PCM frame count to the byte count used by the generic ring buffer. */
 +static MA_INLINE ma_result ma_pcm_rb_get_size_in_bytes(ma_pcm_rb* pRB, ma_uint32 frameCount, size_t* pSizeInBytes)
 +{
@@ -29,6 +36,7 @@
 +    return MA_SUCCESS;
 +}
 +
+ MA_API ma_result ma_pcm_rb_init_ex(ma_format format, ma_uint32 channels, ma_uint32 subbufferSizeInFrames, ma_uint32 subbufferCount, ma_uint32 subbufferStrideInFrames, void* pOptionalPreallocatedBuffer, const ma_allocation_callbacks* pAllocationCallbacks, ma_pcm_rb* pRB)
 @@ -58866,1 +58894,7 @@
 -    result = ma_rb_init_ex(subbufferSizeInFrames*bpf, subbufferCount, subbufferStrideInFrames*bpf, pOptionalPreallocatedBuffer, pAllocationCallbacks, &pRB->rb);
 +    /* ma_rb stores the subbuffer size and stride in 32-bit byte offsets. */
