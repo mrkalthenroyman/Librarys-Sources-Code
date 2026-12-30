@@ -795,11 +795,11 @@ static int test_async_wait_init_initializes_connector_and_drains_jobs(void)
 
 
 /*
-This is an intentional baseline reproducer for the queue-full node cleanup
-gap. Once patch 0023 fixes the path, invert the expected result to require
-QUEUE_NODE_FREE_SATURATION=RESOLVED.
+Regression for deferred node cleanup after the Resource Manager job queue
+rejects FREE_DATA_BUFFER_NODE. The earlier node job must retire the final
+execution order and release the detached node without a second queue slot.
 */
-static int test_queue_full_reproduces_missing_node_free_job(void)
+static int test_queue_full_node_free_is_deferred(void)
 {
     test_context context;
     ma_result result;
@@ -840,6 +840,8 @@ static int test_queue_full_reproduces_missing_node_free_job(void)
     Posting LOAD_DATA_BUFFER then fails because the queue is full. Patch 0022
     enters node_unacquire() for cleanup; its FREE_DATA_BUFFER_NODE post also
     fails because the original node-load job still occupies that slot.
+    Patch 0023 must roll back the unqueued free order and defer the actual free
+    until that earlier node job retires.
     */
     result = ma_resource_manager_data_buffer_init_ex(
         &context.resourceManager,
@@ -860,11 +862,7 @@ static int test_queue_full_reproduces_missing_node_free_job(void)
         return 2;
     }
 
-    /*
-    The only queued job is the earlier node-load job. It observes
-    MA_UNAVAILABLE and retires order 0. The free-node order reserved by
-    node_unacquire() has no queued job to retire it.
-    */
+    /* The only queued job is the earlier node-load job. */
     pumpResult = ma_resource_manager_process_next_job(&context.resourceManager);
     emptyResult = ma_resource_manager_process_next_job(&context.resourceManager);
 
@@ -875,8 +873,8 @@ static int test_queue_full_reproduces_missing_node_free_job(void)
 
     if (pumpResult != MA_UNAVAILABLE ||
         emptyResult != MA_NO_DATA_AVAILABLE ||
-        allocationDelta <= freeDelta) {
-        printf("QUEUE_NODE_FREE_NOT_REPRODUCED loadJob=%d empty=%d alloc=%u free=%u\n",
+        allocationDelta != freeDelta) {
+        printf("QUEUE_NODE_FREE_UNRESOLVED loadJob=%d empty=%d alloc=%u free=%u\n",
             (int)pumpResult,
             (int)emptyResult,
             (unsigned)allocationDelta,
@@ -884,12 +882,11 @@ static int test_queue_full_reproduces_missing_node_free_job(void)
         return 3;
     }
 
-    printf("QUEUE_NODE_FREE_SATURATION=REPRODUCED loadJob=%d empty=%d alloc=%u free=%u leakedAllocations=%u\n",
+    printf("QUEUE_NODE_FREE_SATURATION=RESOLVED loadJob=%d empty=%d alloc=%u free=%u\n",
         (int)pumpResult,
         (int)emptyResult,
         (unsigned)allocationDelta,
-        (unsigned)freeDelta,
-        (unsigned)(allocationDelta - freeDelta));
+        (unsigned)freeDelta);
     return 0;
 }
 
@@ -904,7 +901,7 @@ int main(void)
     if (result == 0) result = test_connector_failure_releases_encoded_node_and_source();
     if (result == 0) result = test_async_regular_path_drains_jobs_in_order();
     if (result == 0) result = test_async_wait_init_initializes_connector_and_drains_jobs();
-    if (result == 0) result = test_queue_full_reproduces_missing_node_free_job();
+    if (result == 0) result = test_queue_full_node_free_is_deferred();
 
     if (result != 0) {
         printf("RESOURCE_MANAGER_DECODER_LIFECYCLE=FAIL (%d)\n", result);
