@@ -515,7 +515,7 @@
 +
 +    return totalFramesRead;
 +}
-@@ -61268,28 +61268,47 @@ ma_audio_buffer_ref_map
+@@ -61268,28 +61268,48 @@ ma_audio_buffer_ref_map
 -MA_API ma_result ma_audio_buffer_ref_map(ma_audio_buffer_ref* pAudioBufferRef, void** ppFramesOut, ma_uint64* pFrameCount)
 -{
 -    ma_uint64 framesAvailable;
