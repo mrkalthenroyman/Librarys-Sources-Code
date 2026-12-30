@@ -1,0 +1,136 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -70269,6 +70269,21 @@
+     return (ma_result)ma_atomic_load_i32((ma_result*)&pDataBufferNode->result);    /* Need a naughty const-cast here. */
+ }
+ 
++/*
++A node that has been detached from the BST and has a zero reference count can be freed
++once all of its queued jobs have retired. The caller must hold the data-buffer BST lock
++so a node completion and the failed-post rollback cannot race while accessing the node.
++*/
++static void ma_resource_manager_data_buffer_node_try_free_after_jobs(ma_resource_manager* pResourceManager, ma_resource_manager_data_buffer_node* pDataBufferNode)
++{
++    if (ma_atomic_load_32(&pDataBufferNode->refCount) == 0 &&
++        ma_atomic_load_32(&pDataBufferNode->executionPointer) == ma_atomic_load_32(&pDataBufferNode->executionCounter)) {
++        /* Claim the final free atomically. The resource manager no longer exposes this node after its last reference is released. */
++        if (ma_atomic_compare_and_swap_i32(&pDataBufferNode->result, MA_UNAVAILABLE, MA_CANCELLED) == MA_UNAVAILABLE) {
++            ma_resource_manager_data_buffer_node_free(pResourceManager, pDataBufferNode);
++        }
++    }
++}
+ 
+ static ma_bool32 ma_resource_manager_is_threading_enabled(const ma_resource_manager* pResourceManager)
+ {
+@@ -70374,6 +70389,21 @@
+     }
+ }
+ 
++static void ma_resource_manager_data_buffer_node_complete_job(ma_resource_manager* pResourceManager, ma_resource_manager_data_buffer_node* pDataBufferNode, ma_bool32 isBSTLockHeld)
++{
++    if (isBSTLockHeld == MA_FALSE) {
++        ma_resource_manager_data_buffer_bst_lock(pResourceManager);
++    }
++
++    ma_atomic_fetch_add_32(&pDataBufferNode->executionPointer, 1);
++    ma_resource_manager_data_buffer_node_try_free_after_jobs(pResourceManager, pDataBufferNode);
++
++    if (isBSTLockHeld == MA_FALSE) {
++        ma_resource_manager_data_buffer_bst_unlock(pResourceManager);
++    }
++}
++
++
+ #ifndef MA_NO_THREADING
+ static ma_thread_result MA_THREADCALL ma_resource_manager_job_thread(void* pUserData)
+ {
+@@ -71472,9 +71502,9 @@
+             /* Prevent a page job from being posted after the free job. */
+             ma_resource_manager_data_buffer_bst_lock(pResourceManager);
+             {
+-                /* We need to mark the node as unavailable for the sake of the resource manager worker threads. */
+-                ma_atomic_exchange_i32(&pDataBufferNode->result, MA_UNAVAILABLE);
++                /* Reserve the final order before making the node unavailable to worker threads. */
+                 job.order = ma_resource_manager_data_buffer_node_next_execution_order(pDataBufferNode);
++                ma_atomic_exchange_i32(&pDataBufferNode->result, MA_UNAVAILABLE);
+             }
+             ma_resource_manager_data_buffer_bst_unlock(pResourceManager);
+ 
+@@ -71483,6 +71513,31 @@
+ 
+             result = ma_resource_manager_post_job(pResourceManager, &job);
+             if (result != MA_SUCCESS) {
++                if (result == MA_OUT_OF_MEMORY) {
++                    ma_uint32 expectedExecutionCounter = job.order + 1;
++                    ma_uint32 actualExecutionCounter;
++
++                    /*
++                    The node was already marked unavailable while holding the BST lock, so no
++                    later page job can reserve an execution order. Undo the unqueued free order
++                    and let the last earlier node job perform the free when it retires.
++                    */
++                    ma_resource_manager_data_buffer_bst_lock(pResourceManager);
++                    actualExecutionCounter = ma_atomic_compare_and_swap_32(
++                        &pDataBufferNode->executionCounter,
++                        expectedExecutionCounter,
++                        job.order);
++                    if (actualExecutionCounter == expectedExecutionCounter) {
++                        /* The last earlier job may have completed before the rollback. */
++                        ma_resource_manager_data_buffer_node_try_free_after_jobs(pResourceManager, pDataBufferNode);
++                    }
++                    ma_resource_manager_data_buffer_bst_unlock(pResourceManager);
++
++                    if (actualExecutionCounter == expectedExecutionCounter) {
++                        return MA_SUCCESS;
++                    }
++                }
++
+                 ma_log_postf(ma_resource_manager_get_log(pResourceManager), MA_LOG_LEVEL_ERROR, "Failed to post MA_JOB_TYPE_RESOURCE_MANAGER_FREE_DATA_BUFFER_NODE job. %s.\n", ma_result_description(result));
+                 return result;
+             }
+@@ -71510,11 +71565,20 @@
+             still referencing the node, exactly as the asynchronous free path relies on for ordering.
+             (Mirrors the data-buffer fix in ma_resource_manager_data_buffer_uninit.)
+             */
+-            while (ma_atomic_load_32(&pDataBufferNode->executionPointer) != ma_atomic_load_32(&pDataBufferNode->executionCounter)) {
+-                ma_yield();
+-            }
++            for (;;) {
++                while (ma_atomic_load_32(&pDataBufferNode->executionPointer) != ma_atomic_load_32(&pDataBufferNode->executionCounter)) {
++                    ma_yield();
++                }
+ 
+-            ma_resource_manager_data_buffer_node_free(pResourceManager, pDataBufferNode);
++                /* Serialize the final check and free against node-job completion helpers. */
++                ma_resource_manager_data_buffer_bst_lock(pResourceManager);
++                if (ma_atomic_load_32(&pDataBufferNode->executionPointer) == ma_atomic_load_32(&pDataBufferNode->executionCounter)) {
++                    ma_resource_manager_data_buffer_node_free(pResourceManager, pDataBufferNode);
++                    ma_resource_manager_data_buffer_bst_unlock(pResourceManager);
++                    break;
++                }
++                ma_resource_manager_data_buffer_bst_unlock(pResourceManager);
++            }
+         }
+     }
+ 
+@@ -73466,7 +73530,11 @@
+     }
+ 
+     /* Increment the node's execution pointer so that the next jobs can be processed. This is how we keep decoding of pages in-order. */
+-    ma_atomic_fetch_add_32(&pDataBufferNode->executionPointer, 1);
++    ma_resource_manager_data_buffer_node_complete_job(
++        pResourceManager,
++        pDataBufferNode,
++        (pJob->data.resourceManager.loadDataBufferNode.flags & MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_WAIT_INIT) != 0
++    );
+ 
+     /* A busy result should be considered successful from the point of view of the job system. */
+     if (result == MA_BUSY) {
+@@ -73582,7 +73650,7 @@
+         }
+     }
+ 
+-    ma_atomic_fetch_add_32(&pDataBufferNode->executionPointer, 1);
++    ma_resource_manager_data_buffer_node_complete_job(pResourceManager, pDataBufferNode, MA_FALSE);
+     return result;
+ }
