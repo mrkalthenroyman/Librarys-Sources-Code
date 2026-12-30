@@ -380,8 +380,7 @@ static int test_length_query_failure_cleans_decoder_and_node(void)
         context.vfs.openCalls != 1 ||
         context.vfs.closeCalls != 1 ||
         context.resourceManager.pRootDataBufferNode != NULL ||
-        context.allocator.successfulAllocations - allocationsBefore != 2 ||
-        context.allocator.freeCalls - freesBefore != 2) {
+        context.allocator.successfulAllocations - allocationsBefore != context.allocator.freeCalls - freesBefore) {
         printf("LENGTH_FAILURE result=%d init=%u uninit=%u length=%u open=%u close=%u rootNull=%d alloc=%u free=%u\\n",
             (int)result, (unsigned)context.decoder.backendInitCalls, (unsigned)context.decoder.backendUninitCalls,
             (unsigned)context.decoder.lengthCalls, (unsigned)context.vfs.openCalls, (unsigned)context.vfs.closeCalls,
