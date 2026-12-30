@@ -15584,3 +15584,98 @@ separately when completed.
 ======================================================================
 END OF CI BUILD-RECIPE FIX
 ======================================================================
+
+
+======================================================================
+COMPLETE HEADER-REPLAY + CURSOR TEST PASS — 2026-12-30
+======================================================================
+
+Final validated review-branch commit:
+  f69ccc40ef30edb7194cc07f78b9dfbd9778e82b
+Branch:
+  review/ma-fork-fixed-v17-reconciliation
+
+GitHub Actions:
+  Run: https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52756932919
+  Conclusion: SUCCESS
+  Runner: Ubuntu 24.04 / GCC
+  Job: paged-buffer-regression
+
+Successful steps:
+1. Verified the immutable upstream snapshot using upstream/SHA256SUMS.
+2. Replayed the complete ordered patch stack 0001–0021 successfully.
+3. Built and ran paged-audio-buffer-cursor successfully.
+4. Ran make warnings CC=gcc successfully.
+5. Uploaded replay diagnostics; no failed hunk/reject remained for this run.
+
+Corrections required to reach this result:
+
+PATCH 0008
+- Re-anchored the MA_SIZE_MAX_IS_64BIT definition beside MA_SIZE_MAX using
+  a zero-context insertion; corrected the unified-diff line counts.
+
+PATCH 0009
+- Regenerated the complete checked PCM ring-buffer patch against the exact
+  post-0001–0008 header, rather than continuing to hand-adjust fragile hunk
+  offsets. The helper now sits immediately after ma_pcm_rb_get_bpf().
+- The regenerated patch contains the checked frame-to-byte helper, the
+  ma_pcm_rb_init_ex size guards, and checked read/write/commit/seek wrappers.
+- Corrected the last API hunk count to old=30/new=54.
+- The generated patch passed a local patch --dry-run against the exact
+  post-0001–0008 header before being committed.
+
+PATCH 0017
+- Corrected the ma_audio_buffer_ref_map replacement hunk from 47 to 48
+  added lines; the old count had dropped its closing brace during replay.
+- Added ma_result result to ma_paged_audio_buffer_data_allocate_page(),
+  where the checked ma_get_pcm_frame_range_size() call needs the variable.
+- Corrected that allocation hunk's added-line count from 44 to 45.
+
+PATCH 0019
+- Added the missing ma_result result declaration used for the custom
+  resampler callback result.
+- Corrected the unified-diff new-line count from 50 to 52 so the closing
+  block and function braces are retained when the patch is applied.
+
+PATCH 0021
+- Preserved 64-bit paged-buffer cursor semantics:
+    relativeCursor += framesToReadThisIteration;
+    ma_uint64 foundRelativeCursor;
+    foundRelativeCursor = frameIndex - pageRangeBeg;
+- Corrected the ppDecoder assertion context spacing to match upstream.
+- Added cursor/length/seek/read regression coverage in
+  tests/paged_audio_buffer_cursor.c and included it in make check.
+
+Patch-header audit:
+- Every unified-diff hunk in patches 0001–0021 was checked against its actual
+  old/new context-line counts after these corrections.
+- No hunk-count mismatch remained at the validated commit.
+
+Focused regression coverage passed:
+- 64-bit seek beyond UINT32_MAX.
+- Overflow while summing page lengths; output length remains initialized.
+- Failed seek leaves current page and cursor values unchanged.
+- Partial read reports exact frame count and copied sample data.
+- Zero-length page is skipped correctly before reading the next page.
+
+Important scope limitation:
+- This pass validates the ordered header replay, the paged-buffer focused
+  regression, and the GCC warning/build target on Ubuntu 24.04.
+- It does NOT yet constitute complete behavioral validation of the Resource
+  Manager parts of patch 0021. Dedicated tests are still required for decoder
+  partial progress with MA_SUCCESS/MA_AT_END/error results, over-reported
+  frame counts, decoded-page append failure/ownership cleanup, and decoded
+  frame counter overflow.
+- Native audio hardware/backends, other OSes, 32-bit targets and ARM targets
+  are not validated by this CI run.
+
+Branch discipline:
+- main remains unchanged at:
+  2b02514d16891bcef7d69f672d2fe91fd5bfc0bd
+- reconcile/fixed-v17-s1-s45 remains a separate branch and was not merged.
+- Do not mark patch 0021 fully accepted until the outstanding Resource
+  Manager-specific regression coverage is added and passes.
+
+======================================================================
+END OF COMPLETE HEADER-REPLAY + CURSOR TEST PASS
+======================================================================
