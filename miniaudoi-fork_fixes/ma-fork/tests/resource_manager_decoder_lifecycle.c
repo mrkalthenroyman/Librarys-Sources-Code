@@ -10,6 +10,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 typedef struct test_allocator
 {
@@ -24,6 +25,9 @@ typedef struct test_vfs
     ma_vfs_callbacks callbacks;
     ma_uint32 openCalls;
     ma_uint32 closeCalls;
+    ma_uint8 data[8];
+    size_t dataSize;
+    size_t dataCursor;
 } test_vfs;
 
 typedef struct test_decoder_state test_decoder_state;
@@ -126,14 +130,28 @@ static ma_result test_vfs_close(ma_vfs* pVFS, ma_vfs_file file)
 
 static ma_result test_vfs_read(ma_vfs* pVFS, ma_vfs_file file, void* pDst, size_t sizeInBytes, size_t* pBytesRead)
 {
-    (void)pVFS;
-    (void)file;
-    (void)pDst;
-    (void)sizeInBytes;
-    if (pBytesRead != NULL) {
-        *pBytesRead = 0;
+    test_vfs* pTestVFS = (test_vfs*)pVFS;
+    size_t bytesToRead;
+
+    if (file != (ma_vfs_file)pVFS || (pDst == NULL && sizeInBytes > 0)) {
+        return MA_INVALID_ARGS;
     }
-    return MA_AT_END;
+
+    bytesToRead = pTestVFS->dataSize - pTestVFS->dataCursor;
+    if (bytesToRead > sizeInBytes) {
+        bytesToRead = sizeInBytes;
+    }
+
+    if (bytesToRead > 0) {
+        memcpy(pDst, pTestVFS->data + pTestVFS->dataCursor, bytesToRead);
+        pTestVFS->dataCursor += bytesToRead;
+    }
+
+    if (pBytesRead != NULL) {
+        *pBytesRead = bytesToRead;
+    }
+
+    return bytesToRead > 0 ? MA_SUCCESS : MA_AT_END;
 }
 
 static ma_result test_vfs_write(ma_vfs* pVFS, ma_vfs_file file, const void* pSrc, size_t sizeInBytes, size_t* pBytesWritten)
@@ -150,32 +168,43 @@ static ma_result test_vfs_write(ma_vfs* pVFS, ma_vfs_file file, const void* pSrc
 
 static ma_result test_vfs_seek(ma_vfs* pVFS, ma_vfs_file file, ma_int64 offset, ma_seek_origin origin)
 {
-    (void)pVFS;
-    (void)file;
-    (void)offset;
-    (void)origin;
+    test_vfs* pTestVFS = (test_vfs*)pVFS;
+    ma_int64 base;
+    ma_int64 target;
+
+    if (file != (ma_vfs_file)pVFS) {
+        return MA_INVALID_ARGS;
+    }
+
+    base = origin == ma_seek_origin_start ? 0 :
+           origin == ma_seek_origin_current ? (ma_int64)pTestVFS->dataCursor :
+           (ma_int64)pTestVFS->dataSize;
+    target = base + offset;
+    if (target < 0 || (ma_uint64)target > pTestVFS->dataSize) {
+        return MA_BAD_SEEK;
+    }
+
+    pTestVFS->dataCursor = (size_t)target;
     return MA_SUCCESS;
 }
 
 static ma_result test_vfs_tell(ma_vfs* pVFS, ma_vfs_file file, ma_int64* pCursor)
 {
-    (void)pVFS;
-    (void)file;
-    if (pCursor == NULL) {
+    test_vfs* pTestVFS = (test_vfs*)pVFS;
+    if (file != (ma_vfs_file)pVFS || pCursor == NULL) {
         return MA_INVALID_ARGS;
     }
-    *pCursor = 0;
+    *pCursor = (ma_int64)pTestVFS->dataCursor;
     return MA_SUCCESS;
 }
 
 static ma_result test_vfs_info(ma_vfs* pVFS, ma_vfs_file file, ma_file_info* pInfo)
 {
-    (void)pVFS;
-    (void)file;
-    if (pInfo == NULL) {
+    test_vfs* pTestVFS = (test_vfs*)pVFS;
+    if (file != (ma_vfs_file)pVFS || pInfo == NULL) {
         return MA_INVALID_ARGS;
     }
-    pInfo->sizeInBytes = 0;
+    pInfo->sizeInBytes = pTestVFS->dataSize;
     return MA_SUCCESS;
 }
 
@@ -314,6 +343,11 @@ static ma_result test_context_init(test_context* pContext, ma_result lengthResul
     pContext->decoder.lengthResult = lengthResult;
     pContext->decoder.lengthInFrames = lengthInFrames;
     pContext->decoder.pAllocator = &pContext->allocator;
+    pContext->vfs.data[0] = 0x52;
+    pContext->vfs.data[1] = 0x4D;
+    pContext->vfs.data[2] = 0x54;
+    pContext->vfs.data[3] = 0x31;
+    pContext->vfs.dataSize = 4;
 
     pContext->vfs.callbacks.onOpen = test_vfs_open;
     pContext->vfs.callbacks.onClose = test_vfs_close;
@@ -521,6 +555,73 @@ static int test_unknown_length_bypasses_length_query(void)
     return 0;
 }
 
+
+static int test_connector_failure_releases_encoded_node_and_source(void)
+{
+    test_context context;
+    ma_result result;
+    ma_bool32 rootWasCleared;
+    ma_bool32 dataBufferWasCleared;
+    ma_uint32 allocationsBefore;
+    ma_uint32 freesBefore;
+
+    result = test_context_init(&context, MA_SUCCESS, 32, 0);
+    if (result != MA_SUCCESS) return 1;
+
+    /* The file load succeeds, but no built-in or custom memory decoder is available. */
+    context.dataSourceConfig.flags = 0;
+    g_testDecoderBackendVTable.onInit = NULL;
+
+    allocationsBefore = context.allocator.successfulAllocations;
+    freesBefore = context.allocator.freeCalls;
+
+    result = ma_resource_manager_data_buffer_init_ex(
+        &context.resourceManager,
+        &context.dataSourceConfig,
+        &context.dataBuffer
+    );
+
+    rootWasCleared = (context.resourceManager.pRootDataBufferNode == NULL);
+    dataBufferWasCleared = (context.dataBuffer.pNode == NULL &&
+                            context.dataBuffer.pResourceManager == NULL);
+
+    /* Clean up the still-owned reference on the unfixed implementation to keep this test leak-free. */
+    if (context.dataBuffer.pNode != NULL) {
+        ma_resource_manager_data_buffer_node_unacquire(
+            &context.resourceManager,
+            context.dataBuffer.pNode,
+            NULL,
+            NULL
+        );
+        ma_data_source_uninit(&context.dataBuffer.ds);
+        MA_ZERO_OBJECT(&context.dataBuffer);
+    }
+
+    g_testDecoderBackendVTable.onInit = test_decoder_backend_init;
+
+    if (result == MA_SUCCESS ||
+        context.vfs.openCalls != 1 ||
+        context.vfs.closeCalls != 1 ||
+        !rootWasCleared ||
+        !dataBufferWasCleared ||
+        context.allocator.successfulAllocations - allocationsBefore !=
+            context.allocator.freeCalls - freesBefore) {
+        printf("CONNECTOR_FAILURE result=%d open=%u close=%u rootCleared=%u bufferCleared=%u alloc=%u free=%u\\n",
+            (int)result,
+            (unsigned)context.vfs.openCalls,
+            (unsigned)context.vfs.closeCalls,
+            (unsigned)rootWasCleared,
+            (unsigned)dataBufferWasCleared,
+            (unsigned)(context.allocator.successfulAllocations - allocationsBefore),
+            (unsigned)(context.allocator.freeCalls - freesBefore));
+        test_context_uninit(&context);
+        return 2;
+    }
+
+    test_context_uninit(&context);
+    return 0;
+}
+
 int main(void)
 {
     int result;
@@ -529,6 +630,7 @@ int main(void)
     if (result == 0) result = test_decoder_postinit_failure_closes_vfs_once();
     if (result == 0) result = test_decoded_buffer_allocation_failure_cleans_decoder();
     if (result == 0) result = test_unknown_length_bypasses_length_query();
+    if (result == 0) result = test_connector_failure_releases_encoded_node_and_source();
 
     if (result != 0) {
         printf("RESOURCE_MANAGER_DECODER_LIFECYCLE=FAIL (%d)\n", result);
