@@ -95,3 +95,32 @@ The pinned Decoder read path contained several issues that became more important
 The patch also checks the requested output span before reading, validates cache cursor/capacity invariants and the backend format against the initialized converter, prevents Decoder cursor overflow, and invalidates cache/resampler state after a successful logical seek. It does not change public structures or signatures.
 
 The regression source is wired to `make check` but is not yet compiled or run. Static focused patch-context matching is not a full stack replay; run the combined patch application, generated-header build, targeted tests and sanitizer checks before treating this batch as validated.
+
+
+## Paged audio buffer and Resource Manager cursor safety (patch 0021)
+
+Patch 0021 adds overflow-checked paged-buffer length accumulation, guarded reads,
+transactional seek state updates, checked decoded-buffer sizing, decoder cleanup
+when a length query fails, and preservation of valid partial frames decoded
+alongside a non-success result.
+
+A static review against the immutable 0.11.26 declarations caught and corrected
+two unintended 64-bit-to-32-bit conversions in the first draft:
+- `ma_paged_audio_buffer.relativeCursor` and
+  `ma_paged_audio_buffer_page.sizeInFrames` are both `ma_uint64`.
+- The read cursor now adds the full `ma_uint64` frame count.
+- The seek-local `foundRelativeCursor` is now `ma_uint64`, with no narrowing
+  cast when the page-relative position is stored.
+
+Regression source `tests/paged_audio_buffer_cursor.c` is now wired to the
+`paged-audio-buffer-cursor` target and the aggregate `make check` target. It
+covers a seek beyond `UINT32_MAX`, cumulative page-length overflow, unchanged
+live cursor state after a failed seek, and a short read that returns the actual
+frame count and data.
+
+**Validation remains pending:** the new test has not yet been compiled or run
+against the generated header in this environment. The Resource Manager portion
+of patch 0021 still needs its own focused tests for decoder partial progress,
+over-reported counts, page ownership and failure cleanup. The complete ordered
+0001–0021 replay, warning checks, sanitizer runs and platform-specific builds
+must pass before patch 0021 is accepted.
