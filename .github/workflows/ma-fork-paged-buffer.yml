@@ -34,7 +34,7 @@ jobs:
 
       - name: Run paged audio buffer cursor regressions
         working-directory: miniaudoi-fork_fixes/ma-fork
-        run: make paged-audio-buffer-cursor CC=gcc
+        run: make paged-audio-buffer-cursor resource-manager-decoded-page-progress CC=gcc
 
       - name: Compile library and extensions with warning checks
         working-directory: miniaudoi-fork_fixes/ma-fork
