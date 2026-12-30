@@ -307,7 +307,7 @@
 -
 -    MA_ASSERT(pResourceManager != NULL);
 -    MA_ASSERT(pDataBufferNode  != NULL);
--    MA_ASSERT(ppDecoder         != NULL);
+-    MA_ASSERT(ppDecoder        != NULL);
 -    MA_ASSERT(pFilePath != NULL || pFilePathW != NULL);
 -
 -    *ppDecoder = NULL;  /* For safety. */
@@ -398,7 +398,7 @@
 +
 +    MA_ASSERT(pResourceManager != NULL);
 +    MA_ASSERT(pDataBufferNode  != NULL);
-+    MA_ASSERT(ppDecoder         != NULL);
++    MA_ASSERT(ppDecoder        != NULL);
 +    MA_ASSERT(pFilePath != NULL || pFilePathW != NULL);
 +
 +    *ppDecoder = NULL;  /* For safety. */
