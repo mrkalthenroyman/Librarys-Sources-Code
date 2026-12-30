@@ -382,6 +382,12 @@ static int test_length_query_failure_cleans_decoder_and_node(void)
         context.resourceManager.pRootDataBufferNode != NULL ||
         context.allocator.successfulAllocations - allocationsBefore != 2 ||
         context.allocator.freeCalls - freesBefore != 2) {
+        printf("LENGTH_FAILURE result=%d init=%u uninit=%u length=%u open=%u close=%u rootNull=%d alloc=%u free=%u\\n",
+            (int)result, (unsigned)context.decoder.backendInitCalls, (unsigned)context.decoder.backendUninitCalls,
+            (unsigned)context.decoder.lengthCalls, (unsigned)context.vfs.openCalls, (unsigned)context.vfs.closeCalls,
+            context.resourceManager.pRootDataBufferNode == NULL,
+            (unsigned)(context.allocator.successfulAllocations - allocationsBefore),
+            (unsigned)(context.allocator.freeCalls - freesBefore));
         test_context_uninit(&context);
         return 2;
     }
@@ -411,6 +417,11 @@ static int test_decoder_postinit_failure_closes_vfs_once(void)
         context.vfs.openCalls != 1 ||
         context.vfs.closeCalls != 1 ||
         context.resourceManager.pRootDataBufferNode != NULL) {
+        printf("POSTINIT_FAILURE result=%d expected=%d init=%u uninit=%u length=%u open=%u close=%u rootNull=%d\\n",
+            (int)result, (int)MA_INVALID_ARGS, (unsigned)context.decoder.backendInitCalls,
+            (unsigned)context.decoder.backendUninitCalls, (unsigned)context.decoder.lengthCalls,
+            (unsigned)context.vfs.openCalls, (unsigned)context.vfs.closeCalls,
+            context.resourceManager.pRootDataBufferNode == NULL);
         test_context_uninit(&context);
         return 2;
     }
@@ -450,6 +461,14 @@ static int test_decoded_buffer_allocation_failure_cleans_decoder(void)
         context.resourceManager.pRootDataBufferNode != NULL ||
         context.allocator.successfulAllocations - successfulAllocationsBefore != 2 ||
         context.allocator.freeCalls - freesBefore != 2) {
+        printf("ALLOCATION_FAILURE result=%d expected=%d init=%u uninit=%u length=%u open=%u close=%u rootNull=%d alloc=%u successAlloc=%u free=%u\\n",
+            (int)result, (int)MA_OUT_OF_MEMORY, (unsigned)context.decoder.backendInitCalls,
+            (unsigned)context.decoder.backendUninitCalls, (unsigned)context.decoder.lengthCalls,
+            (unsigned)context.vfs.openCalls, (unsigned)context.vfs.closeCalls,
+            context.resourceManager.pRootDataBufferNode == NULL,
+            (unsigned)(context.allocator.allocationCalls - allocationsBefore),
+            (unsigned)(context.allocator.successfulAllocations - successfulAllocationsBefore),
+            (unsigned)(context.allocator.freeCalls - freesBefore));
         test_context_uninit(&context);
         return 2;
     }
@@ -481,6 +500,10 @@ static int test_unknown_length_bypasses_length_query(void)
         context.vfs.closeCalls != 1 ||
         context.resourceManager.pRootDataBufferNode == NULL ||
         ma_resource_manager_data_buffer_node_get_data_supply_type(context.dataBuffer.pNode) != ma_resource_manager_data_supply_type_decoded_paged) {
+        printf("UNKNOWN_LENGTH result=%d init=%u uninit=%u length=%u open=%u close=%u rootNull=%d\\n",
+            (int)result, (unsigned)context.decoder.backendInitCalls, (unsigned)context.decoder.backendUninitCalls,
+            (unsigned)context.decoder.lengthCalls, (unsigned)context.vfs.openCalls, (unsigned)context.vfs.closeCalls,
+            context.resourceManager.pRootDataBufferNode == NULL);
         test_context_uninit(&context);
         return 2;
     }
