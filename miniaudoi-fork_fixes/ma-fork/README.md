@@ -224,3 +224,20 @@ The current async tests also do not yet cover simultaneous worker threads,
 queue saturation, failure while re-posting an out-of-order job, or
 `data_buffer_uninit()` racing an active page decode. Keep those as explicit
 validation gaps until the queue-full behavior is corrected and stress-tested.
+
+
+## Resource Manager queue-saturation baseline reproducer
+
+The lifecycle regression includes a deterministic, pre-fix reproducer for the
+last-reference node cleanup path. With `NON_BLOCKING`, zero workers, and queue
+capacity 2 (one usable job slot), node acquisition fills the queue; connector
+job submission fails; and the cleanup's free-node submission also fails.
+After the earlier load job retires, the queue is empty and the test allocator
+shows one orphan allocation (4 successful allocations, 3 frees). This is a
+confirmed baseline defect, not a fixed behavior.
+
+CI run [52851851113](https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52851851113) passed while intentionally asserting
+`QUEUE_NODE_FREE_SATURATION=REPRODUCED`. Patch replay 0001–0022, the paged
+buffer cursor and decoded-page tests, the lifecycle suite, and the GCC warning
+build all passed. Once the implementation is corrected, invert the reproducer
+so it requires a balanced allocation/free count and no missing free job.
