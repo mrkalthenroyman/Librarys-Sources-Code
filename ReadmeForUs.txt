@@ -15779,3 +15779,88 @@ Branch discipline:
 ======================================================================
 END OF RESOURCE MANAGER DECODED-PAGE REGRESSION + CLEAN WARNING CI
 ======================================================================
+
+
+======================================================================
+RESOURCE MANAGER CONNECTOR-FAILURE CLEANUP — PATCH 0022 — 2026-12-30
+======================================================================
+
+Reproduced defect before patch:
+- Use a fake VFS that successfully opens, reports a 4-byte encoded asset,
+  reads the full payload and closes the file.
+- Disable all built-in decoder backends and make the custom vtable unable to
+  initialize from memory.
+- The Resource Manager successfully loads the encoded node, then fails while
+  initializing the data-buffer Decoder connector.
+- Before patch 0022, init_ex returned MA_NO_BACKEND (-203), but:
+    pRootDataBufferNode remained non-NULL;
+    dataBuffer.pNode remained non-NULL;
+    dataBuffer.pResourceManager remained non-NULL.
+  The VFS open/close pair was balanced, and the test had to clean up the node
+  manually after recording the failed state.
+- Reproduction log:
+    CONNECTOR_FAILURE result=-203 open=1 close=1
+      rootCleared=0 bufferCleared=0 alloc=2 free=2
+
+Patch added:
+  miniaudoi-fork_fixes/ma-fork/patches/
+    0022-cleanup-failed-data-buffer-initialization.patch
+
+Correction:
+1. Synchronous connector-init failure now:
+   - releases the acquired Resource Manager node reference;
+   - uninitializes the already-initialized data-source base;
+   - zeroes the public data-buffer object;
+   - signals the pipeline notifications after cleanup.
+2. The shared asynchronous/job error path now performs the same
+   data-source uninitialization and object zeroing after releasing the node.
+3. No public API, struct layout or ABI change.
+
+Regression extension:
+  tests/resource_manager_decoder_lifecycle.c
+
+The fake VFS now supplies a real 4-byte payload and can be used for encoded
+connector failure tests. The lifecycle test covers:
+- Decoder length-query failure and backend/VFS cleanup.
+- Decoder post-init/converter failure and exactly-once VFS close.
+- Decoded PCM allocation failure after the successful length query.
+- UNKNOWN_LENGTH bypassing the Decoder length query.
+- Encoded file load succeeds but connector Decoder initialization fails:
+  the node is removed, data-source base is uninitialized, dataBuffer is reset,
+  and successful allocator calls balance frees.
+
+Final CI for code commit:
+  Commit tested: e6d717d9ba60b0168d9740b2131b31dab1dc7e02
+  Run: 52778598096
+  https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52778598096
+  Result: SUCCESS
+  Runner: Ubuntu 24.04 / GCC
+
+Successful verification:
+- SHA256 of immutable upstream snapshot.
+- Complete ordered patch replay 0001–0022.
+- PAGED_AUDIO_BUFFER_CURSOR=PASS
+- RESOURCE_MANAGER_DECODED_PAGE_PROGRESS=PASS
+- RESOURCE_MANAGER_DECODER_LIFECYCLE=PASS
+- make warnings CC=gcc, with no compiler warnings in the captured log.
+- ASan/UBSan/float-cast-overflow enabled for the focused test executables.
+
+Scope notes:
+- This is focused lifecycle regression coverage plus the library/extension
+  warning build; it is not a pass of the entire broader make check suite.
+- The newly covered encoded-connector failure was dynamically reproduced
+  before patch 0022 and passes after the correction.
+- Other non-tested platform/backend limitations remain: hardware backends,
+  non-Linux operating systems, 32-bit and ARM targets.
+- append_page failure from valid Resource Manager inputs remains an unreachable
+  defensive branch and is not claimed as dynamically tested.
+
+Branch discipline:
+- The final code commit under test is e6d717d9ba60b0168d9740b2131b31dab1dc7e02.
+- README documentation was updated separately after that code commit.
+- main remains unchanged at 2b02514d16891bcef7d69f672d2fe91fd5bfc0bd.
+- reconcile/fixed-v17-s1-s45 remains separate and unmerged.
+
+======================================================================
+END OF RESOURCE MANAGER CONNECTOR-FAILURE CLEANUP — PATCH 0022
+======================================================================
