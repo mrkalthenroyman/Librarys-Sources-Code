@@ -15679,3 +15679,103 @@ Branch discipline:
 ======================================================================
 END OF COMPLETE HEADER-REPLAY + CURSOR TEST PASS
 ======================================================================
+
+
+======================================================================
+RESOURCE MANAGER DECODED-PAGE REGRESSION + CLEAN WARNING CI — 2026-12-30
+======================================================================
+
+Final review-branch commit:
+  e756264752db3138893e743d6fc2b879db8affde
+
+Successful GitHub Actions run:
+  https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52759521229
+  Run: 52759521229
+  Result: SUCCESS
+  Runner: Ubuntu 24.04 / GCC
+
+Confirmed successful steps:
+1. SHA256 verification of the immutable upstream snapshot.
+2. Full ordered patch replay, 0001 through 0021.
+3. paged-audio-buffer-cursor regression:
+     PAGED_AUDIO_BUFFER_CURSOR=PASS
+4. resource-manager-decoded-page-progress regression:
+     RESOURCE_MANAGER_DECODED_PAGE_PROGRESS=PASS
+5. make warnings CC=gcc:
+   success with NO compiler warnings in the captured log.
+6. Patch replay diagnostics uploaded successfully.
+
+New test:
+  miniaudoi-fork_fixes/ma-fork/tests/
+    resource_manager_decoded_page_progress.c
+
+Make target:
+  resource-manager-decoded-page-progress
+Included in:
+  make check
+Also explicitly run by:
+  .github/workflows/ma-fork-paged-buffer.yml
+
+Resource Manager scenarios covered and passing:
+- Partial decoded frames with MA_SUCCESS are retained and counted.
+- Partial decoded frames accompanied by MA_AT_END are retained. Note:
+  ma_data_source_read_pcm_frames() intentionally normalizes MA_AT_END to
+  MA_SUCCESS when it has processed one or more frames; it returns MA_AT_END
+  when no frames were processed. The test expectation follows this API
+  contract, rather than expecting the lower-level callback code unchanged.
+- Partial decoded frames accompanied by MA_IO_ERROR are retained and counted,
+  while the original error is propagated.
+- A successful decode returning zero frames frees the unattached page and
+  reports MA_AT_END.
+- A decoder/source that over-reports the supplied frame capacity is rejected;
+  the page is freed and never attached.
+- Decoded-frame counter overflow is rejected before updating the counter;
+  the page is freed and never attached.
+- Page-allocation failure returns MA_OUT_OF_MEMORY and does not attempt to
+  free or append a page that was never allocated.
+- The allocation callback records page ownership: appended pages are freed
+  exactly once during paged-data uninitialization; discarded pages are freed
+  immediately exactly once.
+
+Append-failure branch limitation:
+- ma_paged_audio_buffer_data_append_page() rejects only NULL pData or NULL
+  pPage before linking. In the Resource Manager path, pData is the existing
+  valid decodedPaged.data object, and pPage is the non-NULL output of a
+  successful page allocation. Therefore there is no legitimate allocator
+  failure or normal runtime input that can make this append call fail.
+- The Resource Manager's defensive free-on-append-failure branch remains
+  present, but cannot be reached by a valid-input black-box test without
+  injecting an artificial fault or corrupting internal pointers.
+- Do not claim that this specific append-failure branch was dynamically
+  executed. Its ownership cleanup is verified by source inspection; normal
+  allocation, append, discard, and final-uninit ownership paths are covered.
+
+Final patch 0021 warning correction:
+- GCC reported that pCurrent->pAudioData == NULL is always false because
+  pAudioData is an array member within ma_paged_audio_buffer_page, not a
+  nullable pointer field.
+- Removed this impossible check while retaining pCurrent pointer validation
+  and checked input/output frame-offset validation.
+- Corrected the affected hunk's added-line count and the new starting line
+  positions of all following hunks.
+- Replayed the full ordered 0001–0021 patch stack again after the correction.
+- The final make warnings CC=gcc run reported no compiler warnings.
+
+Final validation scope:
+- Confirmed: immutable snapshot hash, ordered patch replay 0001–0021,
+  paged-buffer cursor tests, Resource Manager decoded-page tests, GCC warning
+  build of the library and extensions on Ubuntu 24.04.
+- Not yet validated: real audio hardware/backends, non-Linux operating
+  systems, 32-bit targets, ARM targets, and the full broader make check suite.
+- The append-failure-only branch described above was not dynamically entered.
+
+Branch discipline:
+- main remains unchanged at:
+  2b02514d16891bcef7d69f672d2fe91fd5bfc0bd
+- review branch final head:
+  e756264752db3138893e743d6fc2b879db8affde
+- reconcile/fixed-v17-s1-s45 remains separate and unmerged.
+
+======================================================================
+END OF RESOURCE MANAGER DECODED-PAGE REGRESSION + CLEAN WARNING CI
+======================================================================
