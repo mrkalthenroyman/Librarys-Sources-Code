@@ -16016,3 +16016,46 @@ defects. main and reconcile/fixed-v17-s1-s45 remain untouched and unmerged.
 ======================================================================
 END OF RESOURCE MANAGER ASYNC LIFECYCLE + WAIT_INIT REVIEW
 ======================================================================
+
+
+
+RESOURCE MANAGER QUEUE SATURATION REVIEW — PATCH 0023 DESIGN (2026-12-30)
+
+Reviewed the exact queue lifecycle against the pinned upstream miniaudio 0.11.26
+header and patches 0001–0022. The detailed design note is committed at
+`miniaudoi-fork_fixes/ma-fork/resource-manager-queue-saturation-design.md`.
+
+Additional source-confirmed findings:
+- The job queue allocates a dummy head slot at initialization; configured
+  capacity 2 therefore permits one active queued job in the current
+  implementation.
+- `ma_resource_manager_data_stream_uninit()` does not check inline
+  notification initialization or the free-job post result, then waits
+  unconditionally. A full queue can leave that notification unsignalled.
+- `ma_resource_manager_data_stream_init_ex()` reserves its load order before
+  posting; on post failure it frees transient paths/fences but leaves the
+  public stream initialized with a busy result and an outstanding order.
+- `ma_resource_manager_data_stream_seek_to_pcm_frame()` mutates the seek
+  counter, cursor and page-valid state before posting. A failed post leaves
+  those mutations in place.
+- `ma_resource_manager_data_stream_unmap()` advances cursor/page state before
+  posting the refill job. A failed post leaves the refill job missing.
+- Several Resource Manager handlers re-post an already-dequeued job when it
+  is out of order. Failure of that re-post can lose the job and strand its
+  execution order. Patch 0001's node-page helper covers only its own new page
+  reservation, not all generic re-post branches.
+
+Patch 0023 should remain focused on terminal cleanup jobs:
+`FREE_DATA_BUFFER_NODE`, `FREE_DATA_BUFFER`, and `FREE_DATA_STREAM`. The
+current preferred design direction is to preserve each reserved free-job
+order and, after a failed queue post, use a nonblocking helping mechanism to
+retire earlier work before invoking the same free-job processor inline.
+Implementing this safely requires an internal queue try-pop and careful
+treatment of unrelated jobs that may themselves need to re-post. A plain
+counter rollback, a passive spin, or a blocking queue wait is not accepted as
+a complete solution.
+
+The stream init/seek/unmap admission failures and generic out-of-order re-post
+failures are recorded as a separate follow-up batch. No implementation has
+been changed and none of these newly identified paths is claimed fixed. Queue
+saturation regression tests and threaded sanitizer stress remain required.
