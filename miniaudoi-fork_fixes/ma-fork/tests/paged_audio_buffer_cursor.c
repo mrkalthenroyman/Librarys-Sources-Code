@@ -145,6 +145,63 @@ static int test_short_read_preserves_count_and_data(void)
     return 0;
 }
 
+
+static int test_read_skips_empty_page(void)
+{
+    ma_paged_audio_buffer_data data;
+    ma_paged_audio_buffer buffer;
+    ma_paged_audio_buffer_config config;
+    ma_paged_audio_buffer_page* pEmptyPage = NULL;
+    ma_paged_audio_buffer_page* pAudioPage = NULL;
+    const ma_uint8 source[1] = {0x5A};
+    ma_uint8 output[1] = {0};
+    ma_uint64 framesRead = 99;
+    ma_result result;
+
+    result = ma_paged_audio_buffer_data_init(ma_format_u8, 1, &data);
+    if (result != MA_SUCCESS) return 1;
+
+    result = ma_paged_audio_buffer_data_allocate_page(&data, 0, NULL, NULL, &pEmptyPage);
+    if (result != MA_SUCCESS) return 2;
+    result = ma_paged_audio_buffer_data_append_page(&data, pEmptyPage);
+    if (result != MA_SUCCESS) {
+        ma_paged_audio_buffer_data_free_page(&data, pEmptyPage, NULL);
+        return 3;
+    }
+
+    result = ma_paged_audio_buffer_data_allocate_page(&data, 1, source, NULL, &pAudioPage);
+    if (result != MA_SUCCESS) {
+        ma_paged_audio_buffer_data_uninit(&data, NULL);
+        return 4;
+    }
+    result = ma_paged_audio_buffer_data_append_page(&data, pAudioPage);
+    if (result != MA_SUCCESS) {
+        ma_paged_audio_buffer_data_free_page(&data, pAudioPage, NULL);
+        ma_paged_audio_buffer_data_uninit(&data, NULL);
+        return 5;
+    }
+
+    config = ma_paged_audio_buffer_config_init(&data);
+    result = ma_paged_audio_buffer_init(&config, &buffer);
+    if (result != MA_SUCCESS) {
+        ma_paged_audio_buffer_data_uninit(&data, NULL);
+        return 6;
+    }
+
+    result = ma_paged_audio_buffer_read_pcm_frames(&buffer, output, 1, &framesRead);
+    if (result != MA_AT_END || framesRead != 1 ||
+        output[0] != source[0] || buffer.pCurrent != pAudioPage ||
+        buffer.relativeCursor != 1 || buffer.absoluteCursor != 1) {
+        ma_paged_audio_buffer_uninit(&buffer);
+        ma_paged_audio_buffer_data_uninit(&data, NULL);
+        return 7;
+    }
+
+    ma_paged_audio_buffer_uninit(&buffer);
+    ma_paged_audio_buffer_data_uninit(&data, NULL);
+    return 0;
+}
+
 int main(void)
 {
     int result;
@@ -170,6 +227,12 @@ int main(void)
     result = test_short_read_preserves_count_and_data();
     if (result != 0) {
         printf("PAGED_AUDIO_BUFFER_CURSOR=FAIL test=short-read code=%d\n", result);
+        return 1;
+    }
+
+    result = test_read_skips_empty_page();
+    if (result != 0) {
+        printf("PAGED_AUDIO_BUFFER_CURSOR=FAIL test=empty-page code=%d\\n", result);
         return 1;
     }
 
