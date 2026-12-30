@@ -859,6 +859,7 @@
 +    ma_paged_audio_buffer_page* pPage;
 +    size_t allocationSize;
 +    size_t pageDataSizeInBytes;
++    ma_result result;
 +
 +    if (ppPage == NULL) {
 +        return MA_INVALID_ARGS;
