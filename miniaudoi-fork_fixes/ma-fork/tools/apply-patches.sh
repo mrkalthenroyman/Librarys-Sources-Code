@@ -7,7 +7,8 @@ sha=$(cut -d' ' -f1 upstream/SHA256SUMS)
 echo "$sha  upstream/miniaudio.h" | sha256sum -c - >/dev/null || { echo "upstream/miniaudio.h does not match upstream/SHA256SUMS"; exit 1; }
 cp upstream/miniaudio.h build/miniaudio.h
 for p in patches/*.patch; do
-    patch -s -p1 -d build < "$p"
+    echo "applying $(basename "$p")"
+    patch --verbose -p1 -d build < "$p"
     echo "applied $(basename "$p")"
 done
 cp src/miniaudio.c build/miniaudio.c
