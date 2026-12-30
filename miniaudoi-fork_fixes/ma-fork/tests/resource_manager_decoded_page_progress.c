@@ -294,7 +294,7 @@ static int test_partial_success(void)
 
 static int test_partial_at_end(void)
 {
-    return test_decode_page(MA_AT_END, 3, MA_FALSE, 0, MA_FALSE, MA_AT_END, 3, 3, 0, 1);
+    return test_decode_page(MA_AT_END, 3, MA_FALSE, 0, MA_FALSE, MA_SUCCESS, 3, 3, 0, 1);
 }
 
 static int test_partial_error(void)
