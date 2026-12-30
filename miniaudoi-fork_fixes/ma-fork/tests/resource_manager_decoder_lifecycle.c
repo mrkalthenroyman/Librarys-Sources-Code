@@ -827,8 +827,13 @@ static int test_queue_full_reproduces_missing_node_free_job(void)
         MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_ASYNC |
         MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_UNKNOWN_LENGTH;
 
-    allocationsBefore = context.allocator.successfulAllocations;
-    freesBefore = context.allocator.freeCalls;
+    /*
+    test_context_init() zeroes the allocator counters before initializing the
+    Resource Manager. Keep the baseline at zero so Resource Manager teardown
+    frees (whose allocations happened during setup) are included symmetrically.
+    */
+    allocationsBefore = 0;
+    freesBefore = 0;
 
     /*
     Node acquisition posts LOAD_DATA_BUFFER_NODE into the only usable slot.
