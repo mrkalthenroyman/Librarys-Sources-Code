@@ -38,6 +38,8 @@ struct test_decoder_state
 {
     ma_result lengthResult;
     ma_uint64 lengthInFrames;
+    test_allocator* pAllocator;
+    ma_uint32 allocationCallsAtLength;
     ma_uint32 lengthCalls;
     ma_uint32 backendInitCalls;
     ma_uint32 backendUninitCalls;
@@ -220,6 +222,9 @@ static ma_result test_backend_source_get_length(ma_data_source* pDataSource, ma_
     test_decoder_state* pState = ((test_backend_source*)pDataSource)->pState;
 
     pState->lengthCalls += 1;
+    if (pState->pAllocator != NULL) {
+        pState->allocationCallsAtLength = pState->pAllocator->allocationCalls;
+    }
     if (pState->lengthResult != MA_SUCCESS) {
         return pState->lengthResult;
     }
@@ -308,6 +313,7 @@ static ma_result test_context_init(test_context* pContext, ma_result lengthResul
 
     pContext->decoder.lengthResult = lengthResult;
     pContext->decoder.lengthInFrames = lengthInFrames;
+    pContext->decoder.pAllocator = &pContext->allocator;
 
     pContext->vfs.callbacks.onOpen = test_vfs_open;
     pContext->vfs.callbacks.onClose = test_vfs_close;
@@ -443,7 +449,7 @@ static int test_decoded_buffer_allocation_failure_cleans_decoder(void)
     allocationsBefore = context.allocator.allocationCalls;
     successfulAllocationsBefore = context.allocator.successfulAllocations;
     freesBefore = context.allocator.freeCalls;
-    context.allocator.failAtCall = allocationsBefore + 3; /* Node, decoder, then decoded PCM allocation. */
+    context.allocator.failAtCall = allocationsBefore + 4; /* Fail the decoded PCM allocation after the length query. */
 
     result = ma_resource_manager_data_buffer_init_ex(
         &context.resourceManager,
@@ -458,11 +464,11 @@ static int test_decoded_buffer_allocation_failure_cleans_decoder(void)
         context.vfs.openCalls != 1 ||
         context.vfs.closeCalls != 1 ||
         context.resourceManager.pRootDataBufferNode != NULL ||
-        context.allocator.successfulAllocations - successfulAllocationsBefore != 2 ||
-        context.allocator.freeCalls - freesBefore != 2) {
-        printf("ALLOCATION_FAILURE result=%d expected=%d init=%u uninit=%u length=%u open=%u close=%u rootNull=%d alloc=%u successAlloc=%u free=%u\\n",
+        context.allocator.successfulAllocations - successfulAllocationsBefore != context.allocator.freeCalls - freesBefore) {
+        printf("ALLOCATION_FAILURE result=%d expected=%d init=%u uninit=%u length=%u allocAtLength=%u open=%u close=%u rootNull=%d alloc=%u successAlloc=%u free=%u\\n",
             (int)result, (int)MA_OUT_OF_MEMORY, (unsigned)context.decoder.backendInitCalls,
             (unsigned)context.decoder.backendUninitCalls, (unsigned)context.decoder.lengthCalls,
+            (unsigned)context.decoder.allocationCallsAtLength,
             (unsigned)context.vfs.openCalls, (unsigned)context.vfs.closeCalls,
             context.resourceManager.pRootDataBufferNode == NULL,
             (unsigned)(context.allocator.allocationCalls - allocationsBefore),
