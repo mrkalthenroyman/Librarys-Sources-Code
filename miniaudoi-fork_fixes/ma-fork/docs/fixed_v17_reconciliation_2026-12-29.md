@@ -131,3 +131,46 @@ Patch 0020 uses the 0015 checked stack-buffer and frame-byte helpers for Decoder
 Both heap-cache and stack-intermediary read paths now process any frames returned with a source error, count any partial converter progress, and drain buffered resampler output with zero new input before propagating source status. Converter errors are not overwritten by the source error. Seeking now compares with the logical Decoder cursor; a changed logical position always repositions the backend even if its read-ahead cursor happens to match, and only a successful seek clears cache counters and resets converter state.
 
 `tests/decoder_cache_progress_seek.c` covers partial converter errors, source error plus data in both paths, empty-source draining in both paths, normal EOF behavior, cache invariant rejection, backend format mismatch, output-span/cursor overflow, and read-ahead cache invalidation on seek. The target `decoder-cache-progress-seek` is wired into `make check`, but the test has not been compiled or run. A focused context replay confirmed all three patch hunk old sides against upstream after 0001. The full 0001–0020 replay and every compiler/runtime/sanitizer/native-backend validation remain pending.
+
+
+## 10. Paged audio buffer and Resource Manager hardening (patch 0021)
+
+Patch 0021 is an additional complete-header repair beyond the fixed_v17
+REPAIR-019 boundary. It hardens paged-buffer length/read/seek operations and
+the Resource Manager's decoded-buffer initialization/page-fill paths.
+
+The first draft contained two incorrect narrowing conversions. The pinned
+upstream declarations at the corresponding type definitions make both cursor
+fields 64-bit: page `sizeInFrames` is `ma_uint64`, and paged-buffer
+`relativeCursor` / `absoluteCursor` are `ma_uint64`. Patch 0021 has therefore
+been corrected to:
+- add `framesToReadThisIteration` directly to the 64-bit `relativeCursor`;
+- use `ma_uint64 foundRelativeCursor` and store the full
+  `frameIndex - pageRangeBeg` value.
+
+A new focused source, `tests/paged_audio_buffer_cursor.c`, and Makefile target
+`paged-audio-buffer-cursor` were added to exercise:
+- seeking to a page-relative offset greater than `UINT32_MAX`;
+- cumulative page-length overflow, with output length remaining zero;
+- failed seek preserving the live page and both cursor values;
+- partial reads returning the exact number of frames and copied data.
+
+The new target is included in `make check`. These tests are source additions
+only at this point: they have not yet been compiled or executed against the
+generated header.
+
+Remaining acceptance work:
+1. Add dedicated Resource Manager tests for a decoder returning partial
+   frames with `MA_SUCCESS`, `MA_AT_END`, and an error; over-reported frame
+   counts; cumulative decoded-frame overflow; and correct page cleanup if
+   append fails.
+2. Replay the full ordered patch stack 0001–0021 against the immutable upstream
+   header. Prior evidence covered the full replay only through 0001–0019 and
+   focused context matching for 0020; it did not establish a full 0021 replay.
+3. Run the complete relevant `make check`, warning, ASan/UBSan/float-cast
+   overflow, and supported configuration checks. Keep native backend/hardware
+   and 32-bit/ARM validation claims separate.
+
+Decision: patch 0021 remains a candidate until its focused and full-stack
+validation passes. Keep the original `main` branch and immutable upstream
+snapshot unchanged.
