@@ -15389,3 +15389,109 @@ merged, and the extension suites were not independently executed here.
 ======================================================================
 END OF SUPPLEMENTAL STATIC REVIEW
 ======================================================================
+
+
+======================================================================
+SUPPLEMENTAL STATIC REVIEW — PATCH 0021 (2026-12-30)
+======================================================================
+
+Scope:
+- Review branch: review/ma-fork-fixed-v17-reconciliation
+- Patch: miniaudoi-fork_fixes/ma-fork/patches/0021-harden-resource-manager-decoded-pages-and-paged-buffer-cursors.patch
+- Immutable upstream: miniaudio 0.11.26, Git blob
+  b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+Confirmed upstream declarations:
+1. ma_paged_audio_buffer_page.sizeInFrames is ma_uint64.
+2. ma_paged_audio_buffer.relativeCursor is ma_uint64.
+3. ma_paged_audio_buffer.absoluteCursor is ma_uint64.
+4. ma_paged_audio_buffer_data_allocate_page() accepts ma_uint64 pageSizeInFrames.
+5. Patch 0017's checked page allocation uses ma_get_pcm_frame_range_size()
+   and size_t for the page data allocation; it does not impose a 32-bit
+   page-frame limit.
+
+Finding — PATCH 0021 HAS AN UNINTENDED 64-BIT-TO-32-BIT NARROWING:
+- In ma_paged_audio_buffer_read_pcm_frames(), patch 0021 adds
+  (ma_uint32)framesToReadThisIteration before adding it to the 64-bit
+  relativeCursor field.
+- In ma_paged_audio_buffer_seek_to_pcm_frame(), patch 0021 declares
+  foundRelativeCursor as ma_uint32 and also casts the page-relative
+  frame offset to ma_uint32 before assigning it to relativeCursor.
+- Both conversions discard the upper 32 bits for positions/counts above
+  UINT32_MAX. For example, a read of exactly 2^32 frames adds zero to
+  relativeCursor even though absoluteCursor advances by 2^32; a seek into
+  a page beyond UINT32_MAX records a truncated relative position.
+- This is a regression introduced by patch 0021, not a constraint in the
+  upstream structure/API. Do not accept patch 0021 in its current form.
+
+Required correction:
+- Change the read update to:
+    pPagedAudioBuffer->relativeCursor += framesToReadThisIteration;
+- Declare the local seek result as:
+    ma_uint64 foundRelativeCursor = 0;
+- Assign it without narrowing:
+    foundRelativeCursor = frameIndex - pageRangeBeg;
+- Preserve the public structure layout and 64-bit page/cursor semantics.
+
+Required regression coverage before accepting patch 0021:
+1. Construct a synthetic paged buffer with a page size greater than
+   UINT32_MAX; seek to a page-relative position greater than UINT32_MAX
+   and verify both relativeCursor and the public cursor retain the exact
+   64-bit value. A synthetic page is sufficient for the seek test because
+   seeking does not dereference its audio payload.
+2. Verify cumulative page-length overflow returns MA_TOO_BIG and leaves
+   the output length initialized to zero.
+3. Verify reads skip empty pages, preserve actual partial progress, and
+   reject invalid current-page/cursor state without an invalid pointer
+   calculation.
+4. Add Resource Manager decoder tests for partial frames returned with
+   MA_SUCCESS/MA_AT_END/other errors, over-reported frame counts, and
+   page/cumulative-counter overflow. Verify page ownership is correct on
+   both append success and failure.
+5. Wire the focused test source(s) into the Makefile's make check target.
+   The current review-branch tree has no patch-0021-specific regression
+   source and the current Makefile check list stops at
+   data-source-audio-buffer-range.
+6. Update the ma-fork README and reconciliation document so patch 0021
+   and its validation status are recorded.
+
+Other static observations:
+- The new read path's argument checks, checked output-span calculation,
+  empty-page traversal, absolute-cursor overflow guard and checked frame
+  offsets are useful improvements.
+- The seek implementation's local scan avoids changing the live cursor
+  when a requested target cannot be found; cumulative page-length overflow
+  is also checked.
+- The Resource Manager changes improve decoder cleanup after a failed
+  length query, use checked decoded-buffer sizing, initialize framesRead,
+  reject over-reported decoder counts, and preserve valid partial decoded
+  frames while propagating the decoder result.
+- These are source-level observations only. The Resource Manager behavior
+  still needs dedicated regressions.
+
+Validation status at this review:
+- Patch 0021 has not been added to the documented complete ordered replay
+  of patches 0001–0020.
+- No generated-header compile, runtime, sanitizer, native backend, or
+  Resource Manager regression is claimed for patch 0021.
+- The README and reconciliation document on this branch currently describe
+  the stack only through patch 0020; the Makefile has no patch-0021 test.
+
+Branch separation warning:
+- reconcile/fixed-v17-s1-s45 is a separate, diverged implementation line
+  with a differently organized patch stack through 0027. Its successful
+  GitHub Actions run 52520659850 validates that branch's ordered stack
+  on Ubuntu 24.04 x86_64/GCC; it does not validate review branch patch
+  0021 or make the two patch stacks interchangeable.
+- Keep main unchanged. Do not merge or combine the divergent branches
+  wholesale; compare candidate patches by source behavior and exact
+  upstream context.
+
+Decision:
+- Keep patch 0021 as a review candidate only.
+- Correct the two narrowing conversions, add targeted regression coverage,
+  complete the ordered 0001–0021 replay, and run the generated-header
+  check suite before considering it accepted.
+======================================================================
+END OF SUPPLEMENTAL STATIC REVIEW — PATCH 0021
+======================================================================
