@@ -10,7 +10,7 @@ EXT     := src/ma_ext.c
 MA      := build/miniaudio.c
 TONES   := /tmp/rt/tone.wav
 
-.PHONY: header tones warnings win-compile smoke sanitize tsan ext-test ext-binaural ext-resampler ext-softdriver convert size-max-preprocessor pcm-rb-checked-bytes delay-bpf-size pcm-frame-range heap-layout-checked dsp-frame-range channel-converter-range data-converter-range data-converter-partial-progress resampler-custom-backend-count-guard decoder-cache-progress-seek linear-resampler-frame-range paged-audio-buffer-cursor resource-manager-decoded-page-progress \
+.PHONY: header tones warnings win-compile smoke sanitize tsan ext-test ext-binaural ext-resampler ext-softdriver convert size-max-preprocessor pcm-rb-checked-bytes delay-bpf-size pcm-frame-range heap-layout-checked dsp-frame-range channel-converter-range data-converter-range data-converter-partial-progress resampler-custom-backend-count-guard decoder-cache-progress-seek linear-resampler-frame-range paged-audio-buffer-cursor resource-manager-decoded-page-progress resource-manager-decoder-lifecycle \
         ext-tsan binaural-tsan resampler-tsan softdriver-tsan rt-audit fuzz check check-tsan clean
 header:   ; sh tools/apply-patches.sh
 
@@ -64,6 +64,9 @@ paged-audio-buffer-cursor: header  ## Checked 64-bit paged-buffer cursors, lengt
 resource-manager-decoded-page-progress: header  ## Resource Manager decoded page partial-progress, over-report and cleanup ownership
 	$(CC) -std=gnu99 -g -O1 $(SAN) $(INC) tests/resource_manager_decoded_page_progress.c -o build/resource_manager_decoded_page_progress $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/resource_manager_decoded_page_progress
 
+resource-manager-decoder-lifecycle: header  ## Resource Manager decoder lifetime, VFS close and decoded-buffer allocation failure
+	$(CC) -std=gnu99 -g -O1 $(SAN) $(INC) tests/resource_manager_decoder_lifecycle.c -o build/resource_manager_decoder_lifecycle $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/resource_manager_decoder_lifecycle
+
 tones:    ; @test -f $(TONES) || (mkdir -p /tmp/rt && cd /tmp/rt && sox -n -r 44100 -c 2 -b 16 tone.wav synth 12 sine 440 sine 660 tremolo 5 && flac -s -f tone.wav -o tone.flac && lame --quiet tone.wav tone.mp3)
 
 warnings: header   ## must stay at zero warnings (library and every extension, C89/C11/C++17)
@@ -110,6 +113,6 @@ fuzz: header
 	$(CC) -std=gnu99 -g -O1 $(SANF) $(INC) tests/fuzz_decoders.c $(MA) -o build/fuzz $(LIBS)
 	@echo "usage: ASAN_OPTIONS=abort_on_error=1:detect_leaks=0 build/fuzz <file> <iterations> <mode 0=auto 1=wav 2=flac 3=mp3> <seed>"
 
-check: size-max-preprocessor pcm-rb-checked-bytes delay-bpf-size pcm-frame-range heap-layout-checked dsp-frame-range channel-converter-range data-converter-range data-converter-partial-progress resampler-custom-backend-count-guard decoder-cache-progress-seek linear-resampler-frame-range data-source-audio-buffer-range paged-audio-buffer-cursor resource-manager-decoded-page-progress warnings sanitize convert ext-test ext-binaural ext-resampler ext-softdriver          ## everything that runs on a POSIX host
+check: size-max-preprocessor pcm-rb-checked-bytes delay-bpf-size pcm-frame-range heap-layout-checked dsp-frame-range channel-converter-range data-converter-range data-converter-partial-progress resampler-custom-backend-count-guard decoder-cache-progress-seek linear-resampler-frame-range data-source-audio-buffer-range paged-audio-buffer-cursor resource-manager-decoded-page-progress resource-manager-decoder-lifecycle warnings sanitize convert ext-test ext-binaural ext-resampler ext-softdriver          ## everything that runs on a POSIX host
 check-tsan: tsan ext-tsan binaural-tsan resampler-tsan softdriver-tsan
 clean:    ; rm -rf build
