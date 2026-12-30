@@ -12,7 +12,7 @@ TONES   := /tmp/rt/tone.wav
 
 .PHONY: header tones warnings win-compile smoke sanitize tsan ext-test ext-binaural ext-resampler ext-softdriver convert size-max-preprocessor pcm-rb-checked-bytes delay-bpf-size pcm-frame-range heap-layout-checked dsp-frame-range channel-converter-range data-converter-range data-converter-partial-progress resampler-custom-backend-count-guard decoder-cache-progress-seek linear-resampler-frame-range paged-audio-buffer-cursor \
         ext-tsan binaural-tsan resampler-tsan softdriver-tsan rt-audit fuzz check check-tsan clean
-header:   ; tools/apply-patches.sh
+header:   ; sh tools/apply-patches.sh
 
 size-max-preprocessor: header  ## Regression: SIZE_MAX may be a cast expression in preprocessor conditions
 	$(CC) -std=gnu89 -Wall -Wextra -pedantic $(INC) tests/size_max_preprocessor.c -o build/size_max_preprocessor
