@@ -260,6 +260,13 @@ static int test_decode_page(
         context.node.data.backend.decodedPaged.decodedFrameCount != expectedDecodedCount ||
         context.allocator.allocationCalls != 1 ||
         context.allocator.freeCalls != expectedFreeCallsBeforeUninit) {
+        printf("MISMATCH result=%d expected=%d lengthResult=%d pageLength=%llu expectedLength=%llu decoded=%llu expectedDecoded=%llu alloc=%u free=%u expectedFree=%u\\n",
+            (int)result, (int)expectedResult, (int)lengthResult,
+            (unsigned long long)pageLength, (unsigned long long)expectedPageLength,
+            (unsigned long long)context.node.data.backend.decodedPaged.decodedFrameCount,
+            (unsigned long long)expectedDecodedCount,
+            (unsigned)context.allocator.allocationCalls, (unsigned)context.allocator.freeCalls,
+            (unsigned)expectedFreeCallsBeforeUninit);
         test_context_uninit(&context);
         return 2;
     }
