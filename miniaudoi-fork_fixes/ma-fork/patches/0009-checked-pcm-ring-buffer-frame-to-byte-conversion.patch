@@ -40,30 +40,20 @@
 +    result = ma_rb_init_ex((size_t)((ma_uint64)subbufferSizeInFrames * bpf), subbufferCount, (size_t)((ma_uint64)subbufferStrideInFrames * bpf), pOptionalPreallocatedBuffer, pAllocationCallbacks, &pRB->rb);
 --- a/miniaudio.h
 +++ b/miniaudio.h
-@@ -59172,75 +59172,113 @@ MA_API ma_result ma_pcm_rb_acquire_read(ma_pcm_rb* pRB, ma_uint32* pSizeInFrames, void** ppBufferOut)
- {
-     size_t sizeInBytes;
-     ma_result result;
- 
-     if (pRB == NULL || pSizeInFrames == NULL) {
+@@ -59177,7 +59177,10 @@
          return MA_INVALID_ARGS;
      }
- 
+
 -    sizeInBytes = *pSizeInFrames * ma_pcm_rb_get_bpf(pRB);
 +    result = ma_pcm_rb_get_size_in_bytes(pRB, *pSizeInFrames, &sizeInBytes);
 +    if (result != MA_SUCCESS) {
 +        return result;
 +    }
- 
+
      result = ma_rb_acquire_read(&pRB->rb, &sizeInBytes, ppBufferOut);
      if (result != MA_SUCCESS) {
-         return result;
-     }
- 
-     *pSizeInFrames = (ma_uint32)(sizeInBytes / (size_t)ma_pcm_rb_get_bpf(pRB));
-     return MA_SUCCESS;
- }
- 
+@@ -59190,11 +59193,19 @@
+
  MA_API ma_result ma_pcm_rb_commit_read(ma_pcm_rb* pRB, ma_uint32 sizeInFrames)
  {
 +    size_t sizeInBytes;
@@ -72,7 +62,7 @@
      if (pRB == NULL) {
          return MA_INVALID_ARGS;
      }
- 
+
 -    return ma_rb_commit_read(&pRB->rb, sizeInFrames * ma_pcm_rb_get_bpf(pRB));
 +    result = ma_pcm_rb_get_size_in_bytes(pRB, sizeInFrames, &sizeInBytes);
 +    if (result != MA_SUCCESS) {
@@ -81,32 +71,27 @@
 +
 +    return ma_rb_commit_read(&pRB->rb, sizeInBytes);
  }
- 
+
  MA_API ma_result ma_pcm_rb_acquire_write(ma_pcm_rb* pRB, ma_uint32* pSizeInFrames, void** ppBufferOut)
- {
+@@ -59202,11 +59213,14 @@
      size_t sizeInBytes;
      ma_result result;
- 
+
 -    if (pRB == NULL) {
 +    if (pRB == NULL || pSizeInFrames == NULL) {
          return MA_INVALID_ARGS;
      }
- 
+
 -    sizeInBytes = *pSizeInFrames * ma_pcm_rb_get_bpf(pRB);
 +    result = ma_pcm_rb_get_size_in_bytes(pRB, *pSizeInFrames, &sizeInBytes);
 +    if (result != MA_SUCCESS) {
 +        return result;
 +    }
- 
+
      result = ma_rb_acquire_write(&pRB->rb, &sizeInBytes, ppBufferOut);
      if (result != MA_SUCCESS) {
-         return result;
-     }
- 
-     *pSizeInFrames = (ma_uint32)(sizeInBytes / ma_pcm_rb_get_bpf(pRB));
-     return MA_SUCCESS;
- }
- 
+@@ -59219,29 +59233,53 @@
+
  MA_API ma_result ma_pcm_rb_commit_write(ma_pcm_rb* pRB, ma_uint32 sizeInFrames)
  {
 +    size_t sizeInBytes;
@@ -115,7 +100,7 @@
      if (pRB == NULL) {
          return MA_INVALID_ARGS;
      }
- 
+
 -    return ma_rb_commit_write(&pRB->rb, sizeInFrames * ma_pcm_rb_get_bpf(pRB));
 +    result = ma_pcm_rb_get_size_in_bytes(pRB, sizeInFrames, &sizeInBytes);
 +    if (result != MA_SUCCESS) {
@@ -124,7 +109,7 @@
 +
 +    return ma_rb_commit_write(&pRB->rb, sizeInBytes);
  }
- 
+
  MA_API ma_result ma_pcm_rb_seek_read(ma_pcm_rb* pRB, ma_uint32 offsetInFrames)
  {
 +    size_t sizeInBytes;
@@ -133,7 +118,7 @@
      if (pRB == NULL) {
          return MA_INVALID_ARGS;
      }
- 
+
 -    return ma_rb_seek_read(&pRB->rb, offsetInFrames * ma_pcm_rb_get_bpf(pRB));
 +    result = ma_pcm_rb_get_size_in_bytes(pRB, offsetInFrames, &sizeInBytes);
 +    if (result != MA_SUCCESS) {
@@ -142,7 +127,7 @@
 +
 +    return ma_rb_seek_read(&pRB->rb, sizeInBytes);
  }
- 
+
  MA_API ma_result ma_pcm_rb_seek_write(ma_pcm_rb* pRB, ma_uint32 offsetInFrames)
  {
 +    size_t sizeInBytes;
@@ -151,7 +136,7 @@
      if (pRB == NULL) {
          return MA_INVALID_ARGS;
      }
- 
+
 -    return ma_rb_seek_write(&pRB->rb, offsetInFrames * ma_pcm_rb_get_bpf(pRB));
 +    result = ma_pcm_rb_get_size_in_bytes(pRB, offsetInFrames, &sizeInBytes);
 +    if (result != MA_SUCCESS) {
@@ -160,4 +145,5 @@
 +
 +    return ma_rb_seek_write(&pRB->rb, sizeInBytes);
  }
- 
+
+ MA_API ma_int32 ma_pcm_rb_pointer_distance(ma_pcm_rb* pRB)
