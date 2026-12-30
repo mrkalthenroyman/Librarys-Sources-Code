@@ -38,7 +38,9 @@
 +    }
 +
 +    result = ma_rb_init_ex((size_t)((ma_uint64)subbufferSizeInFrames * bpf), subbufferCount, (size_t)((ma_uint64)subbufferStrideInFrames * bpf), pOptionalPreallocatedBuffer, pAllocationCallbacks, &pRB->rb);
-@@ -59172,75 +59210,113 @@ MA_API ma_result ma_pcm_rb_acquire_read(ma_pcm_rb* pRB, ma_uint32* pSizeInFrames, void** ppBufferOut)
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -59172,75 +59172,113 @@ MA_API ma_result ma_pcm_rb_acquire_read(ma_pcm_rb* pRB, ma_uint32* pSizeInFrames, void** ppBufferOut)
  {
      size_t sizeInBytes;
      ma_result result;
