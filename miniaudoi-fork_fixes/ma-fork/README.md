@@ -165,3 +165,62 @@ entire broader `make check` suite. Real hardware/backends, other OSes, 32-bit
 and ARM targets remain unvalidated. The defensive `append_page` failure-only
 branch is still not dynamically exercised: valid Resource Manager inputs cannot
 cause the append function's NULL-argument checks to fail.
+
+
+## Resource Manager asynchronous lifecycle and WAIT_INIT review
+
+The lifecycle regression now also runs two controlled asynchronous cases using
+`MA_RESOURCE_MANAGER_FLAG_NON_BLOCKING`, zero Resource Manager worker threads,
+and an explicitly pumped job queue (`ma_resource_manager_process_next_job()`).
+This mode exercises the actual ASYNC job path without device I/O or timing
+assumptions about a background worker.
+
+- **Ordinary ASYNC:** the initial node-load job, data-buffer connector job and
+  paged decode/re-post sequence are pumped until the queue is empty. The test
+  checks that both node and data-buffer execution pointers catch their
+  execution counters, both results become `MA_SUCCESS`, and the connector is
+  initialized.
+- **ASYNC | WAIT_INIT:** the initial node-load job executes inline while the
+  BST lock is held; the page job is queued, then the data-buffer load job
+  initializes the connector inline and waits only for connector initialization.
+  The test confirms that the call returns with the connector ready while the
+  node is still `MA_BUSY`, then pumps the remaining jobs and checks that both
+  lifecycle results and execution counters converge.
+
+Both cases pass in GitHub Actions run
+[52789159749](https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52789159749).
+This validates the single-node/manual-pump execution paths, not real concurrent
+worker scheduling or concurrent public uninitialization while a page job is
+active.
+
+### Queue-saturation cleanup gap found by source review
+
+The job queue's slot allocator can return `MA_OUT_OF_MEMORY` when all queue
+slots are occupied. Patch 0001's page-post helper correctly rolls back the
+node execution-counter reservation when a page job cannot be posted. However,
+the cleanup paths do not yet provide the same guarantee:
+
+- `ma_resource_manager_data_buffer_node_unacquire()` removes the node from the
+  BST, marks it `MA_UNAVAILABLE`, reserves the free-node execution order, and
+  then posts `FREE_DATA_BUFFER_NODE`. If that post fails, the function returns
+  without rolling back the reserved order or arranging a fallback free. The
+  node has already been detached from the BST, so it can become an orphan.
+- `ma_resource_manager_data_buffer_uninit()` marks the data buffer
+  `MA_UNAVAILABLE`, reserves an execution order for `FREE_DATA_BUFFER`, and
+  then posts the job. If posting fails, it returns after uninitializing its
+  notification, but the reserved order is still outstanding and the object
+  remains unavailable.
+- Several out-of-order job handlers re-post their existing job directly. If
+  that re-post itself fails, the job can be lost while its execution order is
+  still outstanding.
+
+These are source-confirmed failure paths based on the queue-capacity contract;
+they have **not** been dynamically reproduced in this CI run and are not
+claimed as fixed. A follow-up patch needs a deliberate retry/helping or safe
+fallback design. A blind `fetch_sub` is not sufficient: it must preserve the
+ordering guarantees when another worker is already retiring a node job.
+
+The current async tests also do not yet cover simultaneous worker threads,
+queue saturation, failure while re-posting an out-of-order job, or
+`data_buffer_uninit()` racing an active page decode. Keep those as explicit
+validation gaps until the queue-full behavior is corrected and stress-tested.
