@@ -15864,3 +15864,155 @@ Branch discipline:
 ======================================================================
 END OF RESOURCE MANAGER CONNECTOR-FAILURE CLEANUP — PATCH 0022
 ======================================================================
+
+
+======================================================================
+RESOURCE MANAGER ASYNC LIFECYCLE + WAIT_INIT REVIEW — 2026-12-30
+======================================================================
+
+Baseline under review:
+- Branch: review/ma-fork-fixed-v17-reconciliation
+- Upstream miniaudio: 0.11.26, immutable SHA:
+  b8f61372d97c88b54b97227a5d1d60902726b8e4
+- Patch stack: 0001–0022.
+- Async regression-test commit:
+  5ac9fd3724514f9d2e27f99a65d83aca8a639ed8
+- GitHub Actions:
+  Run 52789159749
+  https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52789159749
+  Result: SUCCESS (Ubuntu 24.04 / GCC).
+
+Added controlled tests in:
+  miniaudoi-fork_fixes/ma-fork/tests/
+    resource_manager_decoder_lifecycle.c
+
+The test fixture initializer now accepts Resource Manager flags and job queue
+capacity. Existing synchronous tests continue using NO_THREADING. The two
+new async cases use:
+  flags = MA_RESOURCE_MANAGER_FLAG_NON_BLOCKING
+  jobThreadCount = 0
+  jobQueueCapacity = 16
+  ASYNC jobs are advanced with ma_resource_manager_process_next_job().
+
+Test A — ordinary asynchronous initialization:
+- Flags: DECODE | ASYNC | UNKNOWN_LENGTH.
+- A new node-load job is first queued, followed by the data-buffer connector
+  job. The node-load job initializes the paged data supply and posts its page
+  job; the data-buffer connector job initializes the paged connector and
+  re-posts while node decoding remains BUSY; the page job reaches end-of-data;
+  the final data-buffer job observes node success.
+- Asserts the connector was not initialized at the initial API return.
+- Pumps the job queue until MA_NO_DATA_AVAILABLE.
+- Asserts:
+    data-buffer result == MA_SUCCESS;
+    node result == MA_SUCCESS;
+    connector initialized;
+    node executionPointer == executionCounter;
+    data-buffer executionPointer == executionCounter.
+- A finite job budget guards against unexpected infinite re-post loops.
+
+Test B — ASYNC | WAIT_INIT:
+- Flags: DECODE | ASYNC | WAIT_INIT | UNKNOWN_LENGTH.
+- The initial node-load job is processed inline from within the BST critical
+  section. The patched load-node handler correctly skips re-locking the BST
+  for WAIT_INIT, avoiding recursive-lock deadlock.
+- The page decode job remains queued, while the data-buffer load job runs
+  inline and initializes the connector.
+- Asserts the API returns with connector initialized while the node remains
+  MA_BUSY, i.e. WAIT_INIT waits for connector initialization rather than for
+  all pages to be decoded.
+- Pumps the remaining page and data-buffer jobs.
+- Asserts node and data-buffer results become MA_SUCCESS and both execution
+  pointer/counter pairs converge.
+
+These tests PASS in CI run 52789159749. They exercise the actual async job
+path with deterministic manual queue pumping. They do NOT constitute a test
+of concurrent worker threads, page decode vs public uninit, or queue saturation.
+
+SOURCE REVIEW — PATCH 0001 JOB ORDERING:
+- ma_resource_manager_data_buffer_node_post_page_job() checks the node's
+  result is still MA_BUSY before reserving an order and posting a page job.
+  If posting fails, it decrements the node executionCounter to remove the
+  reservation.
+- Page posting in load_data_buffer_node is protected by the data-buffer BST
+  lock except for WAIT_INIT, where the caller already owns that lock.
+- Re-posting the next page is also protected by the BST lock.
+- node_unacquire marks the node MA_UNAVAILABLE and reserves the free-node
+  order while holding the same BST lock. Therefore a racing page job either
+  posts before the free order (and is ordered before it), or observes
+  MA_UNAVAILABLE and does not post after it.
+- The synchronous node-free path also waits for
+  executionPointer == executionCounter before freeing; this avoids freeing a
+  decoded-paged node while the final page job is still executing its tail.
+
+CONFIRMED SOURCE-LEVEL GAP — NODE FREE POST FAILURE:
+- node_unacquire removes a last-reference node from the BST.
+- Under the BST lock it sets node result MA_UNAVAILABLE and increments
+  executionCounter to reserve the FREE_DATA_BUFFER_NODE order.
+- It then calls ma_resource_manager_post_job().
+- If the job queue is full, ma_job_queue_post() fails when the slot allocator
+  cannot allocate a free queue slot (MA_OUT_OF_MEMORY).
+- The function returns the post error. It does not decrement the reserved
+  executionCounter, restore the node to the BST, process pending earlier jobs,
+  or otherwise schedule node_free().
+- Since the node was already removed from the BST, it can become an orphan
+  allocation. The outstanding execution order also prevents the earlier jobs'
+  executionPointer from catching the counter.
+
+CONFIRMED SOURCE-LEVEL GAP — DATA BUFFER FREE POST FAILURE:
+- data_buffer_uninit changes pDataBuffer->result to MA_UNAVAILABLE.
+- It reserves a FREE_DATA_BUFFER order by incrementing executionCounter.
+- If ma_resource_manager_post_job() fails, it uninitializes its inline
+  notification and returns the error.
+- It does not roll back the executionCounter reservation or provide another
+  cleanup route. The object remains in an unavailable/failed-cleanup state.
+
+ADDITIONAL RE-POST RISK:
+- Several Resource Manager job handlers return ma_resource_manager_post_job()
+  directly when their order does not match executionPointer.
+- If re-posting fails while queue capacity is exhausted, the already-reserved
+  job can be lost and its execution order can remain outstanding.
+- Patch 0001's node_post_page_job() handles its own initial/next page-post
+  failure with a counter rollback. That does not cover generic out-of-order
+  re-post branches or free-job posting.
+
+Important implementation caution:
+- Do not add an unconditional atomic fetch_sub to every failed post.
+- Node page posting is synchronized against free-node ordering by the BST
+  lock. A free-job order is reserved only after the node has been marked
+  unavailable under that lock, so it is the final node order; nevertheless
+  cleanup after a failed post must also wait for already queued/in-flight jobs.
+- Any retry/helping fallback must account for NON_BLOCKING mode with
+  jobThreadCount == 0, where the caller may be responsible for pumping jobs.
+- A worker may itself be the producer whose free-job post failed because the
+  queue is full; a passive wait on the same single worker can deadlock.
+- The next patch should be designed around these execution-order invariants,
+  not applied as an isolated counter decrement.
+
+CURRENT VALIDATION STATUS:
+PASS:
+- immutable upstream SHA validation;
+- ordered application of patches 0001–0022;
+- paged audio buffer cursor test;
+- Resource Manager decoded-page progress test;
+- synchronous decoder lifecycle tests;
+- ordinary ASYNC job queue progression;
+- ASYNC | WAIT_INIT connector readiness and remaining-job progression;
+- GCC warning build, no compiler warnings in the captured log.
+
+NOT YET COVERED:
+- real simultaneous Resource Manager worker threads;
+- WAIT_INIT on an already-existing node that is still loading;
+- job queue full while posting FREE_DATA_BUFFER_NODE;
+- job queue full while posting FREE_DATA_BUFFER;
+- out-of-order job re-post failure;
+- data_buffer_uninit racing an active page decode;
+- audio hardware/backends, non-Linux platforms, 32-bit and ARM.
+
+No new Resource Manager fix for the queue-full paths was committed in this
+phase. The findings above are recorded as follow-up work, not as resolved
+defects. main and reconcile/fixed-v17-s1-s45 remain untouched and unmerged.
+
+======================================================================
+END OF RESOURCE MANAGER ASYNC LIFECYCLE + WAIT_INIT REVIEW
+======================================================================
