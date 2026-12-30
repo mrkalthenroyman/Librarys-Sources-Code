@@ -793,6 +793,101 @@ static int test_async_wait_init_initializes_connector_and_drains_jobs(void)
     return 0;
 }
 
+
+/*
+This is an intentional baseline reproducer for the queue-full node cleanup
+gap. Once patch 0023 fixes the path, invert the expected result to require
+QUEUE_NODE_FREE_SATURATION=RESOLVED.
+*/
+static int test_queue_full_reproduces_missing_node_free_job(void)
+{
+    test_context context;
+    ma_result result;
+    ma_result pumpResult;
+    ma_result emptyResult;
+    ma_uint32 allocationsBefore;
+    ma_uint32 freesBefore;
+    ma_uint32 allocationDelta;
+    ma_uint32 freeDelta;
+
+    result = test_context_init(
+        &context,
+        MA_RESOURCE_MANAGER_FLAG_NON_BLOCKING,
+        2,      /* One usable queued-job slot after the queue's dummy head. */
+        MA_SUCCESS,
+        0,
+        0
+    );
+    if (result != MA_SUCCESS) {
+        return 1;
+    }
+
+    context.dataSourceConfig.flags =
+        MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_DECODE |
+        MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_ASYNC |
+        MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_UNKNOWN_LENGTH;
+
+    allocationsBefore = context.allocator.successfulAllocations;
+    freesBefore = context.allocator.freeCalls;
+
+    /*
+    Node acquisition posts LOAD_DATA_BUFFER_NODE into the only usable slot.
+    Posting LOAD_DATA_BUFFER then fails because the queue is full. Patch 0022
+    enters node_unacquire() for cleanup; its FREE_DATA_BUFFER_NODE post also
+    fails because the original node-load job still occupies that slot.
+    */
+    result = ma_resource_manager_data_buffer_init_ex(
+        &context.resourceManager,
+        &context.dataSourceConfig,
+        &context.dataBuffer
+    );
+
+    if (result != MA_OUT_OF_MEMORY ||
+        context.dataBuffer.pNode != NULL ||
+        context.dataBuffer.pResourceManager != NULL ||
+        context.resourceManager.pRootDataBufferNode != NULL) {
+        printf("QUEUE_NODE_FREE_SETUP result=%d rootNull=%u bufferCleared=%u\n",
+            (int)result,
+            (unsigned)(context.resourceManager.pRootDataBufferNode == NULL),
+            (unsigned)(context.dataBuffer.pNode == NULL &&
+                       context.dataBuffer.pResourceManager == NULL));
+        test_context_uninit(&context);
+        return 2;
+    }
+
+    /*
+    The only queued job is the earlier node-load job. It observes
+    MA_UNAVAILABLE and retires order 0. The free-node order reserved by
+    node_unacquire() has no queued job to retire it.
+    */
+    pumpResult = ma_resource_manager_process_next_job(&context.resourceManager);
+    emptyResult = ma_resource_manager_process_next_job(&context.resourceManager);
+
+    test_context_uninit(&context);
+
+    allocationDelta = context.allocator.successfulAllocations - allocationsBefore;
+    freeDelta = context.allocator.freeCalls - freesBefore;
+
+    if (pumpResult != MA_UNAVAILABLE ||
+        emptyResult != MA_NO_DATA_AVAILABLE ||
+        allocationDelta <= freeDelta) {
+        printf("QUEUE_NODE_FREE_NOT_REPRODUCED loadJob=%d empty=%d alloc=%u free=%u\n",
+            (int)pumpResult,
+            (int)emptyResult,
+            (unsigned)allocationDelta,
+            (unsigned)freeDelta);
+        return 3;
+    }
+
+    printf("QUEUE_NODE_FREE_SATURATION=REPRODUCED loadJob=%d empty=%d alloc=%u free=%u leakedAllocations=%u\n",
+        (int)pumpResult,
+        (int)emptyResult,
+        (unsigned)allocationDelta,
+        (unsigned)freeDelta,
+        (unsigned)(allocationDelta - freeDelta));
+    return 0;
+}
+
 int main(void)
 {
     int result;
@@ -804,6 +899,7 @@ int main(void)
     if (result == 0) result = test_connector_failure_releases_encoded_node_and_source();
     if (result == 0) result = test_async_regular_path_drains_jobs_in_order();
     if (result == 0) result = test_async_wait_init_initializes_connector_and_drains_jobs();
+    if (result == 0) result = test_queue_full_reproduces_missing_node_free_job();
 
     if (result != 0) {
         printf("RESOURCE_MANAGER_DECODER_LIFECYCLE=FAIL (%d)\n", result);
