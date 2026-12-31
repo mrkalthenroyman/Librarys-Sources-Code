@@ -215,7 +215,7 @@ static void* worker_main(void* user_data)
             while (!job->resume && !s->stop) {
                 int waited = pthread_cond_timedwait(&s->changed, &s->mutex, &deadline);
                 if (waited == ETIMEDOUT) {
-                    (void)fprintf(stderr, "timeout while worker paused at ticket %" PRIu64 "\n", ticket);
+                    (void)fprintf(stderr, "timeout while worker paused at ticket %" PRIu32 "\n", ticket);
                     abort();
                 }
                 if (waited != 0) abort();
