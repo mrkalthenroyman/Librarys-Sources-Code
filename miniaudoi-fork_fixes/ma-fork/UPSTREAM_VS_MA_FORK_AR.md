@@ -184,6 +184,9 @@ CORE-DESIGN-028A إلى 028G وCORE-TEST-028H إلى 028K وCORE-AUDIT-028L وCO
 
 الاختبار المحلي على GCC 16.2.0-7 ما زال مطلوباً حتى لا نستبدل نتيجة بيئة جهازك بنتيجة runner مختلف الإصدار.
 
+بصمة SHA-256 للملف المولّد build/miniaudio.h في وظيفة Linux من CI 207:
+5ee34a1e58604cda27466cc3df802505b737978d59908c6aa50afb9eb0e83d7f
+
 ---
 
 ## 6. ما الذي لم ننجزه بعد؟
@@ -233,7 +236,7 @@ bash tools/run-atomic-capabilities-ucrt64.sh
 
 - miniaudio الأصلي v0.11.26 محفوظ كما هو، وبصمته مثبتة.
 - ma-fork الحالي ليس نسخة يدوية بديلة؛ إنه بناء قابل لإعادة الإنتاج من الأصل و27 Patch مرقمة.
-- Patch 0001–00027 تعالج مجموعة من أخطاء الصحة الحسابية، سلامة الذاكرة، تنظيف الموارد، backends، Resource Manager، Decoder، Node Graph، Engine، Sound وFader.
+- Patch 0001–0027 تعالج مجموعة من أخطاء الصحة الحسابية، سلامة الذاكرة، تنظيف الموارد، backends، Resource Manager، Decoder، Node Graph، Engine، Sound وFader.
 - الاختبارات والوثائق منفصلة عن كود الإنتاج؛ نجاح نموذج lifecycle لا يعني أن lifecycle redesign نُفذ داخل المكتبة.
 - CI 207 اجتاز وظائفه الثلاث على Linux وWindows UCRT64 وAndroid ARM64 compile.
 - لا نغيّر upstream، ولا نحرر الملف المولّد يدوياً. كل إصلاح جديد يجب أن يكون Patch موثقاً واختباراً يثبت سلوكه.
