@@ -20525,3 +20525,369 @@ regression test, or executable validation was performed.
 ======================================================================
 END OF CORE-DESIGN-028D
 ======================================================================
+
+
+======================================================================
+CORE-DESIGN-028E — CONCURRENCY AND REAL-TIME POLICY DECISIONS
+======================================================================
+
+STATUS
+------
+- The three major open policy decisions from CORE-DESIGN-028D are resolved.
+- This section records the selected contract and implementation direction.
+- No implementation source was changed.
+- No tests were executed.
+- Detailed queue/mailbox layout and verification remain future design work.
+
+REFERENCE BASIS
+---------------
+This decision is based on the static audit of the immutable miniaudio v0.11.26
+reference header:
+  b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+The relevant existing fields and functions are documented in 028C/028D.
+
+DECISION SUMMARY
+----------------
+D1. One serialized public consumer per ma_resource_manager_data_stream.
+D2. Seek and uninit must never overlap an active read/map lease. The low-level
+    API rejects the operation with MA_BUSY and no side effects when a reader
+    is active. The Engine-level Stream Feeder serializes commands so callers
+    do not need to poll/retry the low-level API.
+D3. The audio callback must not call Resource Manager stream read/map/unmap,
+    post Resource Manager jobs, access VFS/decoder operations, allocate memory,
+    wait on a lock, or yield. The Engine uses a preallocated PCM ring and a
+    non-real-time Stream Feeder. Resource Manager queue submission occurs only
+    from non-real-time context.
+
+These decisions are normative for the Engine integration and Patch 0028 design.
+
+1. DECISION D1 — SINGLE PUBLIC CONSUMER PER STREAM
+--------------------------------------------------
+Selected contract:
+- Exactly one serialized public consumer owns a given data stream.
+- The consumer may be a dedicated Stream Feeder thread in the Engine.
+- read_pcm_frames() calls for the same stream must not overlap.
+- Public map()/unmap() must form one outstanding, non-interleaved mapping lease.
+- No second map may begin before the first map has been completed by unmap().
+- A mapped pointer is valid only until its matching unmap().
+- A mapped pointer must not be retained or accessed after unmap().
+- The same logical consumer owns map and unmap. Cross-thread handoff of a mapped
+  pointer is not part of the supported contract.
+- Multiple independent playback instances must use independent stream objects,
+  or consume a higher-level Engine-owned shared PCM ring. They must not race on
+  one stream's relativeCursor/currentPageIndex.
+
+Rationale:
+- relativeCursor and currentPageIndex are non-atomic in the reference source.
+- Their comments explicitly assign them to the public API side.
+- The current map/unmap interface returns a raw pointer and carries no mapping
+  token, lease ID, page generation, or owner identity.
+- Supporting multiple readers on one stream would require a larger public API
+  and memory-lifetime redesign. It is not required for the selected Engine
+  architecture.
+
+Implementation direction:
+- Introduce a reader admission/lifetime gate, separate from submission ordering.
+- The read_pcm_frames() public operation acquires one reader lease for the
+  duration of the complete read operation.
+- Its internal map/unmap helpers operate under that existing lease; they must
+  not acquire a second lease.
+- Public map() acquires a reader lease and retains it after returning the page
+  pointer.
+- Public unmap() validates and releases the outstanding mapping lease after
+  applying the consumed frame count and establishing any pending page refill.
+- Invalid unmap, duplicate map, over-unmap, or an absent mapping must return a
+  clear error and must not mutate the cursor.
+- The low-level public API must document the single-consumer restriction.
+
+Potential gate representation:
+- A 32-bit atomic word may encode a CLOSED bit and a reader count.
+- Under the selected single-consumer contract, the reader count is normally
+  only 0 or 1.
+- Reader entry uses a bounded compare-and-swap attempt:
+    * if CLOSED is set, return MA_BUSY;
+    * if one reader is already active, return MA_BUSY;
+    * otherwise atomically change 0 to 1.
+- Reader exit atomically changes 1 to 0.
+- An exclusive control operation may close admission only by atomically
+  changing exactly 0 to CLOSED. If a reader is active, it returns MA_BUSY.
+- This gate is a design direction; exact bit definitions, memory ordering,
+  helper names, and platform verification must be completed before coding.
+
+2. DECISION D2 — SAFE SEEK AND UNINIT WITH ACTIVE READERS
+--------------------------------------------------------
+Selected low-level behavior:
+- seek_to_pcm_frame() is safe when called from a control thread while the
+  stream may be in use, but it does not wait for an active reader.
+- If a read lease or public mapping lease is active, seek returns MA_BUSY.
+- In that case seek must have no side effects:
+    * no cursor update;
+    * no current-page/relative-cursor update;
+    * no page invalidation;
+    * no seek token increment;
+    * no execution ticket reservation;
+    * no queue submission.
+- The caller may retry after the reader releases its lease.
+- Only one seek may be accepted at a time. A second seek while the gate is
+  closed or a seek is already pending returns MA_BUSY without changing state.
+- Runtime seek during INITIALIZING returns MA_BUSY. The configured initial
+  seek point remains the supported way to select the starting position.
+- A successful seek closes reader admission before the job is made visible.
+- Admission remains closed until the seek operation and the required page
+  refill complete successfully.
+- On successful completion, the worker publishes page metadata and reopens
+  reader admission as its final state-publication step.
+- On seek failure, the stream transitions to FAILED and remains closed to
+  reads until uninit.
+
+Submission/publication ordering:
+- Seek must acquire the stream submission transaction before reserving its
+  execution ticket.
+- It must close reader admission before committing seek state.
+- If queue submission fails, it rolls back the ticket under the submission
+  transaction, restores the pre-seek public state, and reopens admission.
+- No new seek token is retained for a rejected job.
+- If posting succeeds, the worker must pass the established publication
+  barrier before using the committed target/state.
+- The worker releases the accepted seek token exactly once on every terminal
+  path.
+- Since only one seek may be pending, seekCounter can be constrained to the
+  logical values 0 or 1 for the new implementation. Any retained wider counter
+  must assert this invariant.
+
+Selected uninit behavior:
+- uninit uses the same exclusive reader gate.
+- If a read or mapping lease is active, low-level uninit returns MA_BUSY and
+  does not set CLOSING/UNAVAILABLE, reserve a ticket, enqueue a free job, or
+  free resources.
+- Once no reader is active, uninit closes admission and transitions to CLOSING.
+- It invalidates unsubmitted page-refill requests, but it must retain and drain
+  every already accepted Resource Manager job.
+- It then waits/pumps only from a non-real-time control context according to
+  the threading mode and external-worker contract.
+- It frees decoder/page/data-source resources only after all accepted work has
+  retired.
+- The caller retries uninit if it receives MA_BUSY.
+- Repeated uninit after CLEANED must follow one documented policy; the
+  preferred policy is a deterministic MA_INVALID_OPERATION or success with
+  no further resource access. This detail remains to be selected.
+
+Engine-level command serialization:
+- The Engine must not expose the low-level MA_BUSY retry requirement to normal
+  gameplay/audio-control callers.
+- A Stream Feeder owns the Resource Manager stream as its sole public consumer.
+- Control requests such as seek and close are placed on the feeder's
+  preallocated command channel.
+- The feeder processes commands between read operations, never while a
+  map/unmap lease is outstanding.
+- This provides ordered Engine commands without blocking the audio callback.
+- The feeder command queue must have explicit capacity/backpressure semantics;
+  commands must never be silently dropped.
+
+3. DECISION D3 — STRICT AUDIO-CALLBACK ISOLATION
+------------------------------------------------
+Selected Engine requirement:
+- The audio callback is treated as a real-time-sensitive path.
+- It must not invoke Resource Manager stream read/map/unmap functions.
+- It must not call ma_resource_manager_post_job() or ma_job_queue_post().
+- It must not access VFS, open/close files, initialize/use a decoder, allocate
+  or free memory, wait on a mutex/spinlock/semaphore, or call ma_yield().
+- It must not wait for a Stream Feeder or Resource Manager worker to finish.
+- Its work must be bounded by the callback frame count and fixed-size state.
+
+Selected architecture:
+  Audio callback
+      -> consumes from an Engine-owned preallocated PCM ring
+      -> observes/sets bounded atomic demand/underrun state
+      -> returns without waiting
+
+  Stream Feeder (non-real-time)
+      -> is the sole public consumer of the Resource Manager data stream
+      -> issues read_pcm_frames() and handles MA_BUSY/MA_AT_END/errors
+      -> writes decoded PCM into the Engine-owned ring
+      -> serializes seek/close commands
+      -> may submit work through the Resource Manager queue
+
+  Resource Manager workers
+      -> perform VFS/decoder/page-fill work
+      -> complete accepted jobs and publish page results
+
+Rationale:
+- The reference read_pcm_frames() calls map() and unmap().
+- Crossing a page boundary in unmap() can call ma_resource_manager_post_job().
+- The default job queue post allocates a slot, performs CAS loops, and takes a
+  queue spinlock in the default non-experimental configuration.
+- The slot allocator may call ma_yield() while trying to obtain a slot.
+- Therefore the reference Resource Manager stream read path is not a strict
+  hard-real-time callback operation.
+- Adding a blocking per-stream spinlock to this path would increase the
+  callback's possible wait time.
+- Moving Resource Manager reads to a non-real-time feeder isolates those
+  waits from the audio callback without requiring the entire Resource Manager
+  queue to become wait-free.
+
+PCM ring requirements:
+- Allocate ring storage before playback begins.
+- Do not allocate or resize ring memory in the callback.
+- Define producer/consumer ownership explicitly:
+    * Stream Feeder is the producer;
+    * audio callback is the consumer.
+- Use a bounded ring algorithm with verified atomic behavior on every target.
+- The callback consumes only frames that are already published.
+- If insufficient frames are available, apply the Engine's explicit underrun
+  policy (normally fill the missing output with silence and record an
+  underrun); never wait for more data.
+- Feeder handles short reads, MA_BUSY, EOF, decoder errors, and ring backpressure.
+- Ring size, low-water mark, high-water mark, maximum read batch, and underrun
+  policy require separate tuning and tests.
+
+Compatibility boundary:
+- This requirement is mandatory for the Engine's audio callback.
+- It does not automatically claim that the standalone miniaudio
+  ma_resource_manager_data_stream_read_pcm_frames() API is hard-real-time safe.
+- That API may remain best-effort for general callers, provided its concurrency
+  contract and queue behavior are documented.
+- The Engine must call it only from Stream Feeder/non-real-time context.
+- Do not make a broad hard-real-time claim for the Resource Manager itself.
+
+4. CONSEQUENCES FOR PATCH 0028
+------------------------------
+The earlier submission lock proposal is retained with a clarified scope:
+
+- Submission transaction is used only by non-real-time producers:
+  Stream Feeder, control thread, initialization/teardown coordinator, and any
+  other documented non-real-time producer.
+- It serializes execution ticket reservation, queue insertion, failed-post
+  rollback, and stream close admission.
+- The audio callback never acquires this lock because it never submits a
+  Resource Manager job.
+- Worker publication barrier remains mandatory.
+- Do not hold the submission transaction while waiting for job order,
+  processing decoder/VFS work, waiting on notifications, or draining teardown.
+- Default FIFO queue assumptions and external worker immediate-processing
+  contract from 028A/028B remain required.
+- MA_USE_EXPERIMENTAL_LOCK_FREE_JOB_QUEUE remains outside the supported
+  multi-consumer proof until its documented dequeue lifetime bug is fixed.
+
+Pending page refill:
+- The pending page-transition design from 028D remains required.
+- Page-boundary consumption is recorded exactly once.
+- The refill request remains durable until the non-real-time feeder/scheduler
+  successfully submits the corresponding page job.
+- Ticket reservation occurs only when that submission transaction can proceed.
+- Queue admission failure cannot lose the refill request or strand a ticket.
+- A generation or equivalent identity must prevent stale refill work from
+  publishing after a seek or close supersedes it.
+
+5. UPDATED OWNERSHIP MODEL
+--------------------------
+Audio callback:
+- Owns only consumption of the Engine PCM ring.
+- Does not own the Resource Manager stream cursor or mapped page pointer.
+- Does not post Resource Manager jobs.
+
+Stream Feeder:
+- Sole public reader/map owner of one Resource Manager stream.
+- Owns its read/map/unmap sequencing.
+- Processes seek/close commands between read operations.
+- Produces decoded PCM into the Engine ring.
+
+Control/API caller:
+- Enqueues feeder commands.
+- Does not mutate stream page/cursor fields directly.
+- Direct low-level seek/uninit receives MA_BUSY if a reader lease is active.
+
+Resource Manager worker:
+- Owns decoder and page-fill operations.
+- Processes accepted stream jobs in execution order.
+- Publishes page counts/valid flags before retiring the job.
+
+Submission coordinator:
+- Serializes accepted stream-job publication.
+- Prevents ticket gaps and producer-order inversions.
+- Never runs in the audio callback.
+
+6. REQUIRED VALIDATION BEFORE IMPLEMENTATION
+--------------------------------------------
+Reader gate:
+- reader entry racing with seek close: exactly one wins; no overlap.
+- active read causes direct seek to return MA_BUSY with no state/ticket changes.
+- active public map causes seek/uninit to return MA_BUSY.
+- unmap releases the mapping lease exactly once.
+- duplicate map, unmap without map, and over-unmap do not mutate cursor.
+- concurrent read/read returns MA_BUSY or is rejected by a documented assertion.
+
+Seek:
+- accepted seek closes reader admission before job visibility.
+- failed job submission restores state and opens admission.
+- accepted seek reopens admission only after successful page publication.
+- seek decoder error transitions to FAILED and balances all tokens.
+- second seek while pending returns MA_BUSY without changing the first target.
+- runtime seek during INITIALIZING returns MA_BUSY.
+
+Uninit:
+- active reader/map causes MA_BUSY without side effects.
+- accepted jobs drain before resources are freed.
+- pending but unsubmitted refill requests are cancelled by generation/close.
+- external workers are joined by their owner before Resource Manager teardown.
+- no-threading mode makes progress only from the explicit non-real-time pump.
+
+Feeder and PCM ring:
+- ring wraparound and exact frame accounting.
+- producer/consumer memory ordering.
+- short read and partial page behavior.
+- MA_BUSY retry without busy-wait in the callback.
+- EOF and looping behavior.
+- underrun silence policy and counter.
+- feeder shutdown while a read or Resource Manager job is pending.
+- seek command ordering relative to buffered old-position PCM.
+- ring flush/generation change on seek so pre-seek PCM is not played afterward.
+- backpressure when the PCM ring is full.
+- bounded callback execution with no queue submission, allocation, wait, or yield.
+
+7. ITEMS THAT REMAIN OPEN (IMPLEMENTATION DETAIL, NOT POLICY)
+-------------------------------------------------------------
+The major policy decisions are closed. These engineering details still need
+source-level design and deterministic prototypes:
+
+- Exact 32-bit reader-gate encoding and memory orders.
+- Whether public map/unmap tracks one mapping token, page index, and generation.
+- Exact behavior for repeated uninit after CLEANED.
+- Exact Stream Feeder command-channel structure and overflow behavior.
+- Exact PCM ring algorithm, capacity, watermarks, and target-specific atomic
+  guarantees.
+- How the feeder is scheduled/woken without callback blocking.
+- How Resource Manager refill requests are retried after queue allocation
+  failure.
+- Exact pending page-transition and generation representation.
+- How query APIs obtain a consistent or explicitly best-effort snapshot.
+- How external-worker and runtime no-threading modes service Resource Manager
+  jobs while the feeder is active.
+
+No source patch or tests may be started until these details have a sufficiently
+precise contract and deterministic test plan.
+
+FINAL DECISION
+--------------
+For this project, the selected architecture is:
+
+1. Single public consumer per Resource Manager data stream.
+2. A reader admission/lifetime gate protects read/map/unmap against seek and
+   teardown.
+3. Low-level seek/uninit returns MA_BUSY without side effects if a reader is
+   active; the Engine Stream Feeder serializes commands and retries between
+   reads.
+4. The audio callback consumes only from a preallocated Engine PCM ring.
+5. Resource Manager stream reads and job submissions run only in non-real-time
+   feeder/control context.
+6. Submission ordering, publication barrier, pending page transition, and
+   exactly-once job/token retirement from 028/028A/028B/028C/028D remain
+   mandatory.
+
+This resolves the three policy questions. The remaining work is implementation
+design and validation, not reopening these policy decisions.
+
+======================================================================
+END OF CORE-DESIGN-028E
+======================================================================
