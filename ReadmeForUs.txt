@@ -20891,3 +20891,578 @@ design and validation, not reopening these policy decisions.
 ======================================================================
 END OF CORE-DESIGN-028E
 ======================================================================
+
+
+======================================================================
+CORE-DESIGN-028F — READER ADMISSION STATE AND PUBLIC MAPPING LEASE
+======================================================================
+
+STATUS
+------
+- Detailed Reader Gate / Mapping Lease design.
+- Static source analysis and design only.
+- No implementation source was changed.
+- No tests were run.
+- This section refines the decisions in 028C, 028D, and 028E.
+- It is a pre-implementation contract, not an implementation patch.
+
+REFERENCE
+---------
+Immutable upstream header:
+  miniaudoi-fork_fixes/ma-fork/upstream/miniaudio.h
+  blob b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+Relevant verified facts:
+- relativeCursor and currentPageIndex are non-atomic and public-side-owned.
+- isPageValid[], pageFrameCount[], result, absoluteCursor, and seekCounter
+  are atomic in the reference.
+- map() returns a raw pointer and frame count.
+- unmap() receives only a frame count; it receives no mapping ID or token.
+- read_pcm_frames() currently calls the same internal map()/unmap() logic.
+- get_data_format() directly queries the decoder.
+- get_available_frames() reads non-atomic currentPageIndex and relativeCursor.
+- ma_atomic_compare_and_swap_32() returns the previous value at the target.
+  The default ma_atomic_* wrappers use sequentially consistent operations in
+  the reference atomic layer; platform implementations may use native
+  interlocked operations or an emulated fallback lock.
+
+1. PRIMARY DESIGN DECISION
+-------------------------
+Do NOT add an independent readerGate atomic beside lifecycleState.
+
+Instead, use ONE atomic 32-bit state word, retaining the lifecycleState field
+proposed in 028C, and extend its values so it represents both:
+- lifecycle/admission state; and
+- the one active public access lease, if any.
+
+Reason:
+- Two separate atomics would require coordinated updates when a worker fails
+  while a reader is active.
+- A reader could otherwise observe lifecycleState == READY while readerGate
+  has not yet been closed, or observe a closed gate while lifecycle still says
+  READY.
+- One compare-and-swap transition makes admission and lifecycle change
+  indivisible.
+- The result field remains separate and continues to carry the operational
+  result/error value.
+
+This combined state is the authoritative gate. There is no second readerGate.
+
+2. PROPOSED STATE ENUMERATION
+-----------------------------
+Use a 32-bit ma_uint32-compatible enum/constants:
+
+  MA_RM_STREAM_STATE_UNINITIALIZED          = 0
+  MA_RM_STREAM_STATE_INITIALIZING           = 1
+  MA_RM_STREAM_STATE_READY                  = 2
+  MA_RM_STREAM_STATE_READ_ACTIVE             = 3
+  MA_RM_STREAM_STATE_MAP_ACTIVE              = 4
+  MA_RM_STREAM_STATE_QUERY_ACTIVE            = 5
+  MA_RM_STREAM_STATE_SEEK_PENDING            = 6
+  MA_RM_STREAM_STATE_CLOSING                 = 7
+  MA_RM_STREAM_STATE_FAILED                  = 8
+  MA_RM_STREAM_STATE_FAILED_READ_ACTIVE      = 9
+  MA_RM_STREAM_STATE_FAILED_MAP_ACTIVE       = 10
+  MA_RM_STREAM_STATE_FAILED_QUERY_ACTIVE     = 11
+  MA_RM_STREAM_STATE_CLEANED                 = 12
+
+Zero initialization remains safe:
+- MA_ZERO_OBJECT() produces UNINITIALIZED.
+- Before a load job is accepted, init changes the state to INITIALIZING.
+- A pre-accept failure rolls back to UNINITIALIZED after releasing every
+  resource initialized by that attempt.
+- A successful load publishes READY only after decoder, format/length,
+  page storage, initial seek, and initial page contents are valid.
+- A failed load publishes FAILED and preserves the original result.
+- An accepted close ends in CLEANED.
+
+State meanings:
+- READY: no public reader, mapper, or query currently owns the stream.
+- READ_ACTIVE: exactly one read_pcm_frames() invocation owns the public
+  cursor/page state for the duration of that call.
+- MAP_ACTIVE: one successful public map() has exposed a page pointer; the
+  mapping lease remains active until its matching unmap().
+- QUERY_ACTIVE: one short query operation owns a consistent read-only view of
+  non-atomic cursor/page/decoder metadata.
+- SEEK_PENDING: reader admission is closed while the accepted seek job and
+  page refill complete.
+- CLOSING: reader admission and new-job admission are closed; accepted jobs
+  must retire before resources are released.
+- FAILED: terminal operation failure; no new read/map/query/seek is accepted.
+- FAILED_*_ACTIVE: a terminal worker error occurred while an already admitted
+  read/map/query still owns its lease. The active owner must release it. No
+  new public operation may enter.
+- CLEANED: resources have been released. The caller-owned struct still exists,
+  but it no longer represents a usable stream.
+
+3. STATE TRANSITIONS
+--------------------
+Normal access:
+  READY -> READ_ACTIVE -> READY
+  READY -> MAP_ACTIVE  -> READY
+  READY -> QUERY_ACTIVE -> READY
+
+Seek:
+  READY -> SEEK_PENDING -> READY
+  READY -> SEEK_PENDING -> FAILED
+  SEEK_PENDING -> CLOSING   (uninit supersedes an accepted seek; jobs still drain)
+
+Close:
+  INITIALIZING -> CLOSING -> CLEANED
+  READY        -> CLOSING -> CLEANED
+  SEEK_PENDING -> CLOSING -> CLEANED
+  FAILED       -> CLOSING -> CLEANED
+
+Worker failure while access is active:
+  READ_ACTIVE  -> FAILED_READ_ACTIVE  -> FAILED
+  MAP_ACTIVE   -> FAILED_MAP_ACTIVE   -> FAILED
+  QUERY_ACTIVE -> FAILED_QUERY_ACTIVE -> FAILED
+
+Other worker failures:
+  INITIALIZING -> FAILED
+  READY        -> FAILED
+  SEEK_PENDING -> FAILED
+
+Close wins over later state publication:
+- A load/seek/page worker must never overwrite CLOSING or CLEANED with READY.
+- If a worker discovers an error after close has begun, it must still release
+  its job-owned tokens/fences and retire its ticket, but must not reopen access.
+- If close supersedes a queued seek, the seek job may skip decoder work when
+  it observes CLOSING. It must still release its accepted seek token exactly
+  once and retire its execution ticket.
+- If the seek handler was already inside a decoder operation, it must finish
+  or abort only at a safe decoder boundary. Uninit drains it before freeing
+  decoder/page resources.
+
+4. PUBLIC RESULT MAPPING
+------------------------
+UNINITIALIZED:
+- read/map/query/seek/uninit: MA_INVALID_OPERATION (except normal argument
+  validation may return MA_INVALID_ARGS first).
+
+INITIALIZING:
+- read/map/query/seek: MA_BUSY.
+- uninit: allowed to close and drain the accepted load job.
+
+READY:
+- exactly one public access operation may atomically acquire its lease.
+
+READ_ACTIVE / MAP_ACTIVE / QUERY_ACTIVE:
+- a second read, map, query, seek, or uninit returns MA_BUSY.
+- no state, cursor, page, ticket, or resource mutation is allowed on rejection.
+
+SEEK_PENDING:
+- read/map/query/second seek returns MA_BUSY.
+- uninit may supersede it by transitioning to CLOSING under the submission
+  transaction. The accepted seek job must still be drained and retired.
+
+CLOSING / CLEANED:
+- normal read/map/query/seek returns MA_UNAVAILABLE.
+- repeated uninit after CLEANED should deterministically return
+  MA_INVALID_OPERATION. This is the selected policy for the new design.
+
+FAILED:
+- read/map/query/seek returns MA_INVALID_OPERATION.
+- uninit is allowed.
+
+FAILED_READ_ACTIVE / FAILED_MAP_ACTIVE / FAILED_QUERY_ACTIVE:
+- new operations return MA_BUSY until the active owner releases its lease.
+- uninit returns MA_BUSY and performs no cleanup until the lease is released.
+
+The stored result remains available through the result query. The low-level read
+API may preserve its existing MA_INVALID_OPERATION mapping for a failed stream;
+the original failure detail remains in result(). Any decision to change all
+public error propagation is a separate compatibility change.
+
+5. ATOMIC ACQUISITION AND RELEASE
+---------------------------------
+Use ma_atomic_compare_and_swap_32() on lifecycleState.
+
+The function returns the value that was present before the operation:
+- old value == expected: transition succeeded;
+- old value != expected: transition did not occur.
+
+Reader acquisition:
+- read: one CAS READY -> READ_ACTIVE.
+- public map: one CAS READY -> MAP_ACTIVE.
+- query: one CAS READY -> QUERY_ACTIVE.
+- no retry loop is required for admission.
+- if another operation wins, return the status mapped from the observed state.
+- a lost race may return MA_BUSY even if the other operation releases just
+  afterwards. The caller may retry; the API must never wait.
+
+Lease release:
+- normal read release: CAS READ_ACTIVE -> READY.
+- normal map release: CAS MAP_ACTIVE -> READY.
+- normal query release: CAS QUERY_ACTIVE -> READY.
+- if a worker already changed the state to the corresponding FAILED_*_ACTIVE,
+  release transitions that state to FAILED instead.
+- a failed release CAS must inspect the observed state and handle only the
+  explicitly allowed FAILED_*_ACTIVE transition.
+- any other observed state is an invariant violation; do not silently write
+  READY over it.
+
+Worker failure publication:
+- preserve the original error in result first.
+- atomically change:
+    INITIALIZING -> FAILED
+    READY -> FAILED
+    READ_ACTIVE -> FAILED_READ_ACTIVE
+    MAP_ACTIVE -> FAILED_MAP_ACTIVE
+    QUERY_ACTIVE -> FAILED_QUERY_ACTIVE
+    SEEK_PENDING -> FAILED
+- use compare-and-swap retry only in this non-audio worker context when a
+  concurrent reader entry/release changes the state between observations.
+- never overwrite CLOSING or CLEANED.
+- a reader that entered immediately before the failure may finish the portion
+  already mapped, but it must not start another internal map after observing
+  FAILED_READ_ACTIVE or a terminal result.
+- its release changes FAILED_READ_ACTIVE to FAILED.
+
+Initialization publication:
+- the load worker fully prepares all data first.
+- it publishes result == MA_SUCCESS before changing INITIALIZING to READY.
+- a reader that CASes INITIALIZING cannot enter; the first successful
+  READY -> READ_ACTIVE acquire observes the prepared page state.
+- if close changed INITIALIZING to CLOSING, the worker must not publish READY.
+
+Seek publication:
+- the submitting thread holds the per-stream submission transaction.
+- it changes READY to SEEK_PENDING before mutating cursor/page state.
+- it prepares the new cursor/page generations, reserves the job order, and
+  posts the job while holding the submission transaction.
+- a failed post restores the previous cursor/page metadata and changes
+  SEEK_PENDING back to READY before releasing the transaction.
+- an accepted job cannot execute its body until it passes the publication
+  barrier on that same submission transaction.
+- the seek worker publishes READY only after decoder seek and both required
+  page fills have succeeded.
+- on failure, it changes SEEK_PENDING to FAILED and releases the seek token.
+
+6. READ_PCM_FRAMES MUST OWN ONE LEASE
+-------------------------------------
+read_pcm_frames() must not call the new public map()/unmap() entry points.
+
+Required structure:
+1. Validate arguments and initialize pFramesRead to zero.
+2. Acquire READ_ACTIVE once.
+3. Use private helpers such as:
+     ma_resource_manager_data_stream_map_internal()
+     ma_resource_manager_data_stream_unmap_internal()
+   These helpers assume READ_ACTIVE (or FAILED_READ_ACTIVE during safe
+   unwinding) and do not acquire/release lifecycleState.
+4. Each internal map returns a local mapping description:
+     pFrames
+     frameCount
+     pageIndex
+     relativeCursorAtMap
+     pageGeneration
+5. Copy the mapped frames.
+6. Internal unmap consumes exactly the frames just copied and updates cursor
+   and any pending page transition.
+7. If a terminal worker error appears, do not begin another internal map.
+8. Release READ_ACTIVE exactly once on every return path.
+9. If state became FAILED_READ_ACTIVE, release to FAILED, not READY.
+
+This prevents nested gate acquisition and ensures the read call has one
+continuous ownership interval. It also prevents seek/uninit from entering
+between the internal map and unmap calls.
+
+The internal map/unmap helpers must not be callable as public API and must
+assert/validate that the caller owns READ_ACTIVE or is performing the allowed
+failure unwind.
+
+7. PUBLIC MAP/UNMAP MAPPING LEASE
+---------------------------------
+The current public signatures provide a raw pointer and a frame count, then
+accept only a frame count on unmap. Therefore the stream must store one
+outstanding mapping description while lifecycleState == MAP_ACTIVE.
+
+Required mapping metadata in the stream object:
+- mappedPageIndex
+- mappedRelativeCursor
+- mappedFrameCount
+- mappedPageGeneration
+- optionally a monotonically increasing diagnostic mapping serial
+
+The first four fields can be non-atomic under the selected contract:
+- exactly one public consumer;
+- MAP_ACTIVE excludes another map/read/query/seek/uninit;
+- only the mapping owner writes/reads these fields;
+- worker code must not alter the mapping metadata.
+
+Public map():
+1. Validate pDataStream, ppFramesOut, and pFrameCount.
+2. Initialize *ppFramesOut = NULL and *pFrameCount = 0.
+3. A zero requested frame count should return MA_INVALID_ARGS; a successful
+   mapping must describe at least one consumable frame.
+4. CAS READY -> MAP_ACTIVE.
+5. Call the private map helper.
+6. If helper returns MA_BUSY, MA_AT_END, or an error, release MAP_ACTIVE back
+   to READY (or FAILED if a worker failure won the race).
+7. On success, store the mapping metadata before returning the pointer.
+8. Leave lifecycleState == MAP_ACTIVE until unmap completes.
+
+Public unmap():
+1. Accept only MAP_ACTIVE or FAILED_MAP_ACTIVE.
+2. If no mapping is active, return MA_INVALID_OPERATION.
+3. Require frameCount <= mappedFrameCount.
+4. If frameCount exceeds the mapped count, return MA_INVALID_ARGS and keep
+   MAP_ACTIVE so the caller can retry with a valid count.
+5. frameCount == 0 is a valid mapping cancellation: consume no frames, clear
+   mapping metadata, and release the lease.
+6. For a positive count, validate:
+     currentPageIndex == mappedPageIndex
+     relativeCursor == mappedRelativeCursor
+     pageGeneration[mappedPageIndex] == mappedPageGeneration
+     isPageValid[mappedPageIndex] == MA_TRUE
+     mappedFrameCount <= pageFrameCount - mappedRelativeCursor
+7. If these invariants fail, do not update cursor. Mark an internal
+   MA_INVALID_OPERATION failure and release to FAILED.
+8. Otherwise advance the cursor by exactly frameCount once.
+9. If the mapping consumed a page boundary, record the pending refill
+   transition and invalidate/recycle the consumed page according to the
+   separately defined pending-page protocol.
+10. Clear mapping metadata.
+11. Release MAP_ACTIVE -> READY, or FAILED_MAP_ACTIVE -> FAILED.
+12. A successfully returned pointer is invalid immediately when unmap is
+    called. The caller must not use it after unmap begins.
+
+Partial unmap:
+- frameCount smaller than mappedFrameCount is allowed.
+- It consumes only that prefix.
+- The old pointer must still be discarded after unmap.
+- A later map obtains a new pointer beginning at the updated cursor.
+- This preserves useful partial-unmap behavior without allowing over-consumption.
+
+Ownership limitation:
+- The current map/unmap signatures contain no caller token or thread identity.
+- The implementation can enforce one outstanding mapping and validate its
+  page/cursor/generation, but it cannot prove that the same OS thread or
+  logical caller invoked unmap.
+- The API contract must require the same serialized consumer to perform the
+  matching unmap.
+- Do not claim cross-thread map/unmap safety.
+- If future users need transferable mapping ownership, add a separate
+  map_ex/unmap_ex API with an opaque lease token. Do not pretend the existing
+  frameCount-only API can validate such ownership.
+
+8. PAGE GENERATION AS MAPPING IDENTITY
+-------------------------------------
+The mapping lease should capture the generation of the physical page.
+
+Required companion fields:
+- atomic pageGeneration[2] in ma_resource_manager_data_stream;
+- expected page generation in PAGE_DATA_STREAM job payload;
+- mappedPageGeneration in the stored mapping description.
+
+Rules:
+- Each accepted page invalidation/refill cycle gets a new generation.
+- A seek invalidates both pages and advances both generations.
+- A page worker must compare the job's expected generation with the current
+  page generation before it writes or publishes that page.
+- A stale job must retire exactly once without publishing its old data.
+- The worker publishes pageFrameCount before isPageValid = MA_TRUE.
+- map captures pageGeneration and validates the same generation at unmap.
+- Generation is an identity check, not a substitute for ticket ordering.
+- Generation wraparound policy and exact increment point must be tested.
+- This is an ABI change because the Resource Manager stream and job payload
+  are concrete structures. All consumers must be rebuilt.
+
+9. QUERY LEASE POLICY
+---------------------
+Use QUERY_ACTIVE for query operations that read mutable non-atomic state or
+touch decoder/page storage:
+- get_data_format()
+- get_length_in_pcm_frames() if its implementation reads non-atomic stream
+  state that is not otherwise immutable
+- get_available_frames()
+- any future page metadata snapshot API
+
+These functions:
+- attempt READY -> QUERY_ACTIVE once;
+- return MA_BUSY if a read/map/seek/close already owns the stream;
+- read their required fields;
+- release QUERY_ACTIVE to READY or FAILED.
+
+get_cursor_in_pcm_frames() may remain available during READ_ACTIVE/MAP_ACTIVE
+because it reads only the atomic absoluteCursor:
+- it reports the last committed cursor;
+- while a public map is active, it does not include frames not yet passed to
+  unmap;
+- once a seek job is accepted, it reports the accepted target;
+- while CLOSING/CLEANED it returns MA_UNAVAILABLE.
+
+result() remains an atomic status query.
+is_looping()/set_looping() remain atomic operations and do not need a query
+lease, provided their existing atomic implementation is preserved.
+
+get_available_frames() must avoid unsigned underflow:
+- if current page is valid but pageFrameCount < relativeCursor, return
+  MA_BUSY or an invariant error rather than subtracting.
+- page fills may publish the next page while QUERY_ACTIVE is held; unless a
+  separate snapshot sequence counter is added, the returned total is a
+  best-effort observation across the two pages.
+- It must not be described as a globally consistent two-page snapshot.
+
+10. SUBMISSION-LOCK ORDER AND DEADLOCK PROOF
+-------------------------------------------
+The submission transaction from 028/028A remains distinct from lifecycleState.
+
+Rules:
+- All same-stream job producers use the submission transaction.
+- seek and uninit acquire the submission transaction, then perform one
+  non-waiting CAS from READY (or another explicitly permitted quiescent state)
+  to SEEK_PENDING/CLOSING.
+- If that CAS sees READ_ACTIVE, MAP_ACTIVE, QUERY_ACTIVE, or a FAILED_*_ACTIVE
+  state, they release the submission transaction immediately and return
+  MA_BUSY. They must never wait for the active lease while holding the
+  submission transaction.
+- Page-refill submission may happen during read/map unwind as already allowed
+  by the non-real-time Stream Feeder contract.
+- The reader never waits for the worker while holding lifecycleState or the
+  submission transaction.
+- Workers use the publication barrier briefly and release it before decoder,
+  VFS, page-fill, notification, or drain work.
+- uninit never holds the submission transaction while waiting for accepted
+  jobs to retire.
+
+This avoids a lock cycle:
+- A reader may own READ_ACTIVE/MAP_ACTIVE and briefly need the submission
+  transaction to submit a refill.
+- An uninit/seek submitter may own the submission transaction and try one
+  CAS for exclusive admission.
+- If the reader already owns the state, that CAS fails immediately and the
+  submitter releases the lock. It does not wait for the reader.
+- If close/seek wins the READY CAS first, later reader admission fails.
+- No party waits for the other party's state while retaining the opposite
+  lock.
+
+The audio callback never participates in either mechanism under D3. All
+Resource Manager reads and submissions remain on the non-real-time feeder.
+
+11. ERROR, EOF, AND CLEANUP INTERACTIONS
+---------------------------------------
+EOF:
+- EOF does not transition lifecycleState to FAILED.
+- A partial final page remains valid for its available prefix.
+- Once the prefix is consumed, map returns MA_AT_END.
+- The read/map lease is released normally to READY.
+
+Page-fill error:
+- A non-EOF read/decode error stores the original result and closes admission
+  by moving READY/READ_ACTIVE/MAP_ACTIVE/QUERY_ACTIVE/SEEK_PENDING to the
+  matching FAILED state.
+- Active readers/mappings must release their existing lease.
+- No later page may be exposed as valid after the terminal failure.
+- Do not free pPageData while a FAILED_*_ACTIVE lease remains.
+
+Uninit:
+- Acquire the submission transaction.
+- Transition INITIALIZING, READY, SEEK_PENDING, or FAILED to CLOSING only if
+  there is no active read/map/query lease.
+- If READ_ACTIVE, MAP_ACTIVE, QUERY_ACTIVE, or FAILED_*_ACTIVE is observed,
+  return MA_BUSY with no cleanup and no result mutation.
+- Once CLOSING is published, no new reader or producer may be admitted.
+- Cancel pending but unsubmitted refill requests by invalidating their
+  generations/state.
+- Release the submission transaction.
+- Drain every accepted job from the non-real-time control context.
+- For external workers, the owning application must stop and join them before
+  Resource Manager uninit.
+- For runtime no-threading, pump until all accepted tickets retire.
+- Free decoder/page/data-source resources only after the active job count is
+  zero and all accepted stream tickets have retired.
+- Publish CLEANED last.
+
+12. REQUIRED TESTS BEFORE IMPLEMENTATION ACCEPTANCE
+--------------------------------------------------
+Admission races:
+- Race READ_ACTIVE acquisition against seek admission; exactly one succeeds.
+- Race READ_ACTIVE acquisition against uninit; exactly one succeeds.
+- Race MAP_ACTIVE against seek/uninit; both control operations return MA_BUSY.
+- Race QUERY_ACTIVE against uninit; cleanup does not begin until query release.
+- Two concurrent read calls: one succeeds, the other returns MA_BUSY.
+- Two concurrent map calls: one succeeds, the other returns MA_BUSY.
+
+Mapping lease:
+- Map success keeps MAP_ACTIVE until unmap.
+- Duplicate map returns MA_BUSY.
+- Unmap without map returns MA_INVALID_OPERATION.
+- Over-unmap returns MA_INVALID_ARGS and preserves the lease.
+- Partial unmap advances by exactly the consumed count.
+- Zero-frame unmap releases without cursor movement.
+- Second unmap after release is rejected.
+- Seek/uninit during mapping return MA_BUSY without any state mutation.
+- Page generation mismatch rejects cursor update and marks an invariant error.
+- Verify documented caller ownership; a cross-thread unmap test must either be
+  explicitly unsupported or use the future token-based API.
+
+Read lease:
+- read_pcm_frames acquires once and never recursively acquires through its
+  internal map/unmap helpers.
+- Every error/EOF/MA_BUSY path releases the lease exactly once.
+- Partial pFramesRead remains exact when a later page is unavailable.
+- Failure during read transitions READ_ACTIVE -> FAILED_READ_ACTIVE -> FAILED.
+- Failure between internal map and unmap does not replay or double-count frames.
+
+Worker failure:
+- Test failure racing with READY -> READ_ACTIVE.
+- Test failure racing with READ_ACTIVE -> READY.
+- Verify the terminal FAILED state cannot be overwritten by a later release.
+- Verify FAILED_*_ACTIVE cannot be acquired by a second reader.
+- Verify decoder/page resources are retained until active lease release.
+
+Lock ordering:
+- Repeatedly race refill submission with seek and uninit.
+- Verify no operation waits for a reader while holding submission lock.
+- Verify worker publication barrier never waits while producer waits for worker.
+- Run one, two, and four worker variants plus external-worker mode.
+- Verify ticket count and execution pointer converge after every accepted/rejected
+  submission.
+
+Queries:
+- get_available_frames never underflows.
+- Query returns MA_BUSY while an exclusive public lease or seek is active.
+- get_cursor returns only its documented last committed/accepted scalar.
+- Format/length queries cannot access decoder after CLOSING.
+
+13. IMPLEMENTATION NOTES AND ABI IMPACT
+---------------------------------------
+- lifecycleState is a new/expanded atomic 32-bit field in the concrete public
+  ma_resource_manager_data_stream structure.
+- Mapping metadata and page generations add further public structure fields.
+- PAGE_DATA_STREAM job payload gains an expected generation.
+- These changes alter structure sizes/layouts and require rebuilding all code
+  that embeds or allocates these structs.
+- Keep fields grouped and documented by ownership.
+- Zero initialization must map to UNINITIALIZED.
+- Do not use MA_ZERO_OBJECT() on a live stream during cleanup/reinitialization.
+- Do not add an independent readerGate atomic; lifecycleState is the combined
+  gate/lifecycle word.
+- Do not use a blocking wait in read/map/seek admission.
+- Use the reference atomic helper semantics already present in miniaudio;
+  confirm 32-bit CAS behavior on every supported compiler/architecture.
+- Any future public API supporting transferable map leases must use an explicit
+  opaque token rather than trying to infer thread identity.
+
+14. DESIGN STATUS
+-----------------
+The Reader Gate and Mapping Lease contract is now sufficiently specified for
+a deterministic prototype plan.
+
+Still required before source implementation:
+- Review the exact interaction of pageTransitionPending and the state enum.
+- Finalize pageGeneration increment/commit semantics with the pending refill
+  job protocol.
+- Finalize how query APIs report busy versus best-effort values.
+- Build the test harness and race injection points.
+- Recheck initialization/close/seek token retirement under this combined state.
+- Decide whether the future token-based map_ex/unmap_ex API is in scope or
+  whether the documented single-consumer contract is sufficient.
+
+No source code or tests were changed in this section.
+
+======================================================================
+END OF CORE-DESIGN-028F
+======================================================================
