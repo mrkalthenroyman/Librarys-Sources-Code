@@ -64,3 +64,75 @@ jobs:
             miniaudoi-fork_fixes/ma-fork/build/miniaudio.h.rej
             miniaudoi-fork_fixes/ma-fork/build/miniaudio.h.orig
             miniaudoi-fork_fixes/ma-fork/build/patch.log
+
+  windows-ucrt64-atomic-probe:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Preserve repository line endings
+        shell: pwsh
+        run: git config --global core.autocrlf input
+
+      - name: Check out reconciliation branch
+        uses: actions/checkout@v5
+
+      - name: Set up native MSYS2 UCRT64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make
+            patch
+            mingw-w64-ucrt-x86_64-gcc
+
+      - name: Build and run native Windows atomic capability probe
+        working-directory: miniaudoi-fork_fixes/ma-fork
+        run: |
+          set -euxo pipefail
+          gcc --version
+          uname -a
+          sha256sum -c upstream/SHA256SUMS
+          sh tools/apply-patches.sh
+          gcc -std=gnu99 -g -O1 -Wall -Wextra -Wpedantic -Ibuild -Iext tests/atomic_capabilities.c -o build/atomic_capabilities.exe -lm -latomic
+          ./build/atomic_capabilities.exe
+
+  android-arm64-atomic-compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out reconciliation branch
+        uses: actions/checkout@v5
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install pinned Android NDK r27c
+        run: sdkmanager --install "ndk;27.2.12479018"
+
+      - name: Cross-compile ARM64 atomic probe
+        working-directory: miniaudoi-fork_fixes/ma-fork
+        shell: bash
+        run: |
+          set -euxo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
+          NDK_ROOT="$SDK_ROOT/ndk/27.2.12479018"
+          cat "$NDK_ROOT/source.properties"
+          sha256sum -c upstream/SHA256SUMS
+          sh tools/apply-patches.sh
+          NDK_CLANG="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+          "$NDK_CLANG" --target=aarch64-linux-android24 -std=gnu99 -O2 -Wall -Wextra -Wpedantic -Ibuild -Iext tests/atomic_capabilities.c -o build/atomic_capabilities_android_arm64 -lm -ldl -pthread
+          file build/atomic_capabilities_android_arm64
+          readelf -h build/atomic_capabilities_android_arm64 | grep -E "Machine:.*AArch64"
+          echo "ANDROID_ATOMIC_PROBE=COMPILE_ONLY"
+          echo "NOTE: Runtime lock-free results require an ARM64 Android device or emulator.";
+
