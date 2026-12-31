@@ -22556,3 +22556,215 @@ implemented, reviewed, or production-ready.
 ======================================================================
 END OF CORE-TEST-028H
 ======================================================================
+
+
+======================================================================
+CORE-TEST-028I — POSIX THREAD CONCURRENCY HARNESS
+======================================================================
+
+Date: 2026-12-31
+Branch: reconcile/fixed-v17-s1-s45
+Scope: pthread-based concurrency model for the 028C-028G Data Stream design.
+Production source status: UNCHANGED.
+Upstream header status: UNCHANGED.
+Patch 0028 status: NOT IMPLEMENTED.
+
+1. PURPOSE AND TEST BOUNDARY
+----------------------------
+
+The deterministic single-threaded model in CORE-TEST-028H has been extended
+with an executable POSIX-threaded harness. The harness uses real pthread
+worker threads, a separate reader thread, mutex/condition-variable
+synchronization, and controlled pause points to force specific interleavings.
+
+It is still an abstract protocol harness, not a miniaudio integration test.
+Its worker's decoder/VFS work is represented by an unlocked interval. It does
+not call ma_decoder, ma_job_queue, Resource Manager APIs, or actual VFS code.
+The test harness uses pthread mutex/condition synchronization rather than
+miniaudio's atomic primitives. Passing TSAN therefore validates this harness's
+own shared-state synchronization, not the production implementation.
+
+2. FILES AND BUILD TARGETS
+--------------------------
+
+New source:
+  miniaudoi-fork_fixes/ma-fork/tests/resource_manager_stream_lifecycle_threads.c
+
+Build targets:
+  make resource-manager-stream-lifecycle-threads
+  make resource-manager-stream-lifecycle-tsan
+
+Integration:
+- Both targets are listed in .PHONY.
+- The regular pthread target is included in the aggregate "make check".
+- The TSAN target is included in "make check-tsan".
+- Both targets compile only the standalone harness; neither edits or includes
+  the generated miniaudio implementation.
+- README.md lists both focused commands.
+
+3. FINAL TEST RESULTS
+---------------------
+
+The final harness passed 8 real-thread scenarios and reported:
+  PASS: 4689 checks across 8 real-thread scenarios
+
+Compilers and diagnostics:
+A. GCC 14.2.0:
+   C11, pthreads, strict warnings, ASan + UBSan + float-cast-overflow:
+   PASS.
+B. GCC 14.2.0:
+   C11, pthreads, strict warnings, ThreadSanitizer with
+   TSAN_OPTIONS=halt_on_error=1:
+   PASS; no data-race report.
+C. GCC 14.2.0:
+   C11, pthreads, strict warnings, -fanalyzer:
+   PASS.
+D. Clang 17:
+   C11, pthreads, strict warnings, ASan + UBSan + float-cast-overflow:
+   PASS.
+
+The final ThreadSanitizer binary was also executed in 20 additional repetitions:
+  20/20 PASS
+  no TSAN data-race reports observed.
+
+Strict warnings:
+  -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion
+  -Wshadow -Wundef -Werror
+
+Sanitizer options:
+  -fsanitize=address,undefined,float-cast-overflow
+  -fno-omit-frame-pointer -fno-sanitize-recover=all
+
+The check count is now independent of condition-variable wake frequency;
+wait loops use timeout failures rather than incrementing the assertion counter.
+
+4. REAL-THREAD SCENARIOS
+------------------------
+
+01. Refill worker versus seek, two workers:
+    - accept a refill job and pause its worker after simulated decoder work,
+      immediately before publication;
+    - accept seek, invalidating both page generations and the prior EOF state;
+    - verify the later seek ticket cannot begin before the earlier ticket retires;
+    - resume the refill worker;
+    - verify its old generation cannot publish page data or EOF;
+    - verify seek publishes the new state and both tickets retire exactly once.
+
+02. Uninit versus an accepted paused seek:
+    - pause an accepted seek worker before final publication;
+    - close the stream while that worker is paused;
+    - resume the worker;
+    - verify it cannot restore READY or valid page buffers;
+    - verify cleanup happens after its accepted ticket retires.
+
+03. Uninit with another accepted job still queued:
+    - pause an earlier refill worker;
+    - accept a later seek job, which remains queued behind the earlier ticket;
+    - close the stream before the seek job starts;
+    - verify the queued job remains unstarted at close admission;
+    - resume the earlier job;
+    - verify both accepted jobs retire without publishing stale state;
+    - verify cleanup occurs once, after the queue drains.
+
+04. Worker publication before seek:
+    - let a partial-EOF refill complete first;
+    - verify the valid prefix is visible;
+    - accept seek afterward;
+    - verify seek invalidates the previously published page and EOF;
+    - verify the new seek completion is the only operation that restores READY.
+
+05. Active reader exclusion:
+    - a separate reader thread acquires READ_ACTIVE and pauses;
+    - seek and close are attempted by the control thread;
+    - both must return BUSY without changing generation or reserving tickets;
+    - release and join the reader;
+    - verify seek and close can proceed after the lease is released.
+
+06. EOF publication:
+    - a partial final page publishes only its returned frame prefix and EOF;
+    - a separate empty stream publishes EOF with zero frames and no readable page.
+
+07. Single-worker ticket batch:
+    - enqueue 500 refill jobs before waiting;
+    - verify all accepted tickets retire in order and exactly once.
+
+08. Two-worker ticket batch:
+    - enqueue 1000 refill jobs before waiting;
+    - both worker threads contend for the ordered queue;
+    - verify executionPointer, retired count, and next ticket count converge
+      exactly, with no duplicate retirement or ticket gap.
+
+5. WHAT THIS EVIDENCE ESTABLISHES
+---------------------------------
+
+For the pthread model using its mutex/condition protocol, the tested schedules
+establish:
+
+- a paused old-generation refill cannot resurrect a page after seek;
+- an old EOF result cannot overwrite the EOF state after seek invalidation;
+- close supersedes accepted but unfinished seek work;
+- close can also drain an accepted job which had not started when close was
+  requested;
+- no resource cleanup is published before all accepted tickets retire;
+- a single active reader excludes seek and close;
+- FIFO execution tickets are retired exactly once with one and two workers;
+- partial and zero-frame EOF publications are represented consistently.
+
+6. LIMITATIONS — NOT YET PROVEN
+-------------------------------
+
+The following remain outside this harness:
+
+- correctness of ma_atomic_* acquire/release operations on supported targets;
+- whether any production atomic primitive is lock-free on 32-bit ARM or other
+  supported architectures;
+- actual ma_job_queue slot allocation, queue saturation, and queue-lock timing;
+- custom/external worker loops and runtime NO_THREADING pump behavior;
+- actual decoder/VFS work and their injected error/EOF paths;
+- real page-memory aliasing while a caller holds a mapped pointer;
+- Stream Feeder and PCM Ring integration;
+- hard real-time behavior of the eventual audio callback;
+- platform ABI/layout impact of new fields and job payload members.
+
+The harness's mutex serializes its abstract shared state. It is not evidence
+that a proposed production spinlock, CAS protocol, or 64-bit generation field
+has equivalent behavior or real-time characteristics. Those must be audited
+against miniaudio's exact atomic implementation and platform configurations.
+
+7. NEXT VERIFICATION
+--------------------
+
+Before Patch 0028 implementation:
+
+A. Inspect the exact supported ma_atomic_* API and choose page-generation and
+   ticket widths with a no-alias guarantee for all live jobs.
+B. Add an actual miniaudio Resource Manager test using a fake VFS/decoder and
+   fault injection for post, seek, read, allocation, and notification failures.
+C. Exercise queue saturation, external job consumers, and no-threading pump.
+D. Run the actual implementation under TSAN and the relevant compiler matrix.
+E. Integrate the Stream Feeder/PCM Ring and audit the real audio callback for
+   blocking calls, allocations, and unbounded work.
+F. Only then consider Patch 0028 ready for reconciliation into ma-fork.
+
+8. CHANGE AND SCOPE RECORD
+--------------------------
+
+Added:
+- tests/resource_manager_stream_lifecycle_threads.c
+- Makefile target resource-manager-stream-lifecycle-threads
+- Makefile target resource-manager-stream-lifecycle-tsan
+- "make check" and "make check-tsan" integration
+- README usage commands
+
+Not changed:
+- miniaudoi-fork_fixes/miniaudio.h
+- miniaudoi-fork_fixes/ma-fork/upstream/miniaudio.h
+- numbered production patch files
+- pinned upstream source
+
+The results above apply only to the standalone pthread protocol harness.
+They do not mark Patch 0028 implemented or production-ready.
+
+======================================================================
+END OF CORE-TEST-028I
+======================================================================
