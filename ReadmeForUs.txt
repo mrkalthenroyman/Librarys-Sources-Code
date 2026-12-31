@@ -18066,3 +18066,291 @@ Acceptance boundary:
 ======================================================================
 END OF PATCH 0027 ACCEPTANCE RECORD
 ======================================================================
+
+
+======================================================================
+CORE-AUDIT-017 — REMAINING RESOURCE MANAGER DATA STREAM LIFECYCLE AUDIT
+======================================================================
+
+Date: 2026-12-31
+Immutable upstream:
+- Repository: https://github.com/mackron/miniaudio
+- Version: 0.11.26
+- Header blob: b8f61372d97c88b54b97227a5d1d60902726b8e4
+Working fork:
+- Path: miniaudoi-fork_fixes/ma-fork
+- Review branch: reconcile/fixed-v17-s1-s45
+
+Scope:
+A source-level lifecycle review of ma_resource_manager_data_stream:
+init_ex -> load job -> page fill -> read/map/unmap -> asynchronous seek
+-> page/seek jobs -> uninit/free job.
+
+Important baseline:
+- Patch 0021 (Resource Manager stream page-buffer sizing and cleanup) is
+  already implemented and accepted for its documented Ubuntu 24.04
+  x86_64/GCC focused/full-header CI matrix.
+- Patch 0021 addresses checked page geometry, two-page allocation sizing,
+  checked page offsets, and exactly-once decoder cleanup after a length
+  query, page geometry, or page-buffer allocation failure.
+- Patch 0021's 24-check test exercises internal sizing/offset/cleanup helpers.
+  Its documented limitations remain: it does not execute production VFS
+  streaming end-to-end, live audio hardware, or threaded queue/fence/notification
+  sequencing.
+- Do not reopen the already-fixed Patch 0021 decoder ownership findings as
+  new defects. The following are separate residual findings in the immutable
+  upstream stream lifecycle and are not fixed by Patch 0021.
+
+A. Partial initialization rollback is incomplete
+Severity: P1 — resource/lifecycle correctness
+
+Source:
+- ma_resource_manager_data_stream_init_ex(), upstream lines 72102-72236.
+- Inline notification helper, upstream lines 70072-70117.
+
+Observed control flow:
+1. The function zeroes the caller's stream and initializes its ma_data_source
+   base before validating pResourceManager and the selected file path.
+2. If pResourceManager is NULL or both path fields are NULL, it returns
+   MA_INVALID_ARGS after ma_data_source_init() has succeeded.
+3. If copying the path fails, it returns MA_OUT_OF_MEMORY after the data-source
+   base has already been initialized.
+4. If posting the initial load job fails, it frees the copied path and releases
+   the local notification/fences, but does not uninitialize the data-source
+   base or restore the stream to a documented uninitialized state.
+5. The local inline-notification initializer's ma_result is ignored. In the
+   threaded path it can fail while creating its event, yet the caller proceeds
+   to post the job and later wait using that notification.
+
+Risk:
+- A failed init can leave an initialized embedded data source and partially
+  populated stream fields behind.
+- The caller receives an error but is not given a fully rolled-back object.
+  A subsequent cleanup attempt may encounter a NULL/invalid Resource Manager
+  or an execution-order gap if the initial job was never accepted.
+- Failure to initialize the wait event is not propagated before the code
+  proceeds to wait on it.
+
+Required review/fix direction:
+- Validate pConfig, pResourceManager, path choice and other required inputs
+  before creating the embedded data source wherever possible.
+- Track which initialization stages succeeded and use one rollback path that
+  reverses only completed stages.
+- Check inline-notification initialization before acquiring fences or posting
+  a job; never wait on an uninitialized notification.
+- Ensure a failed initial job post leaves no outstanding execution-order token
+  and no partially initialized data-source base.
+- Add allocator/event-init/job-queue fault injection tests for every init stage.
+
+B. Page-fill errors are converted into apparently valid pages
+Severity: P1 — decoder/VFS error propagation
+
+Source:
+- ma_resource_manager_data_stream_fill_page(), upstream lines 72312-72345.
+- ma_resource_manager_data_stream_fill_pages(), adjacent implementation.
+- ma_job_process__resource_manager__page_data_stream(), upstream lines
+  73582-73610.
+
+Observed control flow:
+- fill_page() stores the result of ma_data_source_read_pcm_frames(), but only
+  treats MA_AT_END or a short frame count specially.
+- Other non-success errors are not returned to the caller and are not stored
+  in the stream result.
+- The function then publishes pageFrameCount and sets isPageValid to true.
+- fill_pages() returns void, and the page job handler cannot observe a decode
+  or VFS read failure.
+
+Risk:
+- A decoder/VFS error can become a short page or apparent EOF while the stream
+  result remains MA_SUCCESS.
+- A page may be published as valid even though its refill failed.
+
+Required review/fix direction:
+- Define an explicit policy for MA_AT_END with partial frames versus other
+  decoder errors.
+- Propagate non-EOF failures through fill_page/fill_pages and the page job.
+- Publish a page as valid only according to that policy; preserve a valid
+  partial prefix only if the read contract and consumer logic explicitly
+  support it.
+- Test MA_AT_END, successful short reads, errors with zero frames, and errors
+  after a nonzero partial read.
+
+C. Initial and runtime decoder seek results are ignored
+Severity: P2 — cursor/data correctness
+
+Source:
+- Initial seek in ma_job_process__resource_manager__load_data_stream(),
+  upstream around line 73513.
+- Runtime seek in ma_job_process__resource_manager__seek_data_stream(),
+  upstream lines 73612-73649.
+- ma_decoder_seek_to_pcm_frame() returns ma_result, upstream lines
+  67758-67798.
+
+Observed control flow:
+- Both the initial seek and queued runtime seek call
+  ma_decoder_seek_to_pcm_frame() without checking its return value.
+- The code proceeds to fill pages as though the decoder is positioned at the
+  requested frame.
+- Runtime seek decrements seekCounter after filling, but has no distinct
+  failure path for an unsuccessful decoder seek.
+
+Risk:
+- A failed seek can publish audio from an unexpected decoder position while
+  reporting success.
+- The runtime seek completion protocol can signal completion without reaching
+  the requested position.
+
+Required review/fix direction:
+- Check and propagate the decoder seek result before filling pages.
+- On runtime-seek failure, release the seek-in-progress state exactly once and
+  put the stream into a well-defined recoverable or terminal error state.
+- Add a custom decoder whose seek callback deterministically fails at initial
+  load and at runtime.
+
+D. Queue-post failure can leave state and execution order inconsistent
+Severity: P1 — stream progress / teardown liveness
+
+Sources:
+- ma_resource_manager_data_stream_unmap(), upstream lines 72423-72475.
+- ma_resource_manager_data_stream_seek_to_pcm_frame(), upstream lines
+  72548-72602.
+- ma_job_queue_post(), upstream lines 19251-19320.
+- ma_resource_manager_post_job(), upstream lines 73023-73030.
+- Ordered retry branches in the load/free/page/seek job handlers.
+
+Observed control flow:
+- unmap() updates the absolute cursor, reserves an execution order, marks the
+  next page invalid, and changes page/cursor indices before posting the refill
+  job. A post failure therefore leaves committed state with no refill job.
+- seek_to_pcm_frame() increments seekCounter, updates the absolute cursor,
+  invalidates pages and reserves an execution order before posting the seek
+  job. A post failure leaves the stream in seek-in-progress state.
+- The job queue can fail to allocate a slot when its fixed capacity is
+  exhausted; ma_job_queue_post() returns that failure.
+- Out-of-order job handlers re-post the same job. If that re-post fails, the
+  job is lost while executionPointer still expects its order.
+
+Risk:
+- A page can remain invalid with no refill job, causing subsequent reads to
+  remain MA_BUSY.
+- A failed seek post can leave seekCounter nonzero.
+- A lost out-of-order retry can leave an execution-order gap; later jobs,
+  including free, may keep retrying behind the missing order.
+
+Required review/fix direction:
+- Treat job submission and per-object state publication as one transaction.
+- Do not repair this by blindly decrementing executionCounter: other concurrent
+  submissions may already have reserved later order values.
+- Define a cancellation/tombstone or serialized reservation/publication scheme
+  that guarantees every reserved order eventually advances executionPointer.
+- Define backpressure behavior for queue-full conditions, especially when a
+  page refill is requested from the read path.
+- Add deterministic queue-capacity tests, failed retry-post tests, overlapping
+  seek/page jobs, and shutdown with outstanding jobs.
+
+E. Uninit ignores notification initialization and free-job submission results
+Severity: P1 — possible indefinite wait or premature return
+
+Source:
+- ma_resource_manager_data_stream_uninit(), upstream lines 72263-72291.
+- ma_resource_manager_inline_notification_init()/wait()/wait_and_uninit(),
+  upstream lines 70072-70117.
+- ma_job_process__resource_manager__free_data_stream(), upstream lines
+  73540-73580.
+
+Observed control flow:
+- uninit() marks the stream MA_UNAVAILABLE, then ignores the return from
+  inline_notification_init().
+- It reserves an execution order and ignores the result from
+  ma_resource_manager_post_job().
+- It then waits unconditionally for the free notification and returns
+  MA_SUCCESS.
+- In no-threading mode, inline_notification_wait() breaks when the job queue
+  returns MA_NO_DATA_AVAILABLE or MA_CANCELLED without proving the requested
+  notification was signalled.
+- In threaded mode, if the free job is not accepted, there is no worker job
+  that can signal the local event.
+- The free handler can itself be requeued when out of order; a failed requeue
+  has the same lost-order problem described in D.
+
+Risk:
+- Threaded uninit can wait forever after failed event/job setup or failed
+  free-job submission.
+- No-threading uninit can return without freeing the decoder/page buffer if
+  it exits its polling wait while the notification remains unsignalled.
+- Returning MA_SUCCESS without confirmed cleanup misreports object lifetime.
+
+Required review/fix direction:
+- Propagate event initialization and job-post errors.
+- Never block waiting for a job that was not successfully queued.
+- Define a guaranteed synchronous cleanup fallback that first proves all
+  earlier jobs have stopped accessing the object.
+- In no-threading mode, do not treat an empty queue as completion unless the
+  relevant completion predicate is satisfied.
+- Test event-init failure, free-job queue saturation, no-threading empty queue,
+  ordered retry failure, and exactly-once decoder/page-buffer release.
+
+F. Seek completion counter is not balanced on every terminal path
+Severity: P2 — state invariant
+
+Source:
+- ma_resource_manager_data_stream_seek_to_pcm_frame(), upstream lines
+  72548-72602.
+- ma_job_process__resource_manager__seek_data_stream(), upstream lines
+  73612-73649.
+
+Observed control flow:
+- seek_to_pcm_frame() increments seekCounter before job submission.
+- The seek job decrements it only after the successful seek-and-fill path.
+- If the job reaches its terminal error branch because the stream is no longer
+  MA_SUCCESS or the decoder is unavailable, it goes to done without the
+  matching decrement. A failed out-of-order re-post can also lose the only job
+  responsible for completion.
+
+Qualification:
+- When stream result is already an error/unavailable, public reads are also
+  blocked by the stream result, so this counter leak is not by itself proof of
+  a currently audible deadlock. It is nevertheless an unbalanced state
+  invariant and compounds the queue/lifecycle failures above.
+
+Required review/fix direction:
+- Give each accepted seek a single completion owner and balance its pending
+  count on every success, cancellation, and terminal-error path.
+- Do not decrement for a job that was never accepted; tie counter ownership
+  to successful job submission or an explicit cancellation record.
+
+VALIDATION STATUS AND LIMITATIONS
+---------------------------------
+- This is a static source audit against the immutable v0.11.26 header and the
+  already-reviewed fork patch stack.
+- Patch 0021's existing 24-check helper/cleanup suite was not rerun in this
+  audit. Its previously recorded CI result remains limited to its documented
+  matrix.
+- No new production VFS, threaded queue-saturation, no-threading shutdown,
+  injected decoder-read-error, or injected seek-error test was executed here.
+- No source, patch, fork header, or upstream snapshot was changed by this audit.
+- No defect above is being marked runtime-reproduced until a dedicated test
+  demonstrates it.
+
+Proposed next work item:
+- Candidate Patch 0028: Resource Manager stream lifecycle, error propagation,
+  queue submission and teardown invariants.
+- Recommended order:
+  1. Design a cancellation-safe per-stream job-order/backpressure protocol.
+  2. Make init_ex rollback all partial initialization stages.
+  3. Make fill_page/seek propagate decoder errors.
+  4. Make uninit wait only for an accepted cleanup operation and provide a
+     verified fallback for no-threading mode.
+  5. Balance seek completion ownership on all terminal paths.
+  6. Build focused fault-injection tests plus a full-header threaded/no-threading
+     integration suite before accepting the patch.
+
+Decision:
+- Keep Patch 0021 accepted within its documented test boundary.
+- Keep this audit as OPEN findings; no Patch 0028 is implemented yet.
+- Preserve the immutable upstream snapshot and do not merge speculative fixes
+  until the job-order protocol is designed and tested.
+
+======================================================================
+END OF CORE-AUDIT-017
+======================================================================
