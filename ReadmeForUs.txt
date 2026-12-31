@@ -19000,3 +19000,230 @@ Separately blocked:
 ======================================================================
 END OF CORE-DESIGN-028A
 ======================================================================
+
+
+======================================================================
+CORE-DESIGN-028B — EXTERNALLY MANAGED RESOURCE MANAGER JOB CONSUMERS
+======================================================================
+
+Date: 2026-12-31
+Status: SOURCE-VERIFIED API REVIEW — NO IMPLEMENTATION
+Baseline:
+- Immutable upstream: miniaudio v0.11.26
+- Header blob:
+  b8f61372d97c88b54b97227a5d1d60902726b8e4
+- Branch: reconcile/fixed-v17-s1-s45
+- Design sections: CORE-DESIGN-028 and CORE-DESIGN-028A
+
+1. PUBLIC EXTERNAL-WORKER SUPPORT IS INTENTIONAL
+------------------------------------------------
+ma_resource_manager_config.jobThreadCount is documented in the source:
+- Defaults to 1.
+- Set to 0 when the user wants to self-manage job threads.
+
+When jobThreadCount is zero and runtime threading is enabled:
+- Resource Manager initialization still initializes the job queue and its
+  synchronization primitives.
+- The internal worker creation loop creates zero threads.
+- The public job APIs remain available for externally managed workers.
+
+Therefore externally managed workers are a supported usage mode and cannot
+simply be ignored by the stream lifecycle design.
+
+2. PUBLIC JOB API SEMANTICS — VERIFIED
+--------------------------------------
+Public declarations:
+- ma_resource_manager_post_job()
+- ma_resource_manager_post_job_quit()
+- ma_resource_manager_next_job()
+- ma_resource_manager_process_job() [deprecated in 0.11.26; scheduled for
+  removal in 0.12; header comment says use ma_job_process()]
+- ma_resource_manager_process_next_job()
+
+Implementation:
+- ma_resource_manager_next_job() only delegates to ma_job_queue_next().
+  It dequeues and returns a job; it does not execute it.
+- ma_resource_manager_process_job() validates that the manager and job
+  pointers are non-NULL, then calls ma_job_process(pJob).
+  It does not validate that the job came from this manager, that it is the
+  earliest outstanding job for its object, or that earlier jobs have already
+  been processed.
+- ma_resource_manager_process_next_job() obtains one job with next_job() and,
+  if that returns MA_SUCCESS, immediately calls ma_job_process() on it.
+- ma_job_process() dispatches using the job type only; it has no Resource
+  Manager or worker-order context to enforce caller scheduling discipline.
+- The built-in worker loop similarly gets one job then calls ma_job_process()
+  immediately. It stops when next_job() returns a non-success result.
+
+Conclusion:
+- The API guarantees queue removal order, not the order in which arbitrary
+  callers choose to execute separately dequeued jobs.
+- No public API currently enforces in-order completion when callers use
+  next_job() and process jobs later or in a different order.
+- The deprecated process_job() wrapper does not provide extra ordering safety;
+  ma_job_process() has the same relevant limitation.
+
+3. COUNTEREXAMPLE: MANUAL DEQUEUE AND REORDER CAN DEADLOCK
+---------------------------------------------------------
+Assume two accepted jobs for one stream:
+- Job N has order N.
+- Job N+1 has order N+1.
+The FIFO queue returns N before N+1.
+
+A valid sequence under the current public API surface is:
+1. External dispatcher calls next_job() and stores N without processing it.
+2. The dispatcher calls next_job() again and receives N+1.
+3. It calls process_job() / ma_job_process() on N+1 first.
+4. Under the proposed wait-for-turn handler, N+1 waits for executionPointer N.
+5. The same dispatcher cannot process N because it is blocked inside N+1.
+
+This is a deterministic deadlock. Therefore the wait-for-turn algorithm is NOT
+safe for arbitrary use of the public next_job()+process_job()/ma_job_process()
+combination.
+
+A related multi-consumer case:
+- With multiple external consumers using process_next_job(), FIFO dequeue order
+  is retained, but OS scheduling may cause a later job's handler to begin
+  before the earlier handler.
+- Wait-for-turn can make progress if the earlier job was actually assigned to
+  a separate live worker and that worker is allowed to run to completion.
+- The scheme still creates head-of-line worker occupancy while later workers
+  wait.
+- If a consumer dequeues an earlier job and holds it without promptly
+  processing it, later same-stream work can wait indefinitely.
+
+4. REQUIRED EXTERNAL-WORKER CONTRACT FOR THE INITIAL PATCH
+---------------------------------------------------------
+The initial Patch 0028 may support external workers only under an explicit
+caller contract:
+
+A. Preferred external worker loop:
+- Each worker repeatedly calls ma_resource_manager_process_next_job().
+- Each successful call processes the dequeued job before that worker requests
+  another job.
+- A worker must not dequeue a job and park it in an unrelated task system.
+- A worker must not defer or reorder jobs for the same Resource Manager.
+- When MA_CANCELLED is returned, the worker exits its loop.
+- In non-blocking mode, MA_NO_DATA_AVAILABLE means there is currently no job;
+  the caller may yield/poll according to its own scheduling policy.
+
+B. Manual next_job() use:
+- If the application uses next_job() followed by ma_job_process(), it must
+  process each dequeued job immediately and in dequeue order.
+- It must not dequeue multiple jobs and execute them in reverse or priority
+  order.
+- It must not store an earlier stream job while allowing a later stream job to
+  execute first.
+- The contract must be documented next to the public API comments added or
+  revised by Patch 0028.
+
+C. Process API:
+- Do not rely on deprecated ma_resource_manager_process_job() for validation
+  or ordering.
+- ma_job_process() is only the dispatcher and does not know which manager or
+  object owns the job.
+- The same immediate/in-order caller contract applies.
+
+If arbitrary external reorder must remain supported, the wait-for-turn design
+must be rejected and replaced by a real per-stream deferred-job scheduler that
+can retain an out-of-order job without blocking a worker or losing it. That
+alternative requires bounded storage/ownership rules and is outside this
+initial patch until designed separately.
+
+5. RESOURCE MANAGER SHUTDOWN WITH EXTERNAL WORKERS — VERIFIED HAZARD
+--------------------------------------------------------------------
+ma_resource_manager_uninit() currently:
+- Calls ma_resource_manager_post_job_quit(), ignoring its return value.
+- Waits only for pResourceManager->config.jobThreadCount internal threads.
+- When jobThreadCount is zero, that wait loop has zero iterations.
+- It then deletes Resource Manager data-buffer nodes and uninitializes/frees
+  the job queue and related Resource Manager state.
+
+It does not track or join application-owned worker threads.
+
+Consequences:
+- Calling ma_resource_manager_uninit() while external workers are blocked in
+  next_job(), executing a dequeued job, or accessing the queue can race queue
+  destruction and Resource Manager cleanup.
+- A stream-level executionCounter/executionPointer pair does not prove that
+  every Resource Manager worker has exited or stopped accessing the manager.
+- A stream's uninit must not be treated as a substitute for joining the
+  Resource Manager's external workers.
+
+Required external shutdown sequence:
+1. Stop submitting new Resource Manager work.
+2. Post the quit signal using ma_resource_manager_post_job_quit() while the
+   queue is still alive.
+3. Let every external worker observe MA_CANCELLED and exit.
+4. Join every application-owned worker thread.
+5. Only then call ma_resource_manager_uninit().
+6. Resource Manager uninit currently posts another quit job itself; with no
+   workers remaining, that final queued quit item is discarded when the queue
+   is uninitialized. Verify that no custom queue consumer is still active.
+
+The application must also ensure no custom code retains a dequeued ma_job or
+continues using Resource Manager-owned state after the worker join.
+
+6. NO-THREADING MODE DISTINCTION
+-------------------------------
+Do not conflate these configurations:
+
+A. Runtime Resource Manager NO_THREADING:
+- The Resource Manager forces NON_BLOCKING queue mode.
+- jobThreadCount must be zero.
+- No internal workers are created.
+- The intended processing mode is caller-driven pumping, typically
+  process_next_job() until MA_NO_DATA_AVAILABLE.
+- Processing is serial when one caller pumps the queue.
+
+B. MA_NO_THREADING compile-time build:
+- The Resource Manager also enforces NO_THREADING.
+- The queue is initialized non-blocking.
+- The synchronization API retains ma_spinlock operations, but the build does
+  not create native worker threads.
+- Do not claim multi-threaded external consumers in this configuration.
+
+C. External workers with threading enabled:
+- jobThreadCount is zero, but NO_THREADING is not set.
+- The Resource Manager is configured for user-owned job worker threads.
+- The caller owns their creation, processing loop, stop protocol, and joins.
+- This configuration is the one requiring the explicit external-worker
+  ordering and shutdown contract above.
+
+7. PATCH 0028 ACCEPTANCE REQUIREMENTS ADDED
+-------------------------------------------
+- Document that manual consumers must immediately process jobs in dequeue
+  order; no defer/reorder behavior is supported for stream jobs.
+- Document that process_next_job() is the preferred external worker primitive.
+- Test one, two, and four external workers with immediate process_next_job()
+  loops and deterministic delays after dequeue/before dispatch.
+- Test next_job() + ma_job_process() in valid immediate FIFO mode.
+- Add a negative/deadlock-regression scenario for manually holding N while
+  attempting to process N+1. Run it under a test watchdog; expected result is
+  that the documented API contract rejects this usage, not that the test
+  hangs indefinitely.
+- Test the external quit signal and join protocol with one, two, and four
+  workers.
+- Verify Resource Manager uninit is called only after all external workers
+  have joined.
+- Test runtime NO_THREADING with a single synchronous queue pump.
+- Add API comments describing MA_CANCELLED and MA_NO_DATA_AVAILABLE handling.
+- Do not promise support for arbitrary external job reordering in Patch 0028.
+
+8. DESIGN DECISION UPDATE
+-------------------------
+- The original wait-for-turn proof was incomplete for public manual consumers.
+- The proof is sound for built-in workers and conforming external workers that
+  dequeue and immediately process jobs without deferring/reordering.
+- Arbitrary next_job()+manual-reorder usage can deadlock and is explicitly
+  outside the initial Patch 0028 contract.
+- jobThreadCount == 0 is a supported external-worker mode.
+- Resource Manager uninit does not join externally managed workers; callers
+  must stop and join them before Resource Manager destruction.
+- Public API contract documentation and external-worker tests are mandatory
+  parts of Patch 0028.
+- No source or tests have been changed by this review.
+
+======================================================================
+END OF CORE-DESIGN-028B
+======================================================================
