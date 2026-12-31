@@ -16,6 +16,8 @@ New functionality lives in `ext/` and only uses miniaudio's public API, so it su
     make device-cache-size-guards # device cache/intermediary and generic array-size regression
     make coreaudio-tracking-size-guards # CoreAudio tracker capacity, allocation-failure and global-allocator regression
     make resource-manager-stream-lifecycle-model # deterministic abstract stream lifecycle/interleaving model
+    make resource-manager-stream-lifecycle-threads # pthread-controlled lifecycle interleavings and stress
+    make resource-manager-stream-lifecycle-tsan # ThreadSanitizer for the pthread lifecycle model
     make rt-audit                  # Linux/glibc only
     tools/update-upstream.sh <tag> # per patch: APPLIES / ALREADY UPSTREAM (delete it) / CONFLICT (rebase by hand)
 
