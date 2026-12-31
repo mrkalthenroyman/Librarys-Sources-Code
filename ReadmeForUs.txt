@@ -19790,3 +19790,738 @@ DECISION
 ======================================================================
 END OF CORE-DESIGN-028C
 ======================================================================
+
+
+======================================================================
+CORE-DESIGN-028D — READ / MAP / UNMAP / SEEK INTERLEAVING AND REAL-TIME
+======================================================================
+
+STATUS
+------
+- Static source audit and design analysis only.
+- No source code was modified.
+- No tests were executed in this section.
+- This section refines CORE-DESIGN-028, 028A, 028B, and 028C.
+- It does not authorize implementation until the open design decisions
+  below are resolved.
+
+REFERENCE SOURCE
+----------------
+Repository:
+  mrkalthenroyman/Librarys-Sources-Code
+
+Branch:
+  reconcile/fixed-v17-s1-s45
+
+Reference file:
+  miniaudoi-fork_fixes/ma-fork/upstream/miniaudio.h
+
+Reference blob SHA:
+  b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+Reference version:
+  miniaudio v0.11.26
+
+Relevant source locations in that exact blob:
+- ma_resource_manager_data_stream structure: approximately 10482-10510.
+- Stream initialization: 72102 onward.
+- Stream uninitialization: 72263 onward.
+- Page fill: 72312 onward.
+- Stream map: 72359 onward.
+- Stream unmap: 72423 onward.
+- Stream read_pcm_frames: 72478 onward.
+- Stream seek_to_pcm_frame: 72548 onward.
+- Cursor/result/available-frame queries: 72640-72755.
+- Public data-source map/unmap wrappers: 72899-72930.
+- Load/free/page/seek job handlers: 73450-73650.
+- Slot allocator allocation: 18813-18878.
+- Job queue post: 19251 onward.
+
+1. EXECUTIVE RESULT
+-------------------
+The normal single-reader, sequential two-page playback path is understandable:
+the public side consumes one page while a worker can refill the other page.
+The page-valid flag and frame count form the publication protocol for a
+completed page.
+
+That normal path does NOT establish safety for concurrent public operations.
+
+The following are separate synchronization problems and must not be conflated:
+
+A. Submission ordering:
+   Which accepted job owns execution ticket N, and in what order can jobs
+   for the same stream enter the Resource Manager queue?
+
+B. Public-reader ownership:
+   Can read/map/unmap, seek, and uninit overlap while a page pointer is being
+   consumed?
+
+C. Page-memory lifetime:
+   Can a worker overwrite or free the physical page currently exposed through
+   a mapped pointer?
+
+D. Real-time progress:
+   Can the audio-consumption path publish a refill request without waiting
+   for another thread, yielding, or acquiring an unbounded lock?
+
+A per-stream submission lock addresses only A. It does not by itself solve
+B or C. A conventional blocking spinlock on the read/unmap path may make D
+worse.
+
+Implementation must therefore use distinct, explicitly specified protocols
+for submission, public-reader lifetime, and real-time page-refill requests.
+
+2. RECONSTRUCTED NORMAL READ PATH
+---------------------------------
+The source implements ma_resource_manager_data_stream_read_pcm_frames() in
+terms of map() and unmap():
+
+1. The read API checks the stream result and seekCounter.
+2. It asks map() for a pointer and a frame count clamped to the current page.
+3. It copies the mapped PCM frames to the output buffer, unless pFramesOut is
+   NULL (relative forward consumption).
+4. It adds the copied frame count to totalFramesProcessed.
+5. It calls unmap() with the mapped frame count.
+6. It repeats while more frames were requested.
+
+map() performs these operations:
+- It initializes the returned pointer/count.
+- It requires result == MA_SUCCESS.
+- It returns MA_BUSY when seekCounter > 0.
+- It checks isPageValid[currentPageIndex].
+- It obtains pageFrameCount[currentPageIndex] and subtracts relativeCursor.
+- It never maps across the current page boundary.
+- It returns MA_AT_END only when there are no frames and isDecoderAtEnd is true;
+  otherwise no available page data is reported as MA_BUSY.
+
+unmap() performs these operations:
+- It checks result == MA_SUCCESS.
+- It checks that frameCount fits in a 32-bit integer.
+- It advances absoluteCursor using a separate atomic load followed by an
+  atomic exchange/store helper.
+- It adds frameCount to relativeCursor.
+- If a page boundary is crossed, it subtracts one page size, allocates an
+  execution ticket, constructs a PAGE_DATA_STREAM job, marks the old physical
+  page invalid, switches currentPageIndex, writes the new relativeCursor, and
+  only then calls ma_resource_manager_post_job().
+
+This ordering is central to the failure analysis: the logical page transition
+and cursor publication happen before queue admission is known to have
+succeeded.
+
+3. TWO-PAGE BUFFER INVARIANTS
+-----------------------------
+For a normal single public reader, define:
+- P0 and P1: the two physical page buffers.
+- C: currentPageIndex, the physical page visible to the public reader.
+- R: relativeCursor, the cursor within C.
+- F[0], F[1]: pageFrameCount values.
+- V[0], V[1]: isPageValid flags.
+
+The intended progression is:
+
+  Start:
+    C = 0, R = 0
+    P0 and P1 contain the initial decoded pages.
+
+  Consume P0:
+    map(P0) returns no more than F[0] - R frames.
+    unmap() advances R and absoluteCursor.
+
+  Cross P0 boundary:
+    P0 is marked invalid.
+    C changes from 0 to 1.
+    R becomes the residual cursor in P1 (normally zero).
+    A worker is asked to refill P0.
+
+  Consume P1 while P0 is refilled:
+    the reader uses P1;
+    the worker writes P0;
+    after the worker stores the new page count and marks P0 valid,
+    P0 may be used on the next alternation.
+
+  Cross P1 boundary:
+    P1 is invalidated and C changes back to 0.
+    If P0 is not ready, map() returns MA_BUSY until it is ready.
+
+This is a double-buffer handoff. It is safe only if:
+- one public consumer owns C and R;
+- the consumer does not continue using a page after handing it back;
+- a worker never writes a page while the public side is using it;
+- page refill jobs are processed in the correct stream execution order;
+- teardown waits for every public mapping/reader to release its page.
+
+The current structure does not encode all of these conditions as enforceable
+leases or generations. Several are only implicit usage assumptions.
+
+4. FIELD OWNERSHIP AND SYNCHRONIZATION AUDIT
+-------------------------------------------
+The comments in ma_resource_manager_data_stream describe some fields as
+public-side-only, worker-side-only, or atomic. That is useful documentation,
+but it is not a complete concurrency protocol.
+
+relativeCursor:
+- Non-atomic.
+- Read by map() and get_available_frames().
+- Written by unmap() and seek_to_pcm_frame().
+- A concurrent seek can modify it between map() and unmap().
+- Concurrent readers can race on it.
+- It must be owned by one serialized public consumer, or protected by an
+  explicit reader/seek protocol.
+
+currentPageIndex:
+- Non-atomic.
+- Read by map(), unmap(), and get_available_frames().
+- Written by unmap() and seek_to_pcm_frame().
+- The same public concurrency restrictions as relativeCursor apply.
+
+absoluteCursor:
+- Atomic 64-bit field.
+- Read by get_cursor_in_pcm_frames().
+- Set by initialization and seek.
+- In unmap(), the update is implemented as load(current) + frameCount,
+  followed by a separate store/exchange.
+- This is not an atomic fetch-add transaction. Concurrent seek and unmap can
+  overwrite one another's logical update even though individual loads/stores
+  are atomic.
+
+isPageValid[2]:
+- Atomic.
+- Public unmap()/seek invalidate pages.
+- Worker fill_page() marks a page valid after writing its data and frame count.
+- This flag is a page-publication indicator, not a reader lease.
+- It cannot prove that nobody still holds a pointer to the page.
+
+pageFrameCount[2]:
+- Atomic.
+- Written by the worker after reading page data.
+- Read by map()/get_available_frames().
+- The count is meaningful only when paired with the matching page generation
+  and valid flag. No page-generation identifier currently exists.
+
+pPageData:
+- Allocated by the load job.
+- Filled by worker jobs.
+- Read through mapped pointers by the public side.
+- Freed by the free-data-stream job.
+- No active-map reference count protects it from a concurrent free.
+
+decoder:
+- The source intends it to be worker-thread-only.
+- Page fill and seek jobs operate on the same decoder.
+- Correct ticket sequencing is therefore required even when the public API
+  itself is not concurrently accessed.
+
+seekCounter:
+- Incremented by the public seek API.
+- Decremented by a successful seek job.
+- Read by map()/read() to reject new reads while a seek is pending.
+- It is not a count of active readers.
+- It does not wait for a read that passed the check before the counter was
+  incremented.
+- A failed queue post or a terminal seek-job path can leave it unbalanced.
+
+result:
+- Checked by public operations.
+- Changed by initialization/job completion and by uninit().
+- It is a status value, not a memory-lifetime reference count.
+- Setting it to MA_UNAVAILABLE does not prove that an in-progress public read
+  has stopped using pPageData.
+
+executionCounter / executionPointer:
+- executionCounter allocates stream-local execution orders.
+- executionPointer tracks the next stream job expected to execute.
+- Atomic increments alone do not guarantee that ticket order equals queue
+  insertion order when two producers can interleave.
+- Every accepted job needs exactly one retirement.
+- A reserved ticket for a rejected queue post must not remain as a gap.
+
+5. RACE R1 — READ/MAP VERSUS CONCURRENT SEEK
+-------------------------------------------
+This is a concrete unsafe interleaving in the current source.
+
+Initial state:
+- result == MA_SUCCESS
+- seekCounter == 0
+- P0 is valid
+- currentPageIndex == 0
+- relativeCursor == R
+
+Interleaving:
+
+Reader thread:
+  R1. read_pcm_frames() observes result == MA_SUCCESS.
+  R2. It observes seekCounter == 0.
+  R3. map() observes P0 valid and returns a pointer into P0.
+  R4. The reader starts copying from that pointer.
+
+Control thread:
+  S1. seek_to_pcm_frame() increments seekCounter.
+  S2. It publishes the new absoluteCursor.
+  S3. It writes relativeCursor = 0.
+  S4. It writes currentPageIndex = 0.
+  S5. It invalidates P0 and P1.
+  S6. It queues the seek job.
+
+Worker:
+  W1. The seek job eventually moves the decoder and refills P0/P1.
+
+Reader thread resumes:
+  R5. It calls unmap() using the previously mapped frame count.
+  R6. unmap() reads the now-modified relativeCursor/currentPageIndex.
+  R7. It advances the new seek cursor as though the copied old-page frames
+      belonged to the new position.
+
+Consequences:
+- The reader can consume old-position audio after the seek request.
+- unmap() can advance the cursor from the new seek target by the count copied
+  from the old page.
+- relativeCursor/currentPageIndex may be changed concurrently.
+- The worker can write a page while the reader is still copying from that page.
+- seekCounter does not prevent this because it is checked before map returns,
+  not held as a lease until the read/unmap operation is complete.
+
+This is not fixed by serializing job submissions. It is a public-reader
+lifetime race.
+
+Required direction:
+- A seek must close admission to new reads and wait for already active reads
+  or mappings to leave before changing page state or allowing the seek worker
+  to overwrite page memory.
+- The read/audio path must not wait for a control-thread operation while
+  holding an unbounded lock.
+- A reader gate plus an active-reader count is one possible model:
+    * readers enter only while admission is open;
+    * seek atomically closes reader admission;
+    * seek waits on a non-audio/control thread for active readers to drain;
+    * seek publishes the new logical cursor and invalid pages;
+    * accepted seek work executes;
+    * reader admission reopens only after page data is ready.
+- This model must be adapted for the public map/unmap pair, which can expose
+  a pointer beyond the duration of a single function call.
+
+6. RACE R2 — MULTIPLE PUBLIC READERS OR INTERLEAVED MAP/UNMAP PAIRS
+-----------------------------------------------------------------
+The current stream structure has no per-map token, owner identity, generation,
+or active mapping count.
+
+The public ma_resource_manager_data_source_map() wrapper returns a pointer
+from stream_map(). The public unmap() wrapper later accepts only a frame count.
+It does not prove that:
+- an earlier successful map exists;
+- unmap is called for the same page that was mapped;
+- the caller unmaps no more than the mapped count;
+- another map/seek/uninit did not occur between map and unmap;
+- the mapped page has not been recycled.
+
+Two public readers can race on non-atomic currentPageIndex and relativeCursor.
+A map in one thread and an unmap in another can also apply the frame count to a
+different logical cursor than the one from which the pointer was obtained.
+
+Minimum contract if the API is not redesigned:
+- one serialized public consumer per stream;
+- map and unmap form an indivisible logical lease;
+- the returned pointer must not be used after unmap;
+- seek and uninit must not overlap an outstanding map/read;
+- caller must not issue a second map before completing the first map/unmap pair.
+
+Stronger supported concurrency requires explicit mapping/reader lifetime
+tracking (and likely a map generation/token), not just atomic page flags.
+
+7. RACE R3 — TWO SEEK SUBMITTERS AND TICKET/PUBLICATION ORDER
+------------------------------------------------------------
+The seek API mutates public cursor/page state before it reserves and posts
+the seek job. Ticket allocation and queue insertion are not one transaction.
+
+Example:
+  Thread A starts seek(A), increments seekCounter and writes cursor/page state,
+  then is preempted before allocating/posting its job.
+
+  Thread B starts seek(B), increments seekCounter and writes its state,
+  reserves ticket N, and posts job B.
+
+  Thread A resumes, reserves ticket N+1, and posts job A.
+
+The decoder jobs are ordered B then A, while the last public cursor mutation
+may have been B (or another interleaving may leave a different cursor value).
+The final decoder position and the published absolute cursor can therefore
+disagree.
+
+The same producer-order issue exists between:
+- page-refill requests created by unmap();
+- runtime seek requests;
+- initialization/load submission;
+- teardown/close submission.
+
+An atomic fetch-add on executionCounter does not couple a ticket to the order
+in which its job becomes visible in the queue.
+
+Required direction:
+- All same-stream job producers must share one submission transaction.
+- Ticket reservation and queue insertion must be serialized.
+- A failed post must roll back the most recent reservation while still
+  exclusively owning the submission transaction.
+- Public state changes associated with the accepted request must be committed
+  before a worker is allowed to execute that job.
+- The worker must pass the publication barrier before touching stream state.
+
+This is the purpose of the submission protocol from 028/028A. It remains
+separate from the reader-lifetime protocol in sections 5 and 6.
+
+8. RACE R4 — PAGE REFILL QUEUE FAILURE AFTER AUDIO WAS CONSUMED
+--------------------------------------------------------------
+The current unmap() transition occurs before ma_resource_manager_post_job().
+
+At a page boundary, the function:
+1. advances absoluteCursor;
+2. calculates the new relative cursor;
+3. reserves an execution ticket;
+4. marks the old page invalid;
+5. switches currentPageIndex;
+6. writes relativeCursor;
+7. attempts to enqueue the page refill.
+
+If queue admission fails:
+- the audio frames were already copied to the caller;
+- read_pcm_frames() has already added them to totalFramesProcessed;
+- absoluteCursor has already advanced;
+- currentPageIndex and relativeCursor already describe the next page;
+- the old page is invalid;
+- no refill job exists;
+- the execution ticket is still reserved.
+
+The next map() can return MA_BUSY for an invalid page while isDecoderAtEnd
+remains false. No job exists that can make the page valid. Later same-stream
+jobs may also wait forever for the missing executionPointer ticket.
+
+The read function returns the unmap() error while pFramesRead can be nonzero.
+The caller must honor pFramesRead; retrying the original full request without
+accounting for the already delivered frames can duplicate audio at the caller.
+
+Required page-transition direction:
+- Represent a consumed page boundary as an explicit pending transition.
+- Advancing the absolute cursor for the frames already delivered must happen
+  exactly once.
+- A rejected refill submission must not create an execution-ticket gap.
+- Do not expose the next logical page state as committed until the refill job
+  has been accepted (or use an equally rigorous state representation).
+- Preserve enough pending information to retry the exact same refill without
+  replaying the frames already delivered.
+- A retry must not increment the absolute cursor a second time.
+- Seek may supersede an unsubmitted pending refill, but this cancellation
+  must be serialized with the submission transaction.
+
+A concrete representation worth prototyping:
+- pageTransitionPending
+- pendingRefillPageIndex
+- pendingNextPageIndex
+- pendingRelativeCursor
+
+One possible transition protocol:
+A. On first unmap crossing:
+   - record that the consumed page boundary is pending;
+   - advance absoluteCursor exactly once;
+   - leave an explicit pending marker;
+   - do not reserve a ticket if submission cannot begin.
+B. On a later read/map attempt:
+   - attempt a bounded submission of the pending refill;
+   - reserve its ticket and enqueue it transactionally;
+   - only after accepted publication, invalidate/recycle the old page and
+     switch the logical current page;
+   - clear pending only after the commit is complete.
+C. If admission still fails:
+   - retain the pending transition unchanged;
+   - return MA_BUSY or a documented queue/backpressure result;
+   - do not copy or count the same frames again.
+
+This is a design candidate, not yet a final implementation specification.
+Its cursor/page arithmetic and interaction with EOF, seek, and map/unmap must
+be model-checked and tested before coding.
+
+9. RACE R5 — PAGE JOB VERSUS SEEK JOB
+------------------------------------
+If every accepted same-stream job is processed in ticket order:
+- a page job accepted before a seek job may finish first;
+- the seek job then moves the decoder and overwrites both pages with data from
+  the new position;
+- seekCounter keeps new map attempts busy until the seek job finishes.
+
+This is safe only if no public reader remains active while the seek worker
+rewrites the pages.
+
+If ticket reservation order and queue insertion order diverge:
+- a later seek job can be observed before an earlier refill job;
+- the current out-of-order requeue strategy may requeue the later job;
+- a failed repost can lose the only copy of that ticket;
+- without a reliable order, a stale page-fill job could overwrite page data
+  associated with a newer seek.
+
+No page-generation value currently accompanies the refill job. The design
+therefore relies heavily on strict stream-job serialization. A generation
+counter would provide additional stale-work rejection, but it does not replace
+correct ticket ownership or reader lifetime tracking.
+
+10. RACE R6 — READ/MAP VERSUS UNINIT
+------------------------------------
+Setting result to MA_UNAVAILABLE prevents later public operations from
+proceeding normally, but it does not stop a read that already passed its
+result check and obtained a page pointer.
+
+The free-data-stream job frees pPageData and uninitializes the data-source base.
+It waits for stream jobs, not for a public map pointer or an in-progress memcpy.
+
+Possible interleaving:
+- read maps P0;
+- uninit sets result to MA_UNAVAILABLE and queues free;
+- worker drains queued jobs and frees pPageData;
+- read resumes and copies from the old P0 pointer.
+
+This is a use-after-free/data-race risk unless the application contract
+requires complete public-reader quiescence before uninit.
+
+Required teardown protocol:
+- close admission to new public reads/maps and new jobs;
+- wait for active read/map leases to drain;
+- drain every accepted worker ticket;
+- only then destroy decoder/page/data-source resources;
+- external worker and runtime no-threading modes must provide actual progress;
+- never treat "the queue is empty" as proof that active readers or accepted
+  work have completed.
+
+The submission lock alone cannot solve this lifetime problem.
+
+11. QUERY API CONSISTENCY
+-------------------------
+get_available_frames() reads currentPageIndex and relativeCursor without
+checking result or seekCounter. It then reads page flags/counts atomically.
+It is an observation helper, not a synchronization barrier or a consistent
+snapshot during concurrent seek/unmap.
+
+If page metadata is concurrently changing, it may report a stale number.
+If the invariant pageFrameCount[current] >= relativeCursor is broken, the
+subtraction can underflow.
+
+get_cursor_in_pcm_frames() reads the atomic absoluteCursor, but that atomic
+value alone does not prove that the corresponding currentPageIndex and
+relativeCursor have been committed as a matching snapshot.
+
+The redesigned API should define whether query functions:
+- are only valid under the same single-consumer/control-thread contract;
+- return MA_BUSY during seek/transition/close;
+- or provide a versioned consistent snapshot.
+
+12. REAL-TIME AUDIO THREAD ANALYSIS
+-----------------------------------
+The page transition is performed by unmap(), and read_pcm_frames() calls
+unmap() inside its page loop. Therefore a page-boundary read can submit a
+Resource Manager job from the thread consuming audio.
+
+The default ma_job_queue_post() path does more than a single bounded atomic
+store:
+- it allocates a queue slot through ma_slot_allocator_alloc();
+- the allocator scans bitfield groups and uses compare-and-swap loops;
+- it permits up to two outer attempts, but its inner CAS retry loop is not
+  strictly bounded;
+- when capacity is temporarily unavailable but the allocator count is below
+  capacity, it calls ma_yield();
+- in the default queue configuration, ma_job_queue_post() also takes the
+  queue spinlock before linking the job;
+- after linking, it signals the semaphore in the blocking queue mode.
+
+Consequently the existing page-boundary submission path is not a strict
+hard-real-time, wait-free operation.
+
+Adding a second blocking per-stream spinlock around:
+  reserve ticket -> post job -> publish page state
+would add another possible wait to the audio-consuming path. If another
+thread is preempted while holding this stream lock, the audio thread may spin
+or yield until that thread resumes.
+
+Important distinction:
+- Do not hold the stream submission lock while waiting for executionPointer,
+  decoding, VFS access, notification waits, or teardown drain.
+- Even a short critical section is not automatically real-time safe if it
+  includes ma_resource_manager_post_job().
+- A try-lock that immediately returns MA_BUSY avoids waiting for the stream
+  lock, but it does NOT make ma_job_queue_post() itself nonblocking.
+- Defining MA_USE_EXPERIMENTAL_LOCK_FREE_JOB_QUEUE is not a sufficient
+  solution: the same source documents a multi-consumer dequeue hazard in that
+  experimental path.
+
+Architectural options to evaluate:
+A. Best-effort streaming:
+   Explicitly state that page-boundary reads may contend on the Resource
+   Manager queue and are not guaranteed hard-real-time. This is the least
+   invasive compatibility path.
+
+B. Bounded request handoff:
+   The audio consumer writes a preallocated page-refill request to a dedicated
+   bounded queue/ring and never posts to the general job queue directly.
+   A non-real-time scheduler/worker drains that request and submits/processes
+   the decoding job. The ring design must account for seek/close requests and
+   establish clear producer ownership.
+
+C. Worker-driven prefetch:
+   Rework page refill scheduling so that refill requests are generated or
+   advanced from worker/control context rather than by a potentially
+   real-time consumer. This may reduce callback work but requires a proof that
+   a page is never overwritten before the reader releases it.
+
+No option is selected here. The target Audio Engine's latency policy must
+decide whether best-effort or strict callback nonblocking behavior is required.
+
+13. SUBMISSION LOCK AND PUBLIC-READER GATE ARE DIFFERENT
+-------------------------------------------------------
+Do not overload one spinlock with all responsibilities.
+
+Submission lock:
+- serializes same-stream job producers;
+- couples ticket reservation with queue insertion;
+- permits failed-ticket rollback before another producer can reserve;
+- protects close/admission against job submission;
+- is held only for the short submission transaction;
+- requires a worker publication barrier;
+- must not be held during actual job processing or any wait.
+
+Reader gate / active-reader lifetime:
+- prevents seek/uninit from mutating or freeing page state while a public
+  read/map lease is active;
+- prevents new readers from entering after seek/close begins;
+- protects pPageData lifetime and the non-atomic cursor/page fields;
+- requires special treatment for public map/unmap because the pointer can
+  outlive the map() function call.
+
+These protections solve different races. Passing the submission-order tests
+does not prove reader-lifetime safety.
+
+14. REQUIRED DETERMINISTIC INTERLEAVING TESTS
+---------------------------------------------
+Tests should use a controllable fake decoder/VFS, barriers, and queue failure
+injection. Tests should assert exact output frames, cursor positions, page
+contents, ticket retirement, and seek-token balance.
+
+Reader versus seek:
+- pause after map() has returned a page pointer but before copying;
+- start seek from a control thread;
+- verify seek does not rewrite the page until the reader lease is released;
+- verify old frames are not applied to the new seek cursor.
+
+Reader versus uninit:
+- pause after map() has returned a pointer;
+- start uninit;
+- verify pPageData is not freed until the map/read lease is released.
+
+Two readers:
+- attempt concurrent read/read;
+- attempt map in thread A and unmap in thread B;
+- verify either a documented rejection or safe serialization.
+
+Two seeks:
+- pause seek A after beginning its state transition;
+- submit seek B;
+- force both possible reservation/publication orders;
+- verify decoder position, absoluteCursor, currentPageIndex, and relativeCursor
+  agree on the final accepted seek.
+
+Page job versus seek:
+- block page fill halfway through;
+- submit seek;
+- verify the page-generation/order protocol prevents stale page data from
+  becoming readable after the seek completes.
+
+Queue failure at page boundary:
+- force slot allocation failure after the final frames of a page have been
+  copied;
+- verify pFramesRead and absoluteCursor advance exactly once;
+- retry submission successfully;
+- verify no frame replay, no lost page, no ticket gap, and eventual progress.
+
+Publication race:
+- allow a worker to dequeue a just-linked job before the submitting API
+  returns;
+- verify the worker cannot observe partially committed stream state.
+
+Multi-worker/external-worker:
+- use one, two, and four consumers;
+- verify the configured immediate-processing contract;
+- deliberately suspend the earliest-ticket worker;
+- verify later jobs do not corrupt state or create a permanent stall.
+
+No-threading:
+- submit a page refill and seek;
+- pump jobs manually;
+- verify that empty queue while executionCounter != executionPointer is not
+  treated as completion.
+
+Real-time:
+- instrument the audio-consumption path;
+- verify the selected policy (best-effort or bounded nonblocking) explicitly;
+- if strict callback nonblocking is required, assert that the callback never
+  calls ma_yield(), waits on a spinlock, waits on a semaphore, or performs
+  unbounded queue admission work.
+
+15. DESIGN DECISIONS REQUIRED BEFORE PATCH 0028
+-----------------------------------------------
+1. Public concurrency contract:
+   - Is one public reader per stream mandatory?
+   - Must seek be safe concurrently with read?
+   - Must uninit tolerate an outstanding map/read, or must the caller quiesce
+     public use first?
+   - Is map/unmap a strict same-thread, non-interleaved lease?
+
+2. Reader-lifetime mechanism:
+   - Is an active-reader counter/gate required?
+   - How is the public map/unmap pointer lease represented?
+   - How does seek close admission and wait without blocking the audio callback?
+
+3. Real-time policy:
+   - Is best-effort page submission acceptable?
+   - Or is a separate preallocated nonblocking request ring required?
+   - Is page refill submission allowed to call the general job queue from the
+     audio callback?
+
+4. Pending page boundary:
+   - Confirm representation and exact commit point.
+   - Decide whether reads can continue in the other valid page while a refill
+     request is pending.
+   - Define MA_BUSY/error mapping and retry ownership.
+   - Define how a seek supersedes an unsubmitted pending transition.
+
+5. Ticket/publication protocol:
+   - One transaction for every same-stream producer.
+   - No unretired reserved ticket after a failed post.
+   - Worker publication barrier.
+   - No out-of-order self-requeue that can lose a ticket on repost failure.
+   - Explicit external-worker ordering contract.
+
+6. Query consistency:
+   - Define semantics for get_available_frames() during seek, pending page
+     transition, failure, and close.
+   - Define whether cursor is a best-effort atomic observation or a consistent
+     logical snapshot.
+
+DECISION / CURRENT RECOMMENDATION
+---------------------------------
+- Treat single-reader sequential playback as the only currently evident safe
+  public-use pattern; do not silently assume concurrent seek/read or multiple
+  readers are safe.
+- Preserve a strict distinction between submission ordering and reader/page
+  lifetime.
+- Do not implement a blocking per-stream spinlock as the only protection for
+  the read path.
+- Do not claim hard-real-time safety for page-boundary submission through the
+  current general Resource Manager queue.
+- Prototype the pending page-boundary state before changing unmap().
+- Decide whether the target Audio Engine requires a bounded nonblocking
+  refill-request handoff.
+- Keep seek and uninit on control/non-real-time paths; make their interaction
+  with active public readers explicit.
+- Re-run the previous 028A/028B/028C proof obligations after the concurrency
+  model is selected.
+
+This section is a static design/audit record. No implementation patch,
+regression test, or executable validation was performed.
+
+======================================================================
+END OF CORE-DESIGN-028D
+======================================================================
