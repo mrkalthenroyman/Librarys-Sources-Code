@@ -23185,3 +23185,211 @@ audit.
 ======================================================================
 END OF CORE-DESIGN-028J
 ======================================================================
+
+
+======================================================================
+CORE-TEST-028K — 32-BIT MODULO COUNTER MODEL RECONCILIATION
+======================================================================
+
+Date: 2026-12-31
+Branch: reconcile/fixed-v17-s1-s45
+Related design: CORE-DESIGN-028J
+Scope: align deterministic and pthread lifecycle models with miniaudio's
+       32-bit execution-ticket ABI and the approved 32-bit page-generation
+       protocol.
+Production source status: UNCHANGED.
+Upstream header status: UNCHANGED.
+Patch 0028 status: NOT IMPLEMENTED.
+
+1. REASON FOR THIS REVISION
+---------------------------
+
+CORE-DESIGN-028J approved:
+- 32-bit page generations protected by the submission transaction;
+- 32-bit immutable expected-generation snapshots in jobs;
+- 32-bit execution tickets matching ma_job.order;
+- modulo-2^32 sequence arithmetic;
+- equality-only ticket-order checks;
+- no numeric less-than/greater-than comparisons on ticket sequence values.
+
+The original 028H and 028I executable models still used uint64_t generations
+and ticket counters and rejected UINT64_MAX. Those source models no longer
+represented the approved production width decisions. The test source has now
+been reconciled to uint32_t for generation and ticket values.
+
+The media cursors and seek targets remain uint64_t. They represent PCM frame
+positions and are not execution sequence numbers.
+
+2. DETERMINISTIC MODEL UPDATE
+-----------------------------
+
+File:
+  tests/resource_manager_stream_lifecycle_model.c
+
+Changes:
+- Page.generation and Mapping Lease generation are uint32_t.
+- Job.ticket, expected_generation, and expected_generation_pair[] are uint32_t.
+- Stream.next_ticket and Stream.execution_pointer are uint32_t.
+- Stream.retired_count remains a wider test diagnostic counter only.
+- Media absolute/relative cursors and pending cursor snapshots remain uint64_t.
+- admission increments modulo 2^32 and no longer rejects UINT32_MAX;
+- retirement increments executionPointer modulo 2^32;
+- generation invalidation increments modulo 2^32;
+- no generation/ticket order comparison uses < or >.
+
+New deterministic scenarios replace the old "overflow is rejected" scenario:
+
+A. Generation wrap with stale worker:
+   - initialize page 0 generation to UINT32_MAX-1;
+   - accept a refill, which captures expected generation UINT32_MAX;
+   - keep that worker live;
+   - accept seek, which increments page 0 generation through UINT32_MAX
+     to zero;
+   - resume/finish old refill;
+   - prove the old job cannot publish into generation zero;
+   - finish seek and prove only the seek result restores READY.
+
+B. Ticket sequence wrap:
+   - initialize next_ticket and executionPointer to UINT32_MAX;
+   - accept job with ticket UINT32_MAX;
+   - accept a second job with ticket zero;
+   - prove ticket zero cannot start while executionPointer is UINT32_MAX;
+   - retire the first job, allowing executionPointer to wrap to zero;
+   - start and retire ticket zero;
+   - prove both tickets retire exactly once.
+
+The deterministic model now contains 16 scenarios. The previous result of
+200 checks across 15 scenarios in CORE-TEST-028H applies to the pre-revision
+source only. It is not a result for this updated source. The updated source
+must be rerun by CI before a new check count is recorded.
+
+3. PTHREAD MODEL UPDATE
+-----------------------
+
+File:
+  tests/resource_manager_stream_lifecycle_threads.c
+
+Changes:
+- page generation and job expected-generation snapshots are uint32_t;
+- job tickets, next_ticket, executionPointer, EOF generation, and pause ticket
+  are uint32_t;
+- absolute/relative PCM cursor and seek target remain uint64_t;
+- submit functions use job-array capacity rather than comparing ticket values
+  against the array capacity;
+- close increments generation modulo 2^32;
+- wait_execution uses equality with the expected sequence value, not a
+  less-than ordering comparison;
+- the invariant compares modulo ticket distance with the number of accepted
+  but unretired jobs in the bounded test array.
+
+The refill-versus-seek pthread test now starts page 0 at UINT32_MAX-1 and
+forces its generation through UINT32_MAX to zero while the old worker is
+paused. The resumed worker must fail to publish stale data/EOF.
+
+A new two-worker ticket-wrap scenario:
+- starts next_ticket and executionPointer at UINT32_MAX;
+- submits two page jobs with tickets UINT32_MAX and zero;
+- waits for executionPointer to reach one;
+- verifies each job retired and both pages published.
+
+The pthread model now contains 9 real-thread scenarios. The historical
+4,689-check result across 8 scenarios in CORE-TEST-028I applies to the
+pre-revision source only. It is not a result for this updated source. The
+updated source must be rerun by CI before a new check count is recorded.
+
+4. CI WIRING
+------------
+
+The GitHub Actions workflow:
+  .github/workflows/ma-fork-size-max.yml
+
+now includes these make targets in its explicit full-header validation command:
+- resource-manager-stream-lifecycle-model
+- resource-manager-stream-lifecycle-threads
+- resource-manager-stream-lifecycle-tsan
+- atomic-capabilities
+
+This is important because the workflow does not invoke the entire aggregate
+"make check-tsan" target. The focused targets have been added explicitly.
+
+The workflow's Linux runner can validate the current x86_64 toolchain path and
+execute the runtime atomic capability probe. Its MinGW step remains a
+compile-only check. Neither result establishes ARM32/ARM64 runtime lock-free
+behavior.
+
+5. APPROVED COUNTER INVARIANTS
+------------------------------
+
+The production implementation must preserve all of these:
+
+I.   pageGeneration is ordinary uint32_t protected by the submission
+     transaction; it is not an independent 64-bit atomic.
+II.  Expected-generation snapshots in accepted jobs are immutable uint32_t.
+III. Ticket and executionPointer arithmetic is modulo 2^32.
+IV.  Job order is checked only by equality with executionPointer.
+V.   No ticket order is inferred with numeric < or > comparisons.
+VI.  Every accepted job retires once; failed queue admission owns no ticket.
+VII. At most two refill jobs (one per physical page) may be outstanding.
+VIII.At most one seek job may be outstanding; it may coexist with the two
+     refill jobs, giving a maximum of three accepted/unretired jobs.
+IX.  A page cannot be scheduled for its next refill before its current refill
+     publishes and retires.
+X.   Load does not overlap ordinary refill/seek admission.
+XI.  Uninit closes admission, invalidates pages, drains accepted jobs, and
+     frees locally without posting a destruction job.
+XII. No accepted job may survive a complete 2^32 generation/ticket cycle for
+     the same page/stream; otherwise the no-ABA proof is invalid.
+
+The queue-capacity and per-page pending-job checks are part of correctness,
+not optional performance limits. Any future design that increases the number
+of simultaneously outstanding jobs must revisit the modulo wrap proof.
+
+6. CURRENT VALIDATION STATUS
+----------------------------
+
+Updated source files and CI workflow were committed to the branch and
+verified by refetching their GitHub blob contents.
+
+However, the new 32-bit wrap revisions have not yet been reported as passing
+by a completed GitHub Actions run in this section. Do not reuse the old 028H
+or 028I check counts as evidence for the updated files.
+
+After the workflow completes, record:
+- deterministic model scenario count and check count;
+- pthread model scenario count and check count;
+- ASan/UBSan status;
+- ThreadSanitizer status;
+- compiler and runner versions;
+- atomic-capabilities backend, 32-bit lock-free value, and 64-bit lock-free
+  value for the GitHub runner;
+- MinGW compile result.
+
+Still required on real targets:
+- Windows UCRT64 and MSVC, where supported;
+- Linux ARM64;
+- Android arm64-v8a and armeabi-v7a;
+- macOS x86_64/arm64;
+- iOS/iPadOS arm64 compile and device runtime where feasible;
+- other declared production targets using their exact toolchains.
+
+No result for an untested target is inferred from the GitHub x86_64 runner.
+
+7. CHANGE AND SCOPE RECORD
+--------------------------
+
+Updated:
+- tests/resource_manager_stream_lifecycle_model.c
+- tests/resource_manager_stream_lifecycle_threads.c
+- .github/workflows/ma-fork-size-max.yml
+
+Not changed:
+- miniaudoi-fork_fixes/miniaudio.h
+- miniaudoi-fork_fixes/ma-fork/upstream/miniaudio.h
+- numbered production patches
+
+This reconciliation updates test models and CI only. It does not implement
+Patch 0028 or establish production correctness.
+
+======================================================================
+END OF CORE-TEST-028K
+======================================================================
