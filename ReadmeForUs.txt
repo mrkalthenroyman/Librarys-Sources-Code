@@ -23856,6 +23856,28 @@ The Android NDK documentation supports selecting the target through the
 Clang --target option; NDK r27c is pinned here to keep the result
 reproducible for this platform checkpoint.
 
+Windows native runtime attempt — CI 206:
+- MSYSTEM was UCRT64 and the host architecture was x86_64.
+- Compiler: gcc.exe (Rev9, Built by MSYS2 project) 16.2.0.
+- Patch stack applied and upstream checksum passed.
+- Link failed before executable creation because ld.exe reported:
+    cannot find -latomic: No such file or directory
+- MSYS2 package installation listed mingw-w64-ucrt-x86_64-libatomic as
+  an optional dependency of the GCC package; it had not been installed.
+
+Correction:
+- Added mingw-w64-ucrt-x86_64-libatomic to the UCRT64 job's package list.
+- Workflow correction commit:
+    187358f75e88f9c1ffe35f3a803b6baf73ebbef5
+- Workflow blob SHA:
+    3a98ae58be29c59fb868128929080eee2d7fce02
+- CI 207:
+    https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52977847751
+  Status at this update: in progress.
+
+No Windows atomic capability value is claimed from CI 206 because the probe
+binary never linked or ran.
+
 7. CURRENT WORKFLOW AND PENDING RESULTS
 ---------------------------------------
 
@@ -23914,7 +23936,10 @@ B. Windows x86_64 / MinGW from Ubuntu
    Evidence: CI 205, package 13.2.0-6ubuntu1+26.1.
 
 C. Windows x86_64 / MSYS2 UCRT64
-   Status: NATIVE RUNTIME JOB ADDED; CI 206 PENDING
+   Status: CI 206 LINK FAILED; CI 207 RETRY PENDING
+   Environment reached native UCRT64 GCC 16.2.0 (Rev9), x86_64.
+   Failure: linker could not find -latomic; no runtime probe output exists.
+   Corrective change: install mingw-w64-ucrt-x86_64-libatomic.
    Additional required: local UCRT64 runtime using the user's exact GCC
    16.2.0-7 toolchain.
 
