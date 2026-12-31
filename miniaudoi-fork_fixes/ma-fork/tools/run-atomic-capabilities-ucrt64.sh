@@ -8,7 +8,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
 MA_FORK_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 cd "$MA_FORK_DIR"
 
-if [[ "$MSYSTEM" != "UCRT64" ]]; then
+if [[ "${MSYSTEM:-}" != "UCRT64" ]]; then
     printf "ERROR: Open the MSYS2 UCRT64 shell first. MSYSTEM=%s\n" "${MSYSTEM:-<unset>}" >&2
     exit 2
 fi
