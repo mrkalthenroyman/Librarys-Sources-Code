@@ -27,7 +27,7 @@ typedef enum { JOB_REFILL, JOB_SEEK } JobType;
 typedef enum { RES_OK, RES_BUSY, RES_CLOSED, RES_FAILED, RES_END, RES_INVALID } Result;
 
 typedef struct {
-    uint64_t generation;
+    uint32_t generation;
     uint32_t frames;
     int valid;
 } Page;
@@ -41,11 +41,11 @@ typedef struct {
     int resume;
     int retired;
     int published_result;
-    uint64_t ticket;
+    uint32_t ticket;
     JobType type;
     uint32_t page;
-    uint64_t expected_generation;
-    uint64_t expected_pair[PAGE_COUNT];
+    uint32_t expected_generation;
+    uint32_t expected_pair[PAGE_COUNT];
     uint32_t output_frames;
     int output_eof;
     uint64_t seek_target;
@@ -65,13 +65,13 @@ typedef struct {
     uint64_t relative_cursor;
     int reader_active;
     int decoder_at_end;
-    uint64_t eof_generation;
-    uint64_t next_ticket;
-    uint64_t execution_pointer;
+    uint32_t eof_generation;
+    uint32_t next_ticket;
+    uint32_t execution_pointer;
     uint64_t retired_count;
     uint64_t stale_publications;
     uint64_t cleanup_count;
-    uint64_t pause_ticket;
+    uint32_t pause_ticket;
     int pause_enabled;
     Job jobs[MAX_JOBS];
     size_t job_count;
@@ -96,7 +96,7 @@ static struct timespec deadline_after_seconds(time_t seconds)
     return ts;
 }
 
-static Job* find_job_locked(Stream* s, uint64_t ticket)
+static Job* find_job_locked(Stream* s, uint32_t ticket)
 {
     size_t i;
     for (i = 0; i < s->job_count; ++i) {
@@ -183,7 +183,7 @@ static void* worker_main(void* user_data)
 
     for (;;) {
         Job* job;
-        uint64_t ticket;
+        uint32_t ticket;
 
         (void)pthread_mutex_lock(&s->mutex);
         for (;;) {
@@ -261,7 +261,7 @@ static void stream_stop(Stream* s)
     CHECK(pthread_mutex_destroy(&s->mutex) == 0);
 }
 
-static void pause_ticket(Stream* s, uint64_t ticket)
+static void pause_ticket(Stream* s, uint32_t ticket)
 {
     (void)pthread_mutex_lock(&s->mutex);
     s->pause_ticket = ticket;
@@ -269,7 +269,7 @@ static void pause_ticket(Stream* s, uint64_t ticket)
     (void)pthread_mutex_unlock(&s->mutex);
 }
 
-static void wait_ticket_paused(Stream* s, uint64_t ticket)
+static void wait_ticket_paused(Stream* s, uint32_t ticket)
 {
     struct timespec deadline = deadline_after_seconds(WAIT_SECONDS);
     (void)pthread_mutex_lock(&s->mutex);
@@ -287,7 +287,7 @@ static void wait_ticket_paused(Stream* s, uint64_t ticket)
     (void)pthread_mutex_unlock(&s->mutex);
 }
 
-static void resume_ticket(Stream* s, uint64_t ticket)
+static void resume_ticket(Stream* s, uint32_t ticket)
 {
     (void)pthread_mutex_lock(&s->mutex);
     Job* job = find_job_locked(s, ticket);
@@ -297,14 +297,13 @@ static void resume_ticket(Stream* s, uint64_t ticket)
     (void)pthread_mutex_unlock(&s->mutex);
 }
 
-static uint64_t submit_refill(Stream* s, uint32_t page, uint32_t frames, int eof)
+static uint32_t submit_refill(Stream* s, uint32_t page, uint32_t frames, int eof)
 {
     Job* job;
-    uint64_t ticket;
+    uint32_t ticket;
     (void)pthread_mutex_lock(&s->mutex);
     CHECK(s->state == ST_READY && !s->reader_active && page < PAGE_COUNT);
-    CHECK(s->pages[page].generation != UINT64_MAX);
-    CHECK(s->next_ticket < MAX_JOBS);
+    CHECK(s->job_count < MAX_JOBS);
     ticket = s->next_ticket++;
     s->pages[page].generation += 1U;
     s->pages[page].valid = 0;
@@ -325,10 +324,10 @@ static uint64_t submit_refill(Stream* s, uint32_t page, uint32_t frames, int eof
     return ticket;
 }
 
-static Result submit_seek(Stream* s, uint64_t target, uint64_t* out_ticket)
+static Result submit_seek(Stream* s, uint64_t target, uint32_t* out_ticket)
 {
     Job* job;
-    uint64_t ticket;
+    uint32_t ticket;
     Result result = RES_OK;
 
     (void)pthread_mutex_lock(&s->mutex);
@@ -338,9 +337,7 @@ static Result submit_seek(Stream* s, uint64_t target, uint64_t* out_ticket)
         result = RES_CLOSED;
     } else if (s->state != ST_READY) {
         result = RES_FAILED;
-    } else if (s->next_ticket >= MAX_JOBS ||
-               s->pages[0].generation == UINT64_MAX ||
-               s->pages[1].generation == UINT64_MAX) {
+    } else if (s->job_count >= MAX_JOBS) {
         result = RES_INVALID;
     } else {
         ticket = s->next_ticket++;
@@ -383,8 +380,8 @@ static Result submit_close(Stream* s)
         result = RES_INVALID;
     } else {
         s->state = ST_CLOSING;
-        if (s->pages[0].generation != UINT64_MAX) s->pages[0].generation += 1U;
-        if (s->pages[1].generation != UINT64_MAX) s->pages[1].generation += 1U;
+        s->pages[0].generation += 1U;
+        s->pages[1].generation += 1U;
         s->pages[0].valid = 0;
         s->pages[1].valid = 0;
         s->decoder_at_end = 0;
@@ -395,11 +392,11 @@ static Result submit_close(Stream* s)
     return result;
 }
 
-static void wait_execution(Stream* s, uint64_t target)
+static void wait_execution(Stream* s, uint32_t target)
 {
     struct timespec deadline = deadline_after_seconds(WAIT_SECONDS);
     (void)pthread_mutex_lock(&s->mutex);
-    while (s->execution_pointer < target) {
+    while (s->execution_pointer != target) {
         int waited = pthread_cond_timedwait(&s->changed, &s->mutex, &deadline);
         if (waited != 0) {
             (void)fprintf(stderr, "timed out waiting for ticket retirement\n");
@@ -414,28 +411,40 @@ static void assert_ticket_invariants(Stream* s)
     size_t i;
     uint64_t retired = 0U;
     (void)pthread_mutex_lock(&s->mutex);
-    CHECK(s->execution_pointer <= s->next_ticket);
-    CHECK(s->next_ticket == s->job_count);
+    CHECK(s->job_count <= MAX_JOBS);
+    CHECK(retired <= s->job_count);
+    CHECK((uint32_t)(s->next_ticket - s->execution_pointer) ==
+          (uint32_t)(s->job_count - (size_t)retired));
     for (i = 0; i < s->job_count; ++i) {
         if (s->jobs[i].retired) ++retired;
     }
     CHECK(retired == s->retired_count);
-    CHECK(s->execution_pointer == s->retired_count);
     (void)pthread_mutex_unlock(&s->mutex);
 }
 
 static void test_refill_vs_seek_stale_eof(void)
 {
     Stream s;
-    uint64_t seek_ticket = UINT64_MAX;
-    uint64_t refill_ticket;
+    uint32_t seek_ticket = UINT32_MAX;
+    uint32_t refill_ticket;
     stream_init(&s, 2U, 64U);
+    (void)pthread_mutex_lock(&s.mutex);
+    s.pages[0].generation = UINT32_MAX - 1U;
+    (void)pthread_mutex_unlock(&s.mutex);
     pause_ticket(&s, 0U);
     refill_ticket = submit_refill(&s, 0U, 17U, 1);
     wait_ticket_paused(&s, refill_ticket);
 
+    (void)pthread_mutex_lock(&s.mutex);
+    CHECK(s.pages[0].generation == UINT32_MAX);
+    CHECK(find_job_locked(&s, refill_ticket)->expected_generation == UINT32_MAX);
+    (void)pthread_mutex_unlock(&s.mutex);
+
     CHECK(submit_seek(&s, 1200U, &seek_ticket) == RES_OK);
     CHECK(seek_ticket == 1U);
+    (void)pthread_mutex_lock(&s.mutex);
+    CHECK(s.pages[0].generation == 0U);
+    (void)pthread_mutex_unlock(&s.mutex);
     (void)pthread_mutex_lock(&s.mutex);
     CHECK(s.state == ST_SEEK_PENDING);
     CHECK(!s.pages[0].valid && !s.pages[1].valid);
@@ -462,7 +471,7 @@ static void test_refill_vs_seek_stale_eof(void)
 static void test_uninit_vs_paused_seek(void)
 {
     Stream s;
-    uint64_t seek_ticket = UINT64_MAX;
+    uint32_t seek_ticket = UINT32_MAX;
     stream_init(&s, 2U, 32U);
     pause_ticket(&s, 0U);
     CHECK(submit_seek(&s, 9876U, &seek_ticket) == RES_OK);
@@ -491,8 +500,8 @@ static void test_uninit_vs_paused_seek(void)
 static void test_uninit_with_accepted_job_queued(void)
 {
     Stream s;
-    uint64_t refill_ticket;
-    uint64_t seek_ticket = UINT64_MAX;
+    uint32_t refill_ticket;
+    uint32_t seek_ticket = UINT32_MAX;
     stream_init(&s, 2U, 32U);
     pause_ticket(&s, 0U);
     refill_ticket = submit_refill(&s, 0U, 32U, 0);
@@ -524,8 +533,8 @@ static void test_uninit_with_accepted_job_queued(void)
 static void test_worker_commit_then_seek_invalidates(void)
 {
     Stream s;
-    uint64_t refill_ticket;
-    uint64_t seek_ticket = UINT64_MAX;
+    uint32_t refill_ticket;
+    uint32_t seek_ticket = UINT32_MAX;
     stream_init(&s, 2U, 64U);
 
     refill_ticket = submit_refill(&s, 1U, 13U, 1);
@@ -588,8 +597,8 @@ static void test_reader_gate_blocks_seek_and_close(void)
     Stream s;
     ReaderArgs args;
     pthread_t reader;
-    uint64_t seek_ticket = UINT64_MAX;
-    uint64_t generation0;
+    uint32_t seek_ticket = UINT32_MAX;
+    uint32_t generation0;
 
     stream_init(&s, 1U, 16U);
     (void)memset(&args, 0, sizeof(args));
@@ -628,7 +637,7 @@ static void test_reader_gate_blocks_seek_and_close(void)
 static void test_zero_frame_eof_and_partial_page(void)
 {
     Stream s;
-    uint64_t ticket;
+    uint32_t ticket;
     stream_init(&s, 1U, 48U);
 
     ticket = submit_refill(&s, 0U, 11U, 1);
@@ -650,6 +659,37 @@ static void test_zero_frame_eof_and_partial_page(void)
     (void)pthread_mutex_lock(&s.mutex);
     CHECK(!s.pages[1].valid && s.pages[1].frames == 0U);
     CHECK(s.decoder_at_end);
+    (void)pthread_mutex_unlock(&s.mutex);
+    assert_ticket_invariants(&s);
+    ++g_scenarios;
+    CHECK(submit_close(&s) == RES_OK);
+    stream_stop(&s);
+}
+
+static void test_ticket_sequence_wraps_under_two_workers(void)
+{
+    Stream s;
+    uint32_t first;
+    uint32_t second;
+    stream_init(&s, 2U, 32U);
+    (void)pthread_mutex_lock(&s.mutex);
+    s.next_ticket = UINT32_MAX;
+    s.execution_pointer = UINT32_MAX;
+    (void)pthread_mutex_unlock(&s.mutex);
+
+    first = submit_refill(&s, 0U, 32U, 0);
+    second = submit_refill(&s, 1U, 32U, 0);
+    CHECK(first == UINT32_MAX);
+    CHECK(second == 0U);
+    wait_execution(&s, 1U);
+
+    (void)pthread_mutex_lock(&s.mutex);
+    CHECK(s.next_ticket == 1U);
+    CHECK(s.execution_pointer == 1U);
+    CHECK(s.retired_count == 2U);
+    CHECK(find_job_locked(&s, UINT32_MAX)->retired);
+    CHECK(find_job_locked(&s, 0U)->retired);
+    CHECK(s.pages[0].valid && s.pages[1].valid);
     (void)pthread_mutex_unlock(&s.mutex);
     assert_ticket_invariants(&s);
     ++g_scenarios;
@@ -692,6 +732,8 @@ int main(void)
     (void)printf("PASS: active reader excludes seek and uninit\n");
     test_zero_frame_eof_and_partial_page();
     (void)printf("PASS: partial-page and zero-frame EOF publication\n");
+    test_ticket_sequence_wraps_under_two_workers();
+    (void)printf("PASS: 32-bit ticket wrap with two workers\n");
     test_worker_counts_and_ticket_stress(1U, 500U);
     (void)printf("PASS: single-worker ticket stress (500 jobs)\n");
     test_worker_counts_and_ticket_stress(2U, 1000U);
