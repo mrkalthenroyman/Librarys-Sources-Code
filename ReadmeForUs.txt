@@ -19228,3 +19228,565 @@ C. External workers with threading enabled:
 ======================================================================
 END OF CORE-DESIGN-028B
 ======================================================================
+
+
+======================================================================
+CORE-DESIGN-028C — DATA STREAM LIFECYCLE STATE MACHINE
+======================================================================
+
+Date: 2026-12-31
+Status: STATE-MODEL PROPOSAL v0.1 — NOT IMPLEMENTED
+Baseline:
+- Immutable upstream: miniaudio v0.11.26
+- Header blob:
+  b8f61372d97c88b54b97227a5d1d60902726b8e4
+- Branch: reconcile/fixed-v17-s1-s45
+- Previous design:
+  CORE-DESIGN-028
+- FIFO/spinlock verification:
+  CORE-DESIGN-028A
+- External worker contract:
+  CORE-DESIGN-028B
+
+PURPOSE
+-------
+Define one authoritative Resource Manager data-stream lifecycle and separate
+it from three orthogonal runtime dimensions:
+- page-buffer availability and refill;
+- asynchronous seek ownership;
+- decoder end-of-stream (EOF).
+
+The intent is to prevent MA_BUSY, MA_AT_END, MA_UNAVAILABLE, seek-in-progress,
+and teardown from being treated as interchangeable lifecycle states.
+
+This is a design model only. No implementation, state enum, field, or test was
+added by this document update.
+
+1. SOURCE-OBSERVED BASELINE
+---------------------------
+The current ma_resource_manager_data_stream contains:
+- ds and pResourceManager;
+- decoder, isDecoderInitialized, and pPageData;
+- relativeCursor, absoluteCursor, currentPageIndex;
+- executionCounter and executionPointer;
+- pageFrameCount[2], isPageValid[2];
+- result, isDecoderAtEnd, and seekCounter.
+
+Observed current meanings:
+- result is MA_BUSY during asynchronous initialization, MA_SUCCESS after
+  successful load, MA_UNAVAILABLE during uninit, or an error result.
+- isDecoderAtEnd tracks decoder EOF separately from result.
+- isPageValid/pageFrameCount represent the two decoded pages.
+- seekCounter blocks reads while one or more seeks are pending.
+- executionCounter/executionPointer track accepted ordered jobs.
+
+Important ambiguity in the current representation:
+- A zeroed object has result == MA_SUCCESS even though its data-source base,
+  decoder, and page buffer have not necessarily been initialized.
+- result alone therefore cannot distinguish never-initialized, ready,
+  failed-but-still-owned, closing, and already-cleaned states.
+- MA_BUSY is also returned by read/map while waiting for a page or a seek;
+  that transient return does not necessarily mean lifecycle initialization.
+- MA_AT_END is a read outcome, not proof that the whole stream object is
+  uninitialized or can be freed.
+
+2. PROPOSED AUTHORITATIVE LIFECYCLE STATES
+------------------------------------------
+Candidate state names (zero is deliberately the initial state):
+
+UNINITIALIZED = 0
+INITIALIZING  = 1
+READY         = 2
+FAILED        = 3
+CLOSING       = 4
+CLEANED       = 5
+
+Candidate representation:
+- Add an atomic 32-bit lifecycleState field to the public concrete stream
+  structure, using the same MA_ATOMIC(4, ma_uint32) pattern as other shared
+  state in the header.
+- Add the per-stream submission spinlock from CORE-DESIGN-028A.
+- Exact member order and public enum visibility are implementation-review
+  decisions.
+- Zeroing the stream produces UNINITIALIZED.
+- The lifecycleState is the authoritative gate for public operations and job
+  handlers; result remains the public operational result/error value.
+
+Why an explicit state is proposed:
+- It separates an object whose embedded data source has never been initialized
+  from one that was successfully initialized and later cleaned.
+- It distinguishes a terminal asynchronous load/decoder error from teardown.
+- It provides a stable gate for job admission, worker execution, and cleanup.
+- It prevents an accidental zero-valued MA_SUCCESS from making an uninitialized
+  object appear ready.
+
+ABI note:
+- This adds fields to ma_resource_manager_data_stream and changes the concrete
+  public structure's size/layout.
+- All consumers must be rebuilt against the same revised header.
+- No binary compatibility with previously compiled consumers is claimed.
+
+3. LIFECYCLE STATE INVARIANTS
+-----------------------------
+
+UNINITIALIZED
+- No embedded data-source base is owned by the stream.
+- No decoder or page buffer is owned.
+- No accepted stream job exists.
+- executionCounter == executionPointer.
+- seekCounter == 0.
+- pResourceManager is not a live ownership reference.
+- Public read, map, seek, and get-format operations must reject this state.
+- Pre-accept initialization failures must roll back to this state.
+
+INITIALIZING
+- The embedded data-source base has initialized successfully.
+- pResourceManager and the selected path/job data are valid.
+- The initial load job has been accepted by the Resource Manager queue.
+- result is MA_BUSY.
+- The accepted load job owns its transient copied path and any acquired
+  initialization notification/fence obligations.
+- Decoder/page-buffer setup is either not started or owned by the load worker.
+- Read/map must report MA_BUSY; no decoded frame is yet readable.
+- A seek may be accepted while INITIALIZING only if the existing API behavior
+  allowing a seek when result == MA_BUSY is intentionally preserved. If this
+  compatibility behavior is removed, return MA_BUSY without publishing a seek.
+
+READY
+- Decoder initialization succeeded.
+- Decoder length discovery succeeded when requested.
+- The page buffer is allocated and decoder readiness is published.
+- Initial decoder seek succeeded.
+- Initial page fill completed without a terminal non-EOF error.
+- result == MA_SUCCESS.
+- Public reads may proceed, subject to seekCounter and page availability.
+- READY does not imply executionCounter == executionPointer: refill and seek
+  jobs may be accepted and still outstanding.
+- EOF is represented by isDecoderAtEnd, not by leaving READY.
+
+FAILED
+- A terminal load, initial-seek, runtime-seek, or page-fill error occurred.
+- result contains the stable failure code and must not be overwritten by a
+  later job's MA_INVALID_OPERATION or cleanup status.
+- New read/seek/refill operations are rejected.
+- The embedded data-source base remains owned and must be uninitialized.
+- Decoder/page-buffer resources may still be allocated; the caller must call
+  data_stream_uninit() to release all remaining resources.
+- Already accepted jobs still own their completion obligations and must retire
+  before cleanup. FAILED does not mean the execution queue is drained.
+
+CLOSING
+- Uninit has closed job submission under the per-stream submission lock.
+- result is MA_UNAVAILABLE.
+- No new load/page/seek job may be accepted.
+- An already accepted job may be running or waiting for its execution order.
+- Accepted jobs must still release their path/notification/fence/seek ownership
+  and advance executionPointer exactly once.
+- Jobs that begin after CLOSING must not start new decoder work; a job already
+  executing may finish or stop at a safe cancellation point.
+- Decoder/page-buffer/data-source resources must not be released until every
+  accepted job has retired.
+
+CLEANED
+- executionPointer == executionCounter.
+- No accepted job can still reference the stream.
+- Decoder has been uninitialized if initialized.
+- Page buffer has been freed and pPageData == NULL.
+- Embedded data-source base has been uninitialized.
+- pResourceManager may be cleared to prevent stale use.
+- Public operations reject this state.
+- A later fresh init may zero/reinitialize the caller-owned object.
+- Whether repeated uninit returns MA_SUCCESS (idempotent) or
+  MA_INVALID_OPERATION is a final API-policy decision; it must never touch
+  already-released resources.
+
+4. STATE TRANSITION DIAGRAM
+---------------------------
+The primary lifecycle graph is:
+
+    UNINITIALIZED
+        |
+        | base init + setup + load job accepted
+        v
+    INITIALIZING --------------------------+
+        |                                  |
+        | load + initial seek + pages OK   | uninit requested
+        v                                  v
+      READY                              CLOSING
+        |                                  ^
+        | terminal seek/page error         |
+        v                                  |
+      FAILED ------------------------------+
+                                           |
+                                           | all accepted jobs retired;
+                                           | resources released
+                                           v
+                                        CLEANED
+
+Pre-accept failure:
+    UNINITIALIZED -> rollback -> UNINITIALIZED
+
+Asynchronous load failure:
+    INITIALIZING -> FAILED
+
+Synchronous/WAIT_INIT load failure (proposed behavior):
+    INITIALIZING -> FAILED -> CLOSING -> CLEANED
+    Return the original initialization error only after accepted jobs retire
+    and all initialized resources are rolled back.
+
+Reinitialization:
+    CLEANED -> zero object -> UNINITIALIZED -> INITIALIZING
+
+Forbidden transitions:
+- FAILED -> READY.
+- CLOSING -> READY or FAILED.
+- CLEANED -> READY without a new initialization.
+- UNINITIALIZED -> READY without an accepted/processed load operation.
+
+5. KEEP THESE RUNTIME DIMENSIONS OUTSIDE THE LIFECYCLE ENUM
+----------------------------------------------------------
+A. SEEK
+- seekCounter == 0: no accepted seek is pending.
+- seekCounter > 0: one or more successfully submitted seek jobs still own
+  completion tokens; read/map returns MA_BUSY.
+- Increment the token only as part of the submission transaction.
+- If queue posting fails, the API-side increment is rolled back before the
+  submission lock is released.
+- Every accepted seek job decrements exactly one token in a common finalizer,
+  including cancellation, terminal error, invalid stream state, and decoder
+  seek failure.
+- Multiple accepted seeks retain FIFO order and token ownership.
+- Seek does not create a separate lifecycle state; READY remains READY while
+  seeks are pending.
+
+B. EOF
+- isDecoderAtEnd == MA_FALSE: the decoder may provide more frames.
+- isDecoderAtEnd == MA_TRUE: the decoder has reached its terminal read boundary.
+- A valid partial final page may remain readable after EOF is detected.
+- The public read returns MA_AT_END only after no frames remain in the currently
+  readable page(s) and no pending operation can supply more frames.
+- EOF does not transition READY to FAILED or CLOSING.
+- The exact rule for MA_SUCCESS with a short frame count must be verified
+  against the decoder/data-source read contract before coding.
+
+C. PAGE AVAILABILITY / REFILL
+Each of the two pages continues to use:
+- isPageValid[pageIndex];
+- pageFrameCount[pageIndex].
+
+Proposed additional public-read-side state:
+- pageTransitionPending;
+- pendingPageIndex or enough information to derive the page being refilled;
+- pendingRelativeCursor for the next page.
+
+Meaning:
+- No pending transition: public cursor is within the current page.
+- Pending transition: the previous page has been fully consumed, but the
+  refill job has not yet been accepted because the queue was full.
+- A pending transition is not a job and owns no execution-order ticket.
+- The next read/map call retries submission before exposing more frames.
+- Only a successfully accepted refill may commit the page switch and invalidate
+  the page that the worker will refill.
+- Queue-full retry returns MA_BUSY while preserving the number of frames already
+  consumed; it must not replay or skip frames.
+- An accepted refill is represented by its accepted job ticket plus target page
+  validity state; it is no longer an unsubmitted pending transition.
+- A seek supersedes an unsubmitted pending page transition.
+- Uninit cancels an unsubmitted pending transition after closing submissions.
+- At most one unsubmitted page-boundary transition may exist because public
+  mapping is clamped to one current page at a time. Verify this in tests.
+
+6. RESULT CODE RELATIONSHIP
+---------------------------
+The lifecycleState is authoritative. result is retained for operational
+compatibility and detailed failure reporting.
+
+Proposed mapping:
+- INITIALIZING -> result MA_BUSY.
+- READY -> result MA_SUCCESS.
+- FAILED -> result is a terminal non-success error code.
+- CLOSING/CLEANED -> result MA_UNAVAILABLE.
+- UNINITIALIZED -> result is not used as proof of initialization; the lifecycle
+  state rejects operations even if zeroing made result numerically MA_SUCCESS.
+
+Transient method results:
+- MA_BUSY may mean INITIALIZING, a pending seek, unavailable page data, or a
+  queue-full page-boundary retry. Callers must use the documented API context,
+  not infer lifecycle from one MA_BUSY return.
+- MA_AT_END is a read outcome after buffered frames are exhausted.
+- MA_UNAVAILABLE means teardown/closed object.
+- A terminal non-EOF decoder/VFS/seek failure moves lifecycle to FAILED and
+  stores its original result.
+
+7. STATE TRANSITIONS AND OWNERSHIP BY OPERATION
+-----------------------------------------------
+A. init_ex
+1. Validate pConfig, pResourceManager, path choice, and required parameters.
+2. Zero the caller object; state is UNINITIALIZED.
+3. Initialize the embedded data-source base.
+4. Copy path and initialize any required local notification.
+5. Acquire fences only when preceding setup has succeeded.
+6. Set up initial cursor and result MA_BUSY.
+7. Publish INITIALIZING and submit the load job through the serialized helper.
+8. On successful submission, the job owns its copied path and accepted
+   completion/fence obligations.
+9. On failed submission, no worker owns the job; release fences/notification,
+   free the path, uninitialize the data-source base, and return to
+   UNINITIALIZED.
+10. On accepted load completion:
+    - INITIALIZING + full success -> READY;
+    - INITIALIZING + terminal failure -> FAILED;
+    - CLOSING remains CLOSING and is never overwritten by the load worker.
+
+B. load job
+- Wait for its exact execution turn under the documented worker-dispatch
+  contract; do not re-post itself.
+- Pass the submission-publication barrier before reading state that the
+  submitting API committed after queue insertion.
+- If CLOSING, skip new decoder work but still free the copied path, signal the
+  init notification, release the init fence, and retire the ticket.
+- Otherwise initialize decoder, length, page buffer, initial seek, and pages.
+- Check initial seek and page-fill results.
+- Publish result/state only after all required resources and page metadata are
+  consistent.
+- Retire the ticket exactly once in a common finalizer.
+
+C. page refill job
+- Accepted only while READY and not closing.
+- Wait for its exact execution turn; no re-post.
+- If CLOSING, retire without starting new decoder work.
+- If READY, fill only the target page.
+- MA_AT_END updates EOF/page-prefix state but does not fail lifecycle.
+- A non-EOF failure stores the original error and transitions READY -> FAILED.
+- Retire the ticket exactly once.
+
+D. seek API and seek job
+- Accept only INITIALIZING (if preserving current behavior) or READY.
+- Under the submission lock, ensure the stream is not CLOSING/FAILED/CLEANED.
+- Give each accepted seek one seekCounter token.
+- Publish the requested absolute cursor and the read-blocking token as part of
+  the accepted submission transaction.
+- Do not let a failed post leave a token or a changed public cursor behind.
+- The worker waits for its execution turn and the submission-publication
+  barrier.
+- It resets page/cursor metadata in the ordered worker path while reads remain
+  blocked by seekCounter.
+- Check decoder seek before filling pages.
+- On terminal seek/fill error, move READY -> FAILED unless CLOSING has already
+  won the lifecycle transition.
+- Decrement the job's token once in a single finalizer regardless of result.
+- Retire execution ticket once.
+
+E. read/map/unmap
+- Allowed only while lifecycle READY.
+- If seekCounter > 0, return MA_BUSY.
+- If pageTransitionPending, retry refill submission before mapping.
+- Map only valid frames in current page.
+- Unmap accounts for frames actually consumed exactly once.
+- If page refill post fails, retain explicit pending boundary state without
+  reserving a ticket or switching pages.
+- A terminal decoder error reported by a page job is visible through FAILED
+  and result; do not treat it as EOF.
+
+F. uninit
+- If UNINITIALIZED, return a documented invalid-state result without touching
+  uninitialized resources.
+- If CLEANED, follow the chosen idempotence policy.
+- Otherwise acquire submission lock, transition to CLOSING, set result
+  MA_UNAVAILABLE, reject future submissions, clear unsubmitted pending-page
+  state, then release the lock.
+- Do not enqueue a FREE_DATA_STREAM job in the preferred design.
+- Wait until executionPointer == executionCounter.
+- In runtime/compile-time no-threading mode, pump queued jobs until the target
+  predicate is true; an empty queue while counters differ is an invariant/
+  configuration failure, not completion.
+- In external-worker mode, the application must have active conforming workers
+  or otherwise pump the queue; uninit cannot manufacture external progress.
+- Only after the drain, uninitialize decoder, free page buffer, uninitialize
+  data-source base, clear Resource Manager ownership, then publish CLEANED.
+
+8. OWNERSHIP MATRIX
+-------------------
+lifecycleState:
+- Atomic, shared by public API, submitters, and job workers.
+- Only legal transition owners: init path, load completion, terminal-error
+  handler, and uninit/close path.
+- CLOSING must never be overwritten by a later worker success/error result.
+
+jobSubmissionLock:
+- Serializes lifecycle close versus new submissions, ticket reservation, and
+  post-failure rollback.
+- Short critical sections only.
+- Never held during decoder/VFS work, turn waiting, notifications, or drain.
+
+executionCounter:
+- Incremented only while holding jobSubmissionLock for this stream.
+- Failed queue post rolls back the most recent reservation before unlock.
+
+executionPointer:
+- Advanced once by each accepted non-destruction job after its last stream
+  access.
+- No increment for a job rejected before queue acceptance.
+- Must equal executionCounter before resource cleanup.
+
+seekCounter:
+- Increased by the submitting API only for an accepted seek transaction.
+- Decreased exactly once by that accepted seek job's finalizer.
+- A failed post rolls back the API-side token.
+
+decoder / isDecoderInitialized:
+- Decoder is initialized and used by ordered worker jobs.
+- Public API never reads/writes decoder internals.
+- Uninit releases decoder only after all accepted jobs drain.
+
+pPageData:
+- Allocated/published by the load job.
+- Read by public map/read only while valid pages expose frames.
+- Freed only during post-drain cleanup.
+
+pageFrameCount / isPageValid:
+- Atomic shared metadata.
+- Job worker publishes page count before publishing page validity.
+- Failed page fill must not publish a valid page.
+
+relativeCursor / currentPageIndex / absoluteCursor:
+- Public playback API state, with absoluteCursor atomic as in current design.
+- A seek must block readers while the ordered worker establishes the new page
+  state; a failed submission restores the previously visible cursor.
+- The initial implementation requires public stream read/map/seek/uninit calls
+  to be externally serialized or otherwise explicitly synchronized. The
+  submission lock alone does not make arbitrary concurrent reader/uninit calls
+  safe.
+
+pageTransitionPending:
+- Owned by the public read/map/unmap side.
+- Exists only when a page boundary has been consumed but the refill job was not
+  accepted.
+- Carries no job ticket and is cleared by successful refill submission,
+  accepted seek supersession, or closing.
+
+9. IMPORTANT SUBMISSION-PUBLICATION BARRIER
+-------------------------------------------
+A queue consumer may dequeue a job and begin its handler immediately after
+ma_resource_manager_post_job() links the job, before the submitting API has
+returned.
+
+Therefore:
+- The submitter may need to publish a small amount of API-visible state after
+  successful insertion but before releasing jobSubmissionLock.
+- A worker must pass a short submission-publication barrier before touching
+  state whose final values are committed by that submitter.
+- Candidate barrier: after the job reaches its execution turn, acquire and
+  release the same per-stream submission lock before entering the job body.
+- The worker must not hold the lock while waiting for its turn and must not
+  hold it while performing decoder/VFS work.
+- The submitter must never wait for job completion while holding the lock.
+- The lock is not recursive; use explicit locked/unlocked helper contracts.
+
+This barrier and the exact state fields published before/after post acceptance
+must be validated with deterministic scheduling tests before implementation.
+
+10. SYNCHRONOUS VS ASYNCHRONOUS INIT FAILURE POLICY
+---------------------------------------------------
+Proposed distinction:
+- Failure before the load job is accepted: complete rollback immediately to
+  UNINITIALIZED.
+- Asynchronous init returning before load completion: if the later load fails,
+  leave an initialized FAILED object; caller must call uninit to release the
+  data-source base and any remaining resources.
+- Synchronous init or ASYNC | WAIT_INIT: if the accepted load later fails,
+  wait for every accepted stream job to retire, close the object, clean all
+  resources, publish CLEANED, and return the original initialization error.
+- The synchronous auto-cleanup path assumes callers do not concurrently use
+  the object before init_ex returns. This requirement must be documented.
+- Preserve the original load/decoder/seek/fill error; cleanup status must not
+  overwrite it.
+
+11. REQUIRED STATE-MACHINE TESTS
+-------------------------------
+A. Lifecycle:
+- Invalid arguments before data-source initialization.
+- Data-source init failure.
+- Path allocation failure.
+- Notification initialization failure.
+- Load-job queue-post failure and complete rollback.
+- Successful asynchronous transition INITIALIZING -> READY.
+- Asynchronous load failure INITIALIZING -> FAILED.
+- Synchronous load failure FAILED -> CLOSING -> CLEANED and original error
+  returned.
+- uninit from INITIALIZING, READY, and FAILED.
+- Repeated uninit behavior according to the final idempotence policy.
+- Reinitialization after CLEANED.
+
+B. Orthogonal states:
+- READY with no seek, READY with one accepted seek, READY with multiple
+  accepted seeks.
+- READY at EOF with a partially filled valid final page.
+- READY with a queue-full pageTransitionPending state.
+- Seek accepted while initialization is pending, if compatibility is retained.
+- Seek submission failure restores cursor and seekCounter.
+- Page refill submission failure does not reserve an order or switch pages.
+- Seek supersedes a pending unsubmitted page transition.
+
+C. Job ownership:
+- Every accepted load/page/seek job advances executionPointer once.
+- No rejected job advances executionPointer.
+- Every accepted seek releases exactly one seekCounter token.
+- Every accepted load frees its path and signals/releases notifications/fences
+  exactly once.
+- Closing does not allow new job acceptance.
+- Closing drains jobs that were accepted before the close transition.
+- Every finalizer preserves CLOSING and does not republish READY/FAILED.
+
+D. Publication and ordering:
+- Worker dequeues immediately after post but cannot observe uncommitted caller
+  state.
+- Multiple submitters on one stream.
+- Close racing with a submitter.
+- Slow earlier job and later same-stream jobs with 1, 2, and 4 workers.
+- External conforming workers and the documented no-reordering contract.
+- Runtime/compile-time no-threading pump.
+- No worker holds submission lock while waiting for execution turn.
+
+E. Data path:
+- Full page transition, queue full, retry success.
+- Retry repeated several times, preserving monotonic cursor and exact frame
+  delivery.
+- EOF partial page.
+- Non-EOF error with zero and nonzero partial frame count.
+- Initial and runtime decoder seek failure.
+- Error path invalidates or hides failed pages and moves lifecycle to FAILED.
+
+12. OPEN DESIGN ITEMS BEFORE PATCH IMPLEMENTATION
+-------------------------------------------------
+- Verify exact ma_data_source_init()/uninit() failure and idempotence semantics.
+- Confirm whether seeking during INITIALIZING is required compatibility or
+  should be rejected with MA_BUSY.
+- Decide whether lifecycleState is a new public enum or a private set of
+  internal constants stored in an atomic ma_uint32.
+- Decide repeated uninit result and whether CLEANED remains observable.
+- Define the exact pageTransitionPending representation and page-boundary math.
+- Complete a race analysis for seek/page-publication and the submission barrier.
+- Confirm the public API's supported concurrency contract for read/map/seek.
+- Confirm synchronous init auto-cleanup semantics are acceptable and documented.
+- Confirm no-threading/external-worker uninit can make progress without relying
+  on an inactive consumer.
+- Do not begin source patching until these items are resolved by source review
+  and deterministic tests/prototypes.
+
+DECISION
+--------
+- Use six primary lifecycle states: UNINITIALIZED, INITIALIZING, READY,
+  FAILED, CLOSING, CLEANED.
+- Keep EOF, seek-in-progress, and page refill as orthogonal sub-states.
+- Treat FAILED as an owned object requiring cleanup, except synchronous
+  initialization failure where the proposed API path performs complete cleanup
+  before returning.
+- Close admission first, drain every accepted ticket, then clean resources.
+- Use one exactly-once completion owner for every accepted job and seek token.
+- The publication barrier is a new mandatory proof obligation.
+- This document is a design model only. No source patch or tests were changed.
+
+======================================================================
+END OF CORE-DESIGN-028C
+======================================================================
