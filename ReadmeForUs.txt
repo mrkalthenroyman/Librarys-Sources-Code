@@ -18354,3 +18354,388 @@ Decision:
 ======================================================================
 END OF CORE-AUDIT-017
 ======================================================================
+
+
+======================================================================
+CORE-DESIGN-028 — RESOURCE MANAGER STREAM LIFECYCLE DESIGN
+======================================================================
+
+Date: 2026-12-31
+Status: DESIGN PROPOSAL v0.1 — NOT IMPLEMENTED
+Target patch:
+- 0028-resource-manager-stream-lifecycle-and-job-order-safety.patch
+
+Reference baseline:
+- Immutable upstream file:
+  miniaudoi-fork_fixes/ma-fork/upstream/miniaudio.h
+- Upstream version: 0.11.26
+- Upstream header blob:
+  b8f61372d97c88b54b97227a5d1d60902726b8e4
+- Working branch:
+  reconcile/fixed-v17-s1-s45
+- Previous lifecycle audit:
+  CORE-AUDIT-017 (2026-12-31)
+- Existing related patch:
+  0021-resource-manager-stream-page-buffer-size-and-cleanup.patch
+
+PURPOSE
+-------
+Design a coherent fix for the remaining Resource Manager data-stream lifecycle
+findings A-F in CORE-AUDIT-017. This section defines the intended invariants,
+candidate architecture, error semantics, and tests before implementation.
+
+No upstream file, generated fork header, patch file, or test source was changed
+as part of this design entry.
+
+1. DESIGN DECISION: SERIALIZED PER-STREAM JOB SUBMISSION
+-------------------------------------------------------
+Candidate mechanism:
+- Add a short per-stream job-submission spinlock to
+  ma_resource_manager_data_stream.
+- Route every stream job submission through one helper. The helper acquires
+  the per-stream lock, reserves the next execution order, posts the job, and
+  releases the lock.
+- If posting fails, roll back the just-reserved executionCounter while still
+  holding the same lock, before any other producer can reserve a later order.
+- All stream producers must use this helper: initial load, page refill, and
+  runtime seek. The teardown path is redesigned separately and does not need
+  to enqueue a free job.
+
+Why rollback is safe in this design:
+- The earlier audit correctly rejected an unconditional fetch_sub as a general
+  repair because another producer could have reserved a later ticket.
+- Under the proposed lock, no second producer for this stream can reserve or
+  publish a ticket between this helper's reservation and its failed-post
+  rollback.
+- Therefore the failed reservation is necessarily the most recent reservation
+  for this stream and can be rolled back before unlocking.
+- A queue-post failure must not leave an executionCounter increment behind.
+
+Required helper properties:
+- Re-check the stream lifecycle state while holding the lock.
+- Reserve one order value and assign it to the job.
+- Post the job while still holding the lock.
+- On success, retain the reservation.
+- On failure, undo only this reservation before unlocking.
+- Return the actual posting error to the caller.
+- Never wait for queue capacity while holding the lock.
+- No decoder/VFS work, notification wait, or teardown wait may occur while
+  holding the lock.
+
+Implementation verification:
+- Confirm the existing ma_spinlock zero-initialization contract and add the
+  field consistently with the stream's MA_ZERO_OBJECT initialization.
+- All job-producing call sites must be audited so none bypasses the helper.
+- The field changes sizeof(ma_resource_manager_data_stream); document the
+  source/ABI rebuild implication and rebuild all consumers using this header.
+
+2. WORKER ORDERING: WAIT FOR TURN, DO NOT RE-POST
+-------------------------------------------------
+Current problem:
+- The load/page/seek/free handlers re-post an out-of-order job.
+- Re-posting needs another queue slot and can fail when the queue is saturated.
+- Losing that retry can permanently strand executionPointer behind the missing
+  ticket.
+
+Proposed behavior:
+- Preserve FIFO queue insertion order for jobs belonging to the same stream by
+  serializing their submission and ticket reservation with the per-stream lock.
+- Once a worker has dequeued a stream job, if its order is later than
+  executionPointer, it waits/yields until the earlier accepted stream job
+  advances executionPointer.
+- Remove the out-of-order re-post operation from stream job handlers.
+- Each accepted load/page/seek job advances executionPointer exactly once,
+  including its terminal-error and cancellation paths.
+
+Correctness argument to validate:
+- The Resource Manager job queue is FIFO.
+- Per-stream serialization makes ticket order agree with the enqueue order for
+  that stream, including when unrelated streams enqueue jobs between them.
+- If a worker has dequeued a later FIFO job for a stream, every earlier accepted
+  job for that stream has already been dequeued and is either executing on a
+  worker or has completed.
+- Therefore the later worker can wait for the earlier worker to advance the
+  pointer without requiring another queue slot.
+- The no-threading path processes the FIFO queue serially and should encounter
+  the expected order directly.
+
+Known trade-off:
+- With multiple job workers, a worker may be occupied waiting for an earlier
+  job of the same stream. This avoids loss/requeue failure but may cause
+  temporary worker head-of-line blocking.
+- Test with multiple workers, slow/fault-injected earlier jobs, and unrelated
+  streams. If measurements show unacceptable worker starvation, reconsider a
+  deferred per-stream scheduler rather than reintroducing fallible re-posting.
+
+Do not implement an unbounded spin without first proving the FIFO/ticket
+invariant. An order mismatch must be investigated as a broken invariant, not
+silently retried by posting again.
+
+3. PAGE-REFILL BACKPRESSURE
+---------------------------
+The read path must not lose already-consumed frames or replay them when the job
+queue is full.
+
+Proposed bounded behavior:
+- When unmap reaches the end of the current page, advance the absolute cursor
+  for the frames already consumed.
+- Represent an unsubmitted page transition with the current page's relative
+  cursor at the page-size boundary; do not reserve an execution order if the
+  refill job was not accepted.
+- On the next map/read attempt, detect this boundary state and retry scheduling
+  the refill.
+- Only after successful job submission should the code invalidate the old
+  page, switch currentPageIndex, and reset relativeCursor for the next page.
+- If the queue is still full, return MA_BUSY with the already-consumed frame
+  count preserved. Do not replay those frames and do not publish a nonexistent
+  job.
+- The pending boundary state must be cancelled/cleared safely by a successful
+  seek or teardown.
+- If the decoder is already at end, do not schedule unnecessary refill work;
+  move to the already-prepared next page/end state according to the two-page
+  buffer invariant.
+
+Important validation:
+- Confirm that map always clamps a read to the current page, so a boundary
+  sentinel cannot represent more than one page transition.
+- Confirm behavior for a full page at exact EOF and for a partial final page.
+- Test repeated queue-full retries and prove that cursor values are monotonic
+  and audio frames are neither duplicated nor skipped.
+
+4. RUNTIME SEEK TRANSACTION AND COMPLETION OWNERSHIP
+----------------------------------------------------
+Submission:
+- Perform seek state changes under the per-stream submission lock.
+- Increment seekCounter before making the accepted seek visible to readers.
+- Preserve the previous absolute cursor.
+- Reserve the execution order and post the seek job.
+- If posting fails, roll back executionCounter, seekCounter, and the absolute
+  cursor before releasing the lock. Do not leave a seek pending without a job.
+- If posting succeeds, readers remain MA_BUSY while seekCounter is nonzero.
+
+Execution:
+- The seek job owns exactly one completion token after successful submission.
+- Check ma_decoder_seek_to_pcm_frame() and do not refill pages after a failed
+  seek.
+- Reset relativeCursor/currentPageIndex/page-valid state in the ordered worker
+  path, after preceding stream jobs have completed.
+- Decrement seekCounter from one common completion path on success,
+  decoder-seek failure, invalid stream state, and any other terminal path.
+- Every accepted seek must release exactly one token. A failed queue post must
+  release the API-side increment because no worker owns that token.
+
+Multiple seeks:
+- Preserve FIFO order for accepted seeks. If several are accepted, each job
+  owns one seekCounter token and each completion releases one token.
+- Do not silently collapse seeks unless a separately documented latest-wins
+  semantic is designed and tested.
+
+5. PAGE-FILL ERROR PROPAGATION
+------------------------------
+Proposed result policy:
+- MA_AT_END is a normal terminal-read condition. Any frames returned with
+  MA_AT_END may be published as a valid final-page prefix; set the decoder-at-end
+  state and retain the exact frame count.
+- A short successful read should only be interpreted as EOF if the
+  ma_data_source/decoder read contract confirms that interpretation. Verify
+  this against the exact upstream implementation before coding.
+- Any other non-success result is a decoder/VFS failure, not EOF.
+- On a non-EOF error, do not mark the failed page valid. Set a stable terminal
+  stream error and propagate the result out of fill_page, fill_pages, and the
+  page job handler.
+- The initial load path must also observe errors when filling its initial pages.
+- Stop filling later pages after a terminal non-EOF error.
+- Do not expose a partially read page after a non-EOF error unless a separate
+  deferred-error design is specified. The initial implementation should prefer
+  deterministic terminal failure over silently publishing ambiguous data.
+
+Tests:
+- MA_AT_END with zero frames.
+- MA_AT_END with a nonzero partial final page.
+- MA_SUCCESS with a short count, according to the verified read contract.
+- Non-EOF error with zero frames.
+- Non-EOF error after a nonzero partial count.
+- Error while filling the first and second initial pages.
+- Runtime refill error after playback has consumed the preceding page.
+
+6. INITIALIZATION ROLLBACK
+--------------------------
+Proposed sequence:
+1. Validate pDataStream, pConfig, pResourceManager, and the selected path
+   before initializing the embedded ma_data_source.
+2. Zero the output object only after the required input validation.
+3. Initialize the data-source base and track that stage as successful.
+4. Copy the selected file path and track ownership.
+5. Initialize any required inline wait notification and check its result.
+6. Acquire pipeline fences only after every preceding fallible setup stage has
+   succeeded.
+7. Submit the load job through the ordered submission helper.
+8. On any pre-acceptance failure, run one reverse-order rollback:
+   release acquired fences, uninitialize an initialized notification, free the
+   copied path, uninitialize the initialized data-source base, and restore a
+   documented zero/uninitialized state.
+9. Never wait on a notification whose initialization failed and never wait
+   for a load job that was not accepted.
+
+Synchronous/wait-init behavior:
+- The wait path must use a completion predicate, not merely the return value
+  from a queue poll.
+- MA_NO_DATA_AVAILABLE or MA_CANCELLED is not proof that the target load job
+  completed.
+- In no-threading mode, keep processing until the target notification is
+  signalled; if the queue is empty while the accepted job is still outstanding,
+  report an invariant/error condition rather than returning success.
+- After an accepted load job completes with an initialization error, wait until
+  its final executionPointer update has retired before cleaning the failed
+  object and returning the original load error.
+- For asynchronous initialization, a later load failure leaves an initialized
+  errored stream that the caller must uninitialize normally.
+
+7. TEARDOWN: CLOSE SUBMISSION, DRAIN, THEN CLEAN UP
+--------------------------------------------------
+Preferred design:
+- Do not enqueue a FREE_DATA_STREAM job from uninit.
+- Acquire the per-stream submission lock, transition the stream to
+  MA_UNAVAILABLE, clear unsubmitted pending page-transition state, then release
+  the lock. Any producer that posted before this transition is included in
+  executionCounter; later producers must reject the unavailable stream.
+- Wait until executionPointer equals executionCounter. No free job or local
+  notification is required.
+- In threaded mode, wait/yield while accepted stream jobs finish.
+- In no-threading mode, process queued jobs until the counters match. If the
+  queue reports empty while the counters differ, do not report success or free
+  memory; return an explicit invariant/error status.
+- Only after all accepted jobs have retired, uninitialize the decoder if it is
+  initialized, free the page buffer if allocated, and uninitialize the embedded
+  data source.
+- The caller-side wait must not hold the submission lock.
+- The free-job handler may be retained for internal compatibility, but no
+  normal stream teardown path should depend on submitting it.
+
+Reasons:
+- Removes the ignored notification-init and free-job-post results.
+- Avoids waiting for an event that no accepted job can signal.
+- Avoids consuming another queue slot just to tear down an object.
+- Guarantees cleanup happens only after the last accepted stream job has
+  stopped referencing the object, provided every job completion path advances
+  executionPointer exactly once.
+
+Preconditions to verify:
+- uninit is not called from a Resource Manager worker while that same worker is
+  responsible for completing an outstanding job on this stream.
+- No caller may remove and indefinitely hold an earlier stream job outside the
+  FIFO processing path while concurrently destroying the stream.
+- The no-threading pump must distinguish a signalled/retired target from an
+  empty queue.
+
+8. INITIAL LOAD AND RUNTIME SEEK ERROR HANDLING
+-----------------------------------------------
+- Check the initial decoder seek result before filling the first pages.
+- Check the runtime decoder seek result before refilling pages.
+- A decoder seek failure becomes the stream's terminal result; do not publish
+  pages from an unknown decoder position.
+- A failed initial seek or initial page fill must be returned to a synchronous
+  initializer, which then performs complete teardown before returning failure.
+- An asynchronous initializer returns after job acceptance; if its load later
+  fails, the stream remains an errored initialized object until uninit.
+
+9. IMPLEMENTATION ORDER
+-----------------------
+1. Verify the ma_spinlock type/zero-init contract, stream struct location, and
+   all stream job submission call sites.
+2. Implement the per-stream ordered submission helper and use it for load,
+   page, and seek jobs.
+3. Replace out-of-order re-posting with a verified wait-for-turn mechanism.
+4. Implement page-boundary backpressure and retry without frame replay.
+5. Make seek submission rollback-safe and balance seekCounter in one finalizer.
+6. Propagate fill-page and decoder-seek errors.
+7. Refactor init_ex rollback and its wait-init completion predicate.
+8. Refactor uninit to close submissions, drain accepted jobs, and clean up.
+9. Add focused regression tests and run the complete compile/sanitizer matrix.
+
+10. REQUIRED TEST MATRIX
+------------------------
+A. Ordered submission:
+- Concurrent producers posting page/seek work to one stream.
+- Force the queue to fill between ticket reservation and post.
+- Verify failed posts leave executionCounter unchanged after rollback.
+- Verify every accepted ticket appears exactly once and executionPointer reaches
+  executionCounter.
+- Verify no handler calls ma_resource_manager_post_job() to re-post itself.
+- Exercise jobThreadCount values 1, 2, and 4.
+- Exercise MA_NO_THREADING.
+- Exercise MA_USE_EXPERIMENTAL_LOCK_FREE_JOB_QUEUE if that configuration is
+  supported by the branch.
+
+B. Page backpressure:
+- Fill the Resource Manager queue to capacity before a page boundary.
+- Verify the consumed cursor advances exactly once and remains monotonic.
+- Verify repeated MA_BUSY results do not repeat or skip audio frames.
+- Release queue capacity and verify the pending boundary schedules one refill.
+- Verify a second page cannot overtake the first pending refill.
+- Verify seek and uninit correctly supersede/cancel an unsubmitted boundary.
+
+C. Seek:
+- Queue full at runtime seek submission.
+- Initial decoder seek callback fails.
+- Runtime decoder seek callback fails.
+- Seek job reaches terminal invalid-state path.
+- Several accepted seeks, including out-of-order worker start, all release their
+  seekCounter ownership exactly once.
+
+D. Fill:
+- EOF/partial EOF and the verified short-read contract.
+- Non-EOF decoder/VFS error with zero and nonzero frame counts.
+- Error in first and second initial page fills.
+- Runtime page refill failure.
+- Failed pages never become valid.
+
+E. Init/uninit:
+- Invalid Resource Manager/path before base initialization.
+- Path allocation failure.
+- Notification initialization failure.
+- Initial load queue-post failure.
+- Decoder initialization, initial seek, and initial page-fill failures.
+- Teardown while load/page/seek jobs are accepted and outstanding.
+- Threaded teardown with multiple workers.
+- No-threading teardown with queued work and with an empty queue.
+- Exactly-once decoder, page-buffer, and data-source cleanup.
+
+F. Existing Patch 0021 regression:
+- Keep the existing 24-check page-geometry/page-buffer/decoder-cleanup suite.
+- Do not regress its default and MA_NO_STDINT configurations.
+- Retain the previously documented limitation that this helper suite alone
+  does not prove production VFS streaming or native device playback.
+
+11. OPEN DESIGN RISKS — MUST RESOLVE BEFORE IMPLEMENTATION
+----------------------------------------------------------
+- Verify exact FIFO dequeue guarantees in both the normal and experimental
+  lock-free queue configurations.
+- Verify ma_spinlock's initialization semantics and whether adding it changes
+  public structure ABI expectations.
+- Measure/assess worker head-of-line blocking when later jobs wait for earlier
+  jobs from the same stream.
+- Verify ma_data_source_read_pcm_frames semantics for MA_SUCCESS with a short
+  frame count before finalizing the EOF policy.
+- Verify that no supported Resource Manager usage calls stream uninit from a
+  worker in a way that would wait on itself.
+- Verify no-threading teardown pumping behavior in the presence of quit jobs
+  and externally managed job consumers.
+- Decide the exact return value for a queue-full page boundary (proposed MA_BUSY)
+  and confirm callers correctly handle partial frames with MA_BUSY.
+- Review public documentation/comments for the new MA_BUSY and uninit behavior.
+
+DECISION
+--------
+- Preferred candidate: per-stream serialized ticket reservation/submission,
+  no out-of-order re-post, page-boundary backpressure, explicit seek/fill error
+  propagation, full init rollback, and close-drain-cleanup teardown.
+- No cancellation/tombstone queue is proposed in this first design.
+- This is still a design proposal. No source patch or tests have been created.
+- Implementation must stop and revisit the design if FIFO guarantees or the
+  worker wait-for-turn proof fail during source verification or deterministic
+  tests.
+
+======================================================================
+END OF CORE-DESIGN-028
+======================================================================
