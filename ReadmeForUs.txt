@@ -19199,9 +19199,10 @@ C. External workers with threading enabled:
   loops and deterministic delays after dequeue/before dispatch.
 - Test next_job() + ma_job_process() in valid immediate FIFO mode.
 - Add a negative/deadlock-regression scenario for manually holding N while
-  attempting to process N+1. Run it under a test watchdog; expected result is
-  that the documented API contract rejects this usage, not that the test
-  hangs indefinitely.
+  attempting to process N+1. Run it under a test watchdog; expected result is a watchdog-detected failure
+  demonstrating the invalid sequence. The current API has no runtime mechanism
+  to reject this pattern; the contract documents it as unsupported, and test
+  infrastructure must prevent an unbounded CI hang.
 - Test the external quit signal and join protocol with one, two, and four
   workers.
 - Verify Resource Manager uninit is called only after all external workers
