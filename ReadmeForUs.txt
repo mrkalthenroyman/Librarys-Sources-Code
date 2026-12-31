@@ -23763,7 +23763,7 @@ Resource Manager stream path can still post jobs and touch a locked FIFO
 queue from a data-source read. The Stream Feeder / PCM Ring boundary remains
 mandatory.
 
-4. WINDOWS MINToGW CROSS-COMPILE — COMPLETED, NOT A RUNTIME RESULT
+4. WINDOWS MINGW CROSS-COMPILE — COMPLETED, NOT A RUNTIME RESULT
 -----------------------------------------------------------------
 
 The Linux CI job installed the x86_64 MinGW-w64 GCC package version
@@ -23871,8 +23871,10 @@ New workflow run:
 Run number:
   206
 
-At the time of this record, run 206 had started and was still in progress.
-Do not claim either new platform job passed until its job result is fetched.
+Run 206 was in progress when this section was first written. The Android
+ARM64 compile-only job has since completed successfully. The Windows UCRT64
+native runtime and Linux full-header jobs were still in progress at the last
+status check.
 
 Required run 206 outputs:
 - Windows UCRT64 GCC version;
@@ -23881,6 +23883,21 @@ Required run 206 outputs:
 - Windows atomic operation correctness result;
 - Android NDK exact revision;
 - Android arm64-v8a compile and ELF machine result.
+
+
+Android compile result for run 206:
+- job: android-arm64-atomic-compile
+- result: success
+- NDK Pkg.Revision: 27.2.12479018
+- Clang target: aarch64-linux-android24
+- executable: ELF 64-bit LSB PIE, ARM aarch64
+- ELF Machine field: AArch64
+- compile/link completed with -lm -ldl -pthread
+- runtime was intentionally not attempted on the Linux x86_64 runner.
+
+The Android compile result validates the target ABI and link step. It does not
+provide atomic32_is_lock_free or atomic64_is_lock_free because the probe did
+not run on Android hardware.
 
 8. PLATFORM MATRIX TRACKER
 --------------------------
@@ -23902,7 +23919,9 @@ C. Windows x86_64 / MSYS2 UCRT64
    16.2.0-7 toolchain.
 
 D. Android arm64-v8a / NDK r27c
-   Status: CROSS-COMPILE JOB ADDED; CI 206 PENDING
+   Status: CROSS-COMPILE PASS (CI 206)
+   NDK revision: 27.2.12479018 (r27c)
+   Target: aarch64-linux-android24; ELF 64-bit PIE, Machine AArch64.
    Runtime lock-free results: NOT MEASURED
    Additional required: physical ARM64 device or ARM64 emulator.
 
