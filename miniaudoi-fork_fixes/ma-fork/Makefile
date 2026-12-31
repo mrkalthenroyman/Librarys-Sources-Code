@@ -10,7 +10,7 @@ EXT     := src/ma_ext.c
 MA      := build/miniaudio.c
 TONES   := /tmp/rt/tone.wav
 
-.PHONY: header tones warnings win-compile smoke sanitize tsan ext-test ext-binaural ext-resampler ext-softdriver convert size-max pcm-rb-overflow pcm-dynamic-channels pcm-bpf-range backend-size-guards backend-layout-size-guards audio4-size-guards oss-size-guards opensl-size-guards device-cache-size-guards device-enum-capacity coreaudio-tracking-size-guards resource-manager-stream-page-buffer resource-manager-stream-lifecycle-model decoder-full-decode-growth resource-manager-decoded-buffer-guards node-graph-cache-guards engine-time-conversion-guards node-graph-time-overflow fader-cursor-overflow \
+.PHONY: header tones warnings win-compile smoke sanitize tsan ext-test ext-binaural ext-resampler ext-softdriver convert size-max pcm-rb-overflow pcm-dynamic-channels pcm-bpf-range backend-size-guards backend-layout-size-guards audio4-size-guards oss-size-guards opensl-size-guards device-cache-size-guards device-enum-capacity coreaudio-tracking-size-guards resource-manager-stream-page-buffer resource-manager-stream-lifecycle-model resource-manager-stream-lifecycle-threads resource-manager-stream-lifecycle-tsan decoder-full-decode-growth resource-manager-decoded-buffer-guards node-graph-cache-guards engine-time-conversion-guards node-graph-time-overflow fader-cursor-overflow \
         ext-tsan binaural-tsan resampler-tsan softdriver-tsan rt-audit fuzz check check-tsan clean
 header:   ; sh tools/apply-patches.sh
 tones:    ; @test -f $(TONES) || (mkdir -p /tmp/rt && cd /tmp/rt && sox -n -r 44100 -c 2 -b 16 tone.wav synth 12 sine 440 sine 660 tremolo 5 && flac -s -f tone.wav -o tone.flac && lame --quiet tone.wav tone.mp3)
@@ -83,6 +83,14 @@ resource-manager-stream-lifecycle-model: ## deterministic abstract Data Stream l
 	@mkdir -p build
 	$(CC) -std=c11 -g -O1 $(SANF) -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Wundef -Werror tests/resource_manager_stream_lifecycle_model.c -o build/resource_manager_stream_lifecycle_model $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/resource_manager_stream_lifecycle_model
 
+resource-manager-stream-lifecycle-threads: ## POSIX pthread lifecycle interleavings and single/two-worker stress
+	@mkdir -p build
+	$(CC) -std=c11 -g -O1 $(SANF) -pthread -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Wundef -Werror tests/resource_manager_stream_lifecycle_threads.c -o build/resource_manager_stream_lifecycle_threads $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/resource_manager_stream_lifecycle_threads
+
+resource-manager-stream-lifecycle-tsan: ## ThreadSanitizer run for the POSIX pthread lifecycle model
+	@mkdir -p build
+	$(CC) -std=c11 -g -O1 $(TSAN) -fno-omit-frame-pointer -pthread -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Wundef -Werror tests/resource_manager_stream_lifecycle_threads.c -o build/resource_manager_stream_lifecycle_tsan $(LIBS) && TSAN_OPTIONS=halt_on_error=1 ./build/resource_manager_stream_lifecycle_tsan
+
 decoder-full-decode-growth: header   ## Decoder full-decode buffer sizing, growth, error propagation and cleanup regressions
 	$(CC) -std=gnu99 -g -O1 $(SANF) $(INC) tests/decoder_full_decode_growth.c -o build/decoder_full_decode_growth $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/decoder_full_decode_growth
 	$(CC) -std=gnu99 -g -O1 $(SANF) -DMA_NO_STDINT $(INC) tests/decoder_full_decode_growth.c -o build/decoder_full_decode_growth_no_stdint $(LIBS) && ASAN_OPTIONS=detect_leaks=0 ./build/decoder_full_decode_growth_no_stdint
@@ -140,6 +148,6 @@ fuzz: header
 	$(CC) -std=gnu99 -g -O1 $(SANF) $(INC) tests/fuzz_decoders.c $(MA) -o build/fuzz $(LIBS)
 	@echo "usage: ASAN_OPTIONS=abort_on_error=1:detect_leaks=0 build/fuzz <file> <iterations> <mode 0=auto 1=wav 2=flac 3=mp3> <seed>"
 
-check: warnings size-max pcm-rb-overflow pcm-dynamic-channels pcm-bpf-range backend-size-guards backend-layout-size-guards audio4-size-guards oss-size-guards opensl-size-guards device-cache-size-guards device-enum-capacity coreaudio-tracking-size-guards resource-manager-stream-page-buffer resource-manager-stream-lifecycle-model decoder-full-decode-growth resource-manager-decoded-buffer-guards node-graph-cache-guards engine-time-conversion-guards node-graph-time-overflow fader-cursor-overflow sanitize convert ext-test ext-binaural ext-resampler ext-softdriver          ## everything that runs on a POSIX host
-check-tsan: tsan ext-tsan binaural-tsan resampler-tsan softdriver-tsan
+check: warnings size-max pcm-rb-overflow pcm-dynamic-channels pcm-bpf-range backend-size-guards backend-layout-size-guards audio4-size-guards oss-size-guards opensl-size-guards device-cache-size-guards device-enum-capacity coreaudio-tracking-size-guards resource-manager-stream-page-buffer resource-manager-stream-lifecycle-model resource-manager-stream-lifecycle-threads decoder-full-decode-growth resource-manager-decoded-buffer-guards node-graph-cache-guards engine-time-conversion-guards node-graph-time-overflow fader-cursor-overflow sanitize convert ext-test ext-binaural ext-resampler ext-softdriver          ## everything that runs on a POSIX host
+check-tsan: tsan ext-tsan binaural-tsan resampler-tsan softdriver-tsan resource-manager-stream-lifecycle-tsan
 clean:    ; rm -rf build
