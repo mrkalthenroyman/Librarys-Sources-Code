@@ -22287,3 +22287,272 @@ No implementation source or tests were changed in this section.
 ======================================================================
 END OF CORE-DESIGN-028G
 ======================================================================
+
+
+======================================================================
+CORE-TEST-028H — DETERMINISTIC STREAM LIFECYCLE MODEL
+======================================================================
+
+Date: 2026-12-31
+Branch: reconcile/fixed-v17-s1-s45
+Scope: executable abstract model for the 028C-028G Data Stream design.
+Production source status: UNCHANGED.
+Upstream header status: UNCHANGED.
+Patch 0028 status: NOT IMPLEMENTED.
+
+1. PURPOSE
+----------
+
+A small deterministic C test models the protocol before changing
+miniaudio.h. It checks selected operation interleavings and invariants for:
+
+- the two physical page buffers;
+- the public mapping lease and its release;
+- durable page-transition retry after failed queue admission;
+- seek superseding an unsubmitted page transition;
+- per-page generation invalidation;
+- job publication barrier and FIFO ticket retirement;
+- accepted jobs that become stale due to seek or close;
+- failure state while a read or mapping lease is active;
+- close/drain behavior;
+- queue capacity and generation/ticket overflow.
+
+This is a protocol model, not a miniaudio integration test. It deliberately
+contains no miniaudio include, decoder, VFS, audio device, actual atomic
+primitive, or worker thread. Interleavings are replayed in a deterministic
+single-threaded test driver. It can expose inconsistent state transitions in
+the proposed algorithm, but it cannot prove the C memory model, lock-free
+properties, real scheduler progress, or thread sanitizer cleanliness.
+
+2. FILES AND BUILD INTEGRATION
+------------------------------
+
+Test source:
+  miniaudoi-fork_fixes/ma-fork/tests/resource_manager_stream_lifecycle_model.c
+
+Make target:
+  make resource-manager-stream-lifecycle-model
+
+Integration:
+- The standalone target is listed in .PHONY.
+- The target compiles only the model source and standard C runtime.
+- It intentionally has no "header" prerequisite: it must remain independent
+  of the generated miniaudio.h and the patch stack.
+- The target is included in the aggregate POSIX "check" dependency list.
+- No test code was added to miniaudio.h or to a numbered production patch.
+
+3. FINAL MODEL RESULT
+---------------------
+
+Final tracked model result:
+  PASS: 200 checks across 15 deterministic scenarios
+
+Compiler runs performed against the final source:
+A. GCC 14.2.0, C11, strict warnings, ASan + UBSan +
+   float-cast-overflow, with sanitizer recovery disabled: PASS.
+B. GCC 14.2.0, GNU99, strict warnings, -fanalyzer: PASS.
+C. Clang 17.0.0, C11, strict warnings: PASS.
+
+Strict warning set used:
+  -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion
+  -Wshadow -Wundef -Werror
+
+The GCC sanitizer run used:
+  -fsanitize=address,undefined,float-cast-overflow
+  -fno-omit-frame-pointer -fno-sanitize-recover=all
+
+The standalone compiler/run commands corresponding to the Make target were
+executed successfully. The complete "make check" suite was NOT run during this
+task. No hardware/device, VFS, decoder, real-thread, or TSAN result is claimed.
+
+The earlier in-session exploratory prototype reported 308 checks in a larger
+intermediate version. That prototype was superseded. The source now tracked in
+the repository is the compact final model; its authoritative result is
+200 checks across 15 scenarios.
+
+4. SCENARIO INVENTORY
+---------------------
+
+01. Mapping Lease
+    - rejects a second map while the first lease is active;
+    - seek and uninit return BUSY while mapping is active;
+    - over-unmap preserves the lease;
+    - partial and zero-frame unmap do not create a page transition;
+    - a completed lease cannot be unmapped again.
+
+02. Durable Transition and Retry
+    - failed post keeps the pending transition;
+    - consumed frames and absolute cursor are not counted twice;
+    - failed admission creates no ticket gap and does not increment generation;
+    - retry success commits the page switch exactly once.
+
+03. Seek Admission and Pending Supersession
+    - failed seek admission leaves cursor, generations, and pending transition
+      unchanged;
+    - successful admission supersedes the unsubmitted transition and
+      invalidates both page generations.
+
+04. Stale Worker and Exact Ticket Retirement
+    - a refill accepted before seek cannot publish into the new generation;
+    - its ticket is retired once;
+    - the seek job follows the prior ticket;
+    - duplicate retirement is rejected.
+
+05. Worker Commit Before Seek Is Invalidated
+    - a refill may finish and publish before seek admission;
+    - accepted seek invalidates that published page generation;
+    - the new seek result is the only state that can restore page validity.
+
+06. Close Supersedes Accepted Seek
+    - close invalidates the accepted seek's generations;
+    - a seek worker completing afterward cannot restore READY or valid pages;
+    - final ticket retirement completes cleanup.
+
+07. Publication Barrier and FIFO
+    - a worker cannot enter the body before producer publication;
+    - later ticket cannot pass the current execution pointer;
+    - each accepted job retires in ticket order.
+
+08. Two-Page Refill Pipeline
+    - refill for the consumed page can be accepted while the destination page
+      is not yet valid;
+    - a second refill can be accepted while the first refill is pending;
+    - map returns BUSY until the selected physical page becomes valid;
+    - this avoids incorrectly serializing refill admission behind destination
+      page readiness.
+
+09. Stale and Current Worker Errors
+    - an error from an old generation is ignored;
+    - a current-generation seek error moves the stream to FAILED;
+    - accepted tickets still retire and cleanup can finish.
+
+10. Failure with Active Mapping Lease
+    - failure does not silently discard the active mapping lease;
+    - new maps are rejected;
+    - matching unmap releases the lease and leaves the stream FAILED.
+
+11. Close and Drain
+    - close rejects new use and invalidates page generations;
+    - already accepted/in-flight jobs still retire;
+    - resources become CLEANED only after execution pointer reaches ticket
+      count.
+
+12. Reader Exclusion and Close Cancellation
+    - only the modeled single reader can own the stream;
+    - seek/map/uninit do not enter during READ_ACTIVE;
+    - uninit cancels an unsubmitted transition and does not wait for a
+      nonexistent ticket.
+
+13. Generation and Ticket Overflow
+    - generation exhaustion rejects refill admission without mutation;
+    - ticket exhaustion rejects job admission without creating a gap.
+
+14. Queue Capacity Rollback
+    - full modeled queue rejects another job;
+    - ticket count remains aligned with accepted jobs.
+
+15. Failure During Read
+    - a current worker error during READ_ACTIVE produces FAILED_READ_ACTIVE;
+    - ending the read moves to FAILED, never back to READY;
+    - subsequent read attempts remain rejected.
+
+5. IMPORTANT REFINEMENT FOUND BY THE MODEL
+------------------------------------------
+
+The first two-page interpretation risked requiring the next page to be valid
+before admitting refill of the page just consumed. That condition is incorrect
+for the intended two-page pipeline.
+
+Example:
+  consume page 0
+  -> accept refill for physical page 0
+  -> switch logical reader to page 1
+  -> consume page 1
+  -> accept refill for physical page 1
+  -> switch logical reader to page 0
+  -> page 0 may still be filling, so map returns MA_BUSY
+
+Therefore:
+- destination-page validity is NOT an admission prerequisite for a refill job;
+- refill admission depends on queue acceptance and generation/state validity;
+- page mapping depends on the selected page's valid publication;
+- a not-yet-valid selected page returns MA_BUSY without consuming frames.
+
+This refinement is part of the model and is not a production-code change.
+
+6. MODEL INVARIANTS
+-------------------
+
+The scenarios assert these model invariants:
+
+I.   A failed admission leaves next_ticket and execution_pointer unchanged.
+II.  A successful admission owns exactly one ticket.
+III. A ticket is retired once and only when it equals execution_pointer.
+IV.  No worker body starts before its publication flag is committed.
+V.   A worker publishes only while its expected generation remains current.
+VI.  Seek/close generation invalidation prevents stale page resurrection.
+VII. A failed page-transition post preserves one durable transition record.
+VIII. Replaying a pending transition does not re-advance consumed frames.
+IX.  An active mapping lease is not discarded by a concurrent modeled error.
+X.   Cleanup is reached only after accepted work drains.
+XI.  A failed or closing lifecycle never reopens to READY.
+XII. Queue capacity failure cannot leave a ticket gap.
+
+These are properties of the abstract model only. The production design must
+still implement the required atomic ordering and lock/transaction boundaries.
+
+7. KNOWN LIMITATIONS AND NEXT TEST LAYERS
+-----------------------------------------
+
+Not represented yet:
+- actual C atomic operations, acquire/release fences, and compiler/CPU reorder;
+- concurrent execution on one, two, and multiple worker threads;
+- external worker misuse and no-threading queue pumping;
+- real ma_job_queue allocation failure and queue lock contention;
+- actual ma_decoder seek/read errors and VFS error paths;
+- map pointer aliasing against real page storage;
+- EOF partial-page and exact-full-page discovery behavior;
+- looping behavior and seek-at-EOF semantics;
+- PCM Ring / Stream Feeder integration and audio-callback RT audit;
+- platform-specific 32/64-bit atomic implementation and ABI checks.
+
+A particularly important implementation question remains: this model uses
+uint64_t page generations and ticket counters so exhaustion can be modeled
+without wrap. Before implementation, inspect the exact miniaudio atomic API
+and supported targets. Do not silently assume a 64-bit atomic operation is
+available or lock-free on every supported architecture. Either prove the
+counter width and lifetime bound or design a safe narrower-generation scheme
+with a no-alias guarantee for all live jobs.
+
+Next verification layers, in order:
+A. Extend model coverage for EOF, looping, and exact full-page boundaries.
+B. Add a real-thread harness with controlled barriers and injected queue/worker
+   pauses; run under TSAN where supported.
+C. Implement only after the deterministic and real-thread contracts agree.
+D. Run direct Resource Manager tests with a fake VFS/decoder and injected read,
+   seek, post, allocation, and notification failures.
+E. Run PCM Ring / Stream Feeder integration and a separate audio-thread
+   real-time audit.
+
+8. CHANGE AND SCOPE RECORD
+--------------------------
+
+Added:
+- tests/resource_manager_stream_lifecycle_model.c
+- Makefile target resource-manager-stream-lifecycle-model
+- aggregate "check" target dependency
+- README usage command
+
+Not changed:
+- miniaudoi-fork_fixes/miniaudio.h
+- miniaudoi-fork_fixes/ma-fork/upstream/miniaudio.h
+- numbered patch files
+- the pinned upstream source
+- existing page-buffer test
+
+This section records model evidence only. It does not mark Patch 0028 as
+implemented, reviewed, or production-ready.
+
+======================================================================
+END OF CORE-TEST-028H
+======================================================================
