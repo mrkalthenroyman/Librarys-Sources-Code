@@ -21466,3 +21466,824 @@ No source code or tests were changed in this section.
 ======================================================================
 END OF CORE-DESIGN-028F
 ======================================================================
+
+
+======================================================================
+CORE-DESIGN-028G — PAGE TRANSITION, GENERATION, AND GATE INTEGRATION
+======================================================================
+
+STATUS
+------
+- Integrates the Reader Gate / Mapping Lease from 028F with pending page
+  transitions, page generations, submission ordering, seek, and uninit.
+- This is a detailed pre-implementation design.
+- No implementation source was changed.
+- No tests were executed.
+- All decisions below are intended to be normative for Patch 0028 unless a
+  later source proof or deterministic prototype demonstrates a defect.
+
+REFERENCE
+---------
+Immutable miniaudio v0.11.26 reference header:
+  miniaudoi-fork_fixes/ma-fork/upstream/miniaudio.h
+  blob b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+Relevant source facts:
+- ma_resource_manager_data_stream_map() returns a raw page pointer and clamps
+  the frame count to the current physical page.
+- ma_resource_manager_data_stream_unmap() currently changes absoluteCursor,
+  relativeCursor, currentPageIndex, and isPageValid before posting a page job.
+- The current page job payload contains only pDataStream and pageIndex.
+- The current seek job payload contains only pDataStream and frameIndex.
+- ma_resource_manager_post_job() returns failure when the queue cannot admit
+  a slot; the default queue links a successfully allocated job before it
+  returns MA_SUCCESS.
+- The reference default atomic wrappers use sequentially consistent ordering.
+- ma_atomic_compare_and_swap_32() returns the value observed before the
+  attempted exchange.
+- The default job queue uses a queue spinlock; its experimental lock-free
+  multi-consumer path has a documented dequeue lifetime bug.
+
+1. INTEGRATED OWNERSHIP MODEL
+-----------------------------
+The following ownership rules now apply together:
+
+Public consumer:
+- One serialized consumer per stream.
+- Owns relativeCursor and currentPageIndex while READ_ACTIVE or MAP_ACTIVE.
+- Owns an outstanding public mapping description until unmap.
+- Records a page-boundary transition when it consumes the last frames of a page.
+- Does not expose or consume the next page while an unsubmitted transition
+  remains pending.
+
+Submission transaction:
+- Serializes all producers of same-stream jobs.
+- Serializes pending-transition publication, generation changes, ticket
+  reservation, queue insertion, and rollback.
+- Is also used for the final publication of worker-produced page metadata.
+- Is never held during decoder/VFS processing or execution-order waiting.
+- Is not used by the audio callback; Resource Manager reads run on the
+  non-real-time Stream Feeder under decision 028E.
+
+Resource Manager worker:
+- Owns decoder access.
+- Executes accepted same-stream jobs in executionPointer order.
+- Checks a job's expected page generation before work and again before
+  publishing its result.
+- Publishes pageFrameCount/isPageValid/isDecoderAtEnd as one serialized
+  metadata commit.
+- Retires every accepted ticket exactly once, including stale/cancelled jobs.
+
+Control operations:
+- seek/uninit can acquire exclusive lifecycle admission only from a quiescent
+  state.
+- They can supersede an unsubmitted pending transition.
+- They cannot overlap READ_ACTIVE or MAP_ACTIVE.
+- They invalidate old page generations so already accepted work cannot publish
+  obsolete data.
+
+2. STATE VARIABLES AND THEIR OWNERS
+-----------------------------------
+Existing/expanded lifecycle state:
+- lifecycleState is the combined admission and lifecycle state defined in 028F.
+- It is the only reader/query/seek/close admission authority.
+- result remains the operational error/status field.
+
+Page metadata:
+- pageGeneration[2]:
+    Atomic 32-bit generation identifier for each physical page.
+    Updated only under the per-stream submission transaction.
+    Read by the map lease and compared by workers.
+- isPageValid[2]:
+    Existing atomic validity publication flag.
+    Written by submission/worker commit paths under submission transaction.
+- pageFrameCount[2]:
+    Existing atomic valid-prefix length.
+    Written before isPageValid is set true.
+- isDecoderAtEnd:
+    Existing atomic EOF indicator.
+    Updated only by a non-stale successful page/seek publication.
+- pPageData:
+    Existing two-page memory allocation.
+    A worker may write a physical page only after that page has been invalidated
+    and the public consumer has relinquished its mapping of that page.
+
+Pending transition record:
+- pageTransitionPending
+- pendingPageIndex
+- pendingNextPageIndex
+- pendingNextRelativeCursor
+
+All pending-transition fields are protected by the per-stream submission
+transaction. They are not independently atomic. Every read/write of this
+record, including query inspection, must occur while holding that transaction.
+
+Public cursor:
+- relativeCursor and currentPageIndex remain non-atomic public-consumer-owned
+  fields.
+- The public consumer changes them only while owning READ_ACTIVE or MAP_ACTIVE.
+- A seek changes them only after it has atomically closed admission with
+  SEEK_PENDING and successfully published its seek job.
+- Workers never write these fields.
+- absoluteCursor remains atomic and is advanced once when frames are consumed.
+
+Job payload changes:
+- PAGE_DATA_STREAM gains expectedGeneration.
+- SEEK_DATA_STREAM gains expectedPageGeneration[2].
+- LOAD_DATA_STREAM should carry expectedPageGeneration[2] so initialization
+  cannot publish pages after a concurrent close supersedes the load.
+- The page index plus generation identifies one physical page content epoch.
+
+3. WHY THE PENDING TRANSITION DOES NOT SWITCH THE PAGE
+------------------------------------------------------
+The selected design does NOT change currentPageIndex or relativeCursor at the
+moment a page-boundary request is first recorded.
+
+Example:
+- currentPageIndex == 0
+- relativeCursor + consumedFrames reaches the page boundary
+- page 0 has been fully consumed
+- next page is page 1
+
+At this moment:
+- absoluteCursor advances by consumedFrames exactly once.
+- pageTransitionPending becomes true.
+- pendingPageIndex = 0.
+- pendingNextPageIndex = 1.
+- pendingNextRelativeCursor = boundary residual (normally 0).
+- currentPageIndex remains 0.
+- relativeCursor remains at its previous in-page value.
+- pageGeneration[0] is unchanged.
+- isPageValid[0] is unchanged until queue admission succeeds.
+- no execution ticket is reserved unless the queue-post transaction succeeds.
+
+Why:
+- If queue admission fails, there is no accepted job to refill page 0.
+- The stream must preserve enough information to retry that exact request.
+- Mutating the visible page index before acceptance makes the state look as
+  though the transition succeeded when it did not.
+- Keeping the old cursor/page fields unchanged avoids a half-committed
+  transition.
+- map/read logic checks pageTransitionPending before touching current page
+  metadata, so the consumed old page cannot be read again.
+
+absoluteCursor is the exception:
+- The frames have already been delivered to the caller.
+- Their consumption must be counted exactly once even if page refill submission
+  fails.
+- Retrying the refill must never add the same consumed frames again.
+- get_cursor_in_pcm_frames() reports this already-advanced absolute cursor.
+- get_available_frames() reports MA_BUSY/zero while the transition is pending.
+
+4. SINGLE PENDING TRANSITION INVARIANT
+--------------------------------------
+There may be at most one unsubmitted page transition per stream.
+
+Rule:
+- Before any new page data is mapped, map_internal() checks for a pending
+  transition and attempts to submit it.
+- If it cannot be admitted, map_internal() returns MA_BUSY and does not expose
+  the consumed page or the next page.
+- The feeder does not continue consuming the next page while the previous
+  transition is still unsubmitted.
+- Therefore a second page boundary cannot create a second pending record.
+- This deliberately applies backpressure even if the next physical page is
+  already valid.
+- The Stream Feeder can continue playing PCM already buffered in the Engine
+  ring; the audio callback does not wait.
+- Once the pending refill is accepted, normal reading can continue.
+
+Reason for choosing one pending slot:
+- It is sufficient for a sequential two-page stream consumer.
+- It avoids a dynamic list of pending transitions.
+- It prevents unbounded accumulation of unsubmitted page jobs.
+- It makes retry, seek supersession, and close cancellation deterministic.
+- Accepted jobs may still be in flight for both physical pages; only the
+  unsubmitted request count is restricted to one.
+
+5. PAGE-BOUNDARY CONSUMPTION AND REFILL SUBMISSION TRANSACTION
+------------------------------------------------------------
+The internal unmap operation validates the mapping/read lease before changing
+state.
+
+For a partial page consumption:
+1. Verify frameCount does not exceed the mapped frame count.
+2. Verify page index, relative cursor, and generation still match the mapping
+   description.
+3. Advance absoluteCursor exactly once.
+4. Advance relativeCursor by frameCount.
+5. No refill job is needed.
+6. The mapping/read operation continues or releases normally.
+
+For a page-boundary consumption:
+1. Verify the mapping/read lease and frame count.
+2. Compute:
+     consumedPageIndex = currentPageIndex
+     nextPageIndex = (currentPageIndex + 1) & 1
+     nextRelativeCursor = newRelativeCursor - pageSizeInFrames
+3. Advance absoluteCursor exactly once.
+4. Acquire the per-stream submission transaction.
+5. Verify no pending transition already exists. If one exists, this is an
+   invariant violation because map admission must have serviced it first.
+6. Record pageTransitionPending and its three payload fields.
+7. Attempt the pending-transition submission transaction described below.
+8. If accepted, commit the transition and clear the pending record.
+9. If rejected, retain the pending record exactly as-is and leave:
+     currentPageIndex unchanged
+     relativeCursor unchanged
+     pageGeneration unchanged
+     isPageValid unchanged
+     executionCounter/executionPointer without a new unmatched ticket
+10. Release the submission transaction.
+
+The cursor increment is not repeated by a later retry.
+
+6. SUBMITTING A PENDING TRANSITION
+----------------------------------
+This helper runs only in the non-real-time Stream Feeder/public consumer path.
+It is called while the caller owns READ_ACTIVE or MAP_ACTIVE.
+
+Under the submission transaction:
+
+Preconditions:
+- pageTransitionPending == true.
+- lifecycleState is READ_ACTIVE or MAP_ACTIVE.
+- pendingPageIndex and pendingNextPageIndex are valid (0 or 1).
+- pendingPageIndex != pendingNextPageIndex.
+- No other producer can submit a job for this same stream concurrently.
+
+Construct:
+- nextGeneration = pageGeneration[pendingPageIndex] + 1.
+- PAGE_DATA_STREAM job:
+    pDataStream = stream
+    pageIndex = pendingPageIndex
+    expectedGeneration = nextGeneration
+    order = current executionCounter ticket
+
+Reservation and post:
+1. Reserve exactly one execution ticket under the submission transaction.
+2. Call ma_resource_manager_post_job().
+3. If it fails before queue admission:
+   - Roll back the just-reserved ticket while still holding the transaction.
+   - Do not change pageGeneration.
+   - Do not invalidate the physical page.
+   - Do not change currentPageIndex or relativeCursor.
+   - Do not clear pageTransitionPending.
+   - Return a retryable internal status (exposed to map as MA_BUSY).
+4. If it succeeds:
+   - Store pageGeneration[pendingPageIndex] = nextGeneration.
+   - Set isPageValid[pendingPageIndex] = MA_FALSE.
+   - Set pageFrameCount[pendingPageIndex] = 0.
+   - Set currentPageIndex = pendingNextPageIndex.
+   - Set relativeCursor = pendingNextRelativeCursor.
+   - Clear the pending transition record.
+   - Release the submission transaction.
+
+Publication barrier:
+- The worker may dequeue the job immediately after it is linked.
+- It must not enter the job body before acquiring and releasing the same
+  submission transaction.
+- The submitter still holds that transaction while publishing the generation,
+  invalid flag, page switch, relative cursor, and pending-record clear.
+- Therefore an early-dequeued worker cannot observe partially committed state.
+
+Ticket rollback:
+- Since the per-stream transaction excludes other producers, a failed queue
+  post can roll back the most recently reserved executionCounter value.
+- No other same-stream job can reserve a later ticket during this interval.
+- A rejected job owns no completion token and must not affect executionPointer.
+
+7. RETRY AND RETURN-STATUS SEMANTICS
+------------------------------------
+The pending transition is retried:
+- at the beginning of every internal map operation;
+- at the beginning of every public map operation;
+- before any page pointer is returned.
+
+If retry succeeds:
+- commit the page switch;
+- continue mapping the next page.
+
+If retry fails due to temporary queue admission/capacity exhaustion:
+- keep the pending record;
+- return MA_BUSY from map/read when more data is required;
+- do not wait or spin until the queue has capacity.
+
+Public unmap() result:
+- A valid unmap consumes the specified frame count and releases the mapping
+  lease exactly once.
+- If the page boundary is recorded but job admission fails, unmap() still
+  returns MA_SUCCESS because the caller's requested consumption was committed.
+- The pending refill is internal durable state.
+- A subsequent map() returns MA_BUSY until the request is admitted.
+- This avoids telling callers that unmap failed after it has already consumed
+  their frames, which could cause a duplicate unmap and double cursor advance.
+
+read_pcm_frames() result:
+- If the requested frame count ends exactly at the current page boundary,
+  read_pcm_frames() may return MA_SUCCESS with the full frame count even when
+  the refill request remains pending; no more data was required by that call.
+- If the same read request requires frames from the next page and the pending
+  request cannot be admitted, read_pcm_frames() returns MA_BUSY with
+  pFramesRead equal to the exact prefix already copied.
+- The caller must account for pFramesRead and must not replay those frames.
+- The next feeder read retries the pending refill before copying more frames.
+
+Error classification:
+- Queue-capacity/temporary slot-allocation failure is retryable and must not
+  transition lifecycleState to FAILED.
+- Preserve the exact internal post error for diagnostics/logging.
+- The API-facing retry status is MA_BUSY.
+- Errors proving the Resource Manager is invalid or unusable are not silently
+  retried forever; they transition the stream to FAILED under the worker/control
+  error-publication rules.
+- The precise error-code classification must be confirmed against the
+  supported Resource Manager lifecycle contract during implementation.
+
+8. PAGE GENERATION RULES
+------------------------
+pageGeneration[2] is a per-physical-page content epoch.
+
+Initialization:
+- Initialize both page generations to a known starting value (proposed 1).
+- LOAD_DATA_STREAM carries both expected initial generations.
+- Initial load publishes both pages only if lifecycleState is still INITIALIZING
+  and both generations still match.
+
+Accepted page refill:
+- The generation advances only after the page job is accepted by the queue.
+- The PAGE_DATA_STREAM job carries the new generation.
+- The old page becomes invalid as part of the same submission transaction.
+- Failed queue submission does not advance generation.
+
+Accepted seek:
+- Compute nextGeneration[0] and nextGeneration[1].
+- The SEEK_DATA_STREAM job carries both expected generations.
+- Only after successful job admission:
+    * commit both new generations;
+    * invalidate both pages;
+    * reset both pageFrameCounts;
+    * clear isDecoderAtEnd;
+    * reset currentPageIndex and relativeCursor;
+    * publish the target absoluteCursor;
+    * clear any unsubmitted pageTransitionPending record.
+- If seek job admission fails:
+    * rollback its ticket;
+    * change SEEK_PENDING back to READY;
+    * leave generations, pages, cursor, EOF, and pending transition unchanged.
+
+Close:
+- CLOSING invalidates both page generations under the submission transaction.
+- Clear any unsubmitted pending transition.
+- Already accepted jobs still retire, but their final page publication will
+  fail its lifecycle/generation check.
+- Resources remain allocated until all accepted jobs have retired.
+
+Generation wrap:
+- Use 32-bit generations for the first implementation.
+- Increment with defined unsigned wrap behavior.
+- The execution-order protocol guarantees an old same-stream job cannot remain
+  outstanding across an unbounded number of later refill/seek generations:
+  same-stream jobs retire in ticket order, seek admission is closed until its
+  job completes, and a physical page cannot be consumed again until its current
+  generation has been published valid.
+- Still add a deterministic near-wrap test. If a proof or test finds a live
+  job can alias after wrap, change to a wider/non-reused epoch scheme before
+  implementation acceptance.
+- Never use generation equality as a substitute for execution ticket ordering.
+
+9. WORKER PAGE-FILL AND PUBLICATION PROTOCOL
+--------------------------------------------
+A PAGE_DATA_STREAM worker follows this protocol.
+
+A. Execution order:
+- Wait until pJob->order equals executionPointer.
+- Do not hold the submission transaction while waiting.
+- Do not re-enqueue on order mismatch.
+- The conforming queue/worker contract from 028A/028B remains mandatory.
+
+B. Initial publication barrier and validity check:
+- Acquire and release the per-stream submission transaction.
+- Check:
+    lifecycleState is not CLOSING/CLEANED/FAILED;
+    pageGeneration[pageIndex] == expectedGeneration.
+- If stale or closing, skip decode and retire the accepted job exactly once.
+
+C. Decode:
+- Release the transaction.
+- Read from the decoder into the selected physical page buffer.
+- Decoder/VFS work occurs without the submission transaction.
+- Capture local outputs:
+    result
+    framesRead
+    isEOF
+- The fill helper must not publish pageFrameCount/isPageValid/isDecoderAtEnd
+  during this phase.
+- A seek job cannot access the decoder concurrently because it has a later
+  same-stream ticket and waits for this job to retire.
+
+D. Final publication:
+- Acquire the submission transaction again.
+- Recheck:
+    pageGeneration[pageIndex] == expectedGeneration;
+    lifecycleState is not CLOSING/CLEANED/FAILED;
+    the job still owns this accepted generation.
+- If the generation changed or close/failure superseded the job:
+    do not publish any page metadata;
+    leave the page invalid;
+    ignore an error from now-stale work;
+    release the transaction and retire the job.
+- If decode succeeded or ended normally:
+    store pageFrameCount first;
+    update isDecoderAtEnd if this generation discovered EOF;
+    set isPageValid = MA_TRUE last.
+- If a non-EOF decode error occurred:
+    leave the page invalid;
+    store the original error in result;
+    clear any pending transition;
+    transition lifecycleState to FAILED or the corresponding
+    FAILED_*_ACTIVE state without overwriting CLOSING/CLEANED;
+    release the transaction and retire the job.
+- Release the transaction.
+- Increment executionPointer exactly once on every terminal path.
+
+Critical race proof:
+- If a worker commits before seek acquires the transaction, seek subsequently
+  increments the generation and invalidates both pages. The old page cannot
+  remain visible after seek admission.
+- If seek acquires the transaction first, it increments the generation. The
+  worker's final generation comparison fails, so the old worker cannot set
+  isPageValid back to true after seek invalidation.
+- The same two-order proof applies to CLOSING/uninit.
+- This final commit lock is mandatory. A generation check performed only before
+  decoder work is insufficient because seek/close can supersede the job while
+  decoding is in progress.
+
+10. INITIAL LOAD PUBLICATION
+----------------------------
+Initial load uses the same generation and final-publication principle.
+
+At init submission:
+- lifecycleState becomes INITIALIZING.
+- Both initial page generations are assigned.
+- LOAD_DATA_STREAM carries both expected generations.
+- The load job owns decoder/page-buffer initialization and path memory.
+
+Load worker:
+1. Reaches its execution turn.
+2. Passes the submission publication barrier.
+3. Verifies INITIALIZING and both expected generations.
+4. Initializes decoder and obtains immutable output format/length metadata.
+5. Allocates the two-page buffer.
+6. Performs the initial decoder seek and checks its result.
+7. Fills both physical pages, collecting frame counts/EOF locally.
+8. Acquires the submission transaction.
+9. Rechecks INITIALIZING and both generations.
+10. On success:
+      publish pageFrameCount[0/1];
+      publish isDecoderAtEnd;
+      publish isPageValid[0/1] last;
+      store result = MA_SUCCESS;
+      publish lifecycleState = READY.
+11. On failure:
+      leave both pages invalid;
+      store the original result;
+      publish lifecycleState = FAILED.
+12. If CLOSING superseded initialization:
+      do not publish READY or FAILED over CLOSING;
+      release init notifications/fences and path ownership;
+      retire the accepted ticket. Uninit will clean allocated resources after
+      the accepted job drains.
+
+The immutable output format fields (format, channels, sample rate, channel map,
+and known total length) should be cached during initialization. Public
+get_data_format()/get_length() should not dereference the live decoder while
+page workers are using it. This also reduces the need for QUERY_ACTIVE on
+immutable queries.
+
+11. SEEK WORKER PUBLICATION
+---------------------------
+Seek submission is the only supported runtime repositioning operation.
+
+Submission:
+- Obtain the submission transaction.
+- CAS READY -> SEEK_PENDING. If a read/map/query lease is active, return
+  MA_BUSY without side effects.
+- Build SEEK_DATA_STREAM with target frame and expected next generations for
+  both pages.
+- Reserve a ticket and post.
+- On failure: roll back ticket, restore SEEK_PENDING -> READY, and preserve
+  cursor/pages/generations/EOF/pending transition exactly.
+- On success: commit both generation advances, invalidate both pages, clear
+  page counts, set cursor target/current page zero/relative cursor zero,
+  reset EOF, clear pending transition, and release the transaction.
+
+Worker:
+1. Wait for its execution turn without holding the submission transaction.
+2. Pass publication barrier.
+3. Verify state == SEEK_PENDING and both generations match.
+4. Perform decoder seek and check its result.
+5. Fill both pages, collecting results/counts/EOF without publishing.
+6. Acquire submission transaction.
+7. Recheck state and both generations.
+8. If superseded by CLOSING, do not publish; retire.
+9. If successful:
+      publish both counts;
+      publish EOF;
+      set both valid flags last;
+      store result = MA_SUCCESS;
+      publish lifecycleState = READY.
+10. If failed:
+      keep both pages invalid;
+      store original error;
+      publish lifecycleState = FAILED.
+11. Retire the accepted seek ticket exactly once.
+
+The old seekCounter is redundant once SEEK_PENDING is the authoritative
+admission state. Remove it in the refactor rather than maintaining two
+independent representations of "seek active". This is an intentional ABI
+change and all consumers embedding ma_resource_manager_data_stream must be
+rebuilt.
+
+12. UNINIT / CLOSING INTERACTION
+-------------------------------
+uninit obtains the submission transaction and attempts one atomic close
+transition.
+
+If state is READ_ACTIVE, MAP_ACTIVE, QUERY_ACTIVE, or any FAILED_*_ACTIVE:
+- release the transaction;
+- return MA_BUSY;
+- do not mutate result, page generations, pending state, tickets, or resources.
+
+If state is INITIALIZING, READY, SEEK_PENDING, or FAILED:
+- transition to CLOSING;
+- increment both page generations;
+- set both isPageValid flags false;
+- clear pending page transition;
+- prevent any further job submission;
+- release the transaction.
+
+Then:
+- drain all accepted tickets from executionPointer to executionCounter.
+- Do not add a FREE_DATA_STREAM ticket merely to wait for earlier jobs.
+- In runtime no-threading mode, the non-real-time caller pumps accepted jobs
+  until the completion predicate is satisfied.
+- In external-worker mode, the worker owner must keep conforming workers alive
+  until every accepted job has retired, then stop/join them before Resource
+  Manager teardown.
+- Workers that see CLOSING or a generation mismatch skip publication but
+  still retire.
+- Only after the accepted-job drain:
+    uninitialize decoder if initialized;
+    free pPageData;
+    uninitialize data-source base;
+    release any remaining stream-owned resources;
+    publish CLEANED.
+
+CLOSING wins:
+- No load/page/seek worker may publish READY after CLOSING.
+- No page generation can be made visible to a new reader after close.
+- The submission transaction is never held during drain/wait/pump.
+
+13. QUERY AND CURSOR SEMANTICS WITH PENDING TRANSITIONS
+-------------------------------------------------------
+get_cursor_in_pcm_frames():
+- Reads atomic absoluteCursor.
+- May be called during READ_ACTIVE/MAP_ACTIVE.
+- Reports frames already consumed by successful unmap/read accounting.
+- During an unsubmitted page transition it reports the advanced logical cursor.
+- During an accepted seek it reports the accepted target.
+- Returns unavailable after CLOSING/CLEANED according to the lifecycle policy.
+
+get_available_frames():
+- Acquires QUERY_ACTIVE, then the submission transaction for a coherent
+  snapshot of currentPageIndex, relativeCursor, pending state, page counts,
+  validity, and generations.
+- If pageTransitionPending is true, return MA_BUSY and zero frames.
+- If current page is invalid and no accepted refill has published it, return
+  MA_BUSY and zero frames unless EOF is known.
+- Before subtraction, require pageFrameCount[current] >= relativeCursor.
+  Otherwise report an invariant failure; never allow unsigned underflow.
+- If current page is valid, calculate its remaining frames.
+- Add the next page count only if the next page is valid and its publication
+  metadata is coherent.
+- This function is a snapshot at the transaction's commit point, not a promise
+  that the count remains unchanged after the function returns.
+
+get_data_format()/get_length():
+- Read immutable cached metadata created during successful load.
+- Do not access decoder internals from the public query path.
+- Check lifecycle/result before returning.
+- These cached queries do not need to block a page worker.
+
+14. MAP/UNMAP VALIDATION WITH GENERATIONS
+-----------------------------------------
+At successful public map:
+- lifecycleState is MAP_ACTIVE.
+- Store mappedPageIndex.
+- Store mappedRelativeCursor.
+- Store mappedFrameCount.
+- Store mappedPageGeneration = pageGeneration[mappedPageIndex].
+- Return the page pointer.
+
+At public unmap:
+- Require MAP_ACTIVE or FAILED_MAP_ACTIVE.
+- Require frameCount <= mappedFrameCount.
+- Require currentPageIndex == mappedPageIndex.
+- Require relativeCursor == mappedRelativeCursor.
+- Require pageGeneration[mappedPageIndex] == mappedPageGeneration.
+- Require the mapped page still has the expected valid data while the mapping
+  lease is active.
+- Only then account consumed frames exactly once.
+- On page boundary, create/submit the pending transition as described above.
+- Clear mapping metadata and release MAP_ACTIVE -> READY, or
+  FAILED_MAP_ACTIVE -> FAILED.
+
+A page generation must not change while the public mapping lease still owns
+that physical page. The current consumer releases the mapping by calling
+unmap; only after the pointer is relinquished can the page be scheduled for
+refill/reuse.
+
+15. DEADLOCK AND LOCK-ORDER RULES
+---------------------------------
+There is one per-stream submission transaction.
+
+It protects:
+- pending transition record;
+- ticket reservation/post/rollback;
+- pageGeneration changes;
+- page invalidation and logical page-switch commit;
+- worker final page publication;
+- seek/close submission state changes.
+
+It does NOT protect:
+- decoder/VFS processing;
+- waiting for executionPointer order;
+- notification waits;
+- uninit drain;
+- the audio callback;
+- arbitrary PCM copying from a mapped page.
+
+Reader/control interaction:
+- reader owns READ_ACTIVE/MAP_ACTIVE, then briefly takes submission transaction
+  to record/submit a boundary transition.
+- seek/uninit take submission transaction, then attempt one lifecycle CAS.
+- if a reader owns the state, seek/uninit immediately release the transaction
+  and return MA_BUSY. They never wait for reader release while holding it.
+- if seek/uninit wins READY -> SEEK_PENDING/CLOSING, a new reader CAS fails.
+- worker page publication briefly takes the same transaction after decoder
+  work; it never waits for its execution turn while holding it.
+
+No cycle is introduced:
+- a reader never waits for a worker while holding the submission transaction;
+- seek/uninit never waits for a reader while holding the transaction;
+- a worker never holds the transaction during decoder work or order waiting.
+
+All of this runs outside the audio callback under the 028E Stream Feeder
+architecture. The callback consumes only the Engine PCM ring.
+
+16. REQUIRED DETERMINISTIC TESTS
+--------------------------------
+Pending transition:
+- queue post fails at first page boundary;
+- absoluteCursor advances exactly once;
+- currentPageIndex/relativeCursor remain unchanged until acceptance;
+- pageTransitionPending remains true;
+- pageGeneration remains unchanged;
+- no execution ticket remains reserved;
+- next map retries without replaying frames;
+- retry success increments generation exactly once and commits the page switch;
+- repeated post failures do not change any pending payload field.
+
+Public map/unmap:
+- page boundary with successful refill submission;
+- page boundary with failed submission, unmap still succeeds and releases lease;
+- next map returns MA_BUSY while pending remains;
+- partial unmap does not create a page transition;
+- zero-frame unmap cancels mapping;
+- over-unmap leaves mapping lease intact and does not change cursor;
+- old generation pointer cannot be accepted after a page recycle.
+
+Worker versus seek:
+- worker checks generation then pauses before decode;
+- seek increments generation and publishes SEEK_PENDING;
+- old worker resumes, completes decode, fails final generation comparison, and
+  does not set isPageValid.
+- worker pauses after decode but before final commit;
+- seek acquires transaction first and invalidates pages;
+- old worker cannot publish afterward.
+- inverse order: worker commits first, then seek invalidates it; no old page is
+  readable after seek acceptance.
+
+Worker versus close:
+- page worker pauses during decode;
+- uninit publishes CLOSING and increments generations;
+- worker resumes and skips page publication;
+- ticket retires; uninit frees resources only after drain.
+- load worker paused during initial load; close supersedes it; load never
+  publishes READY after CLOSING.
+
+Worker error:
+- error on an old generation is ignored as stale.
+- error on current generation sets FAILED.
+- error racing with READ_ACTIVE produces FAILED_READ_ACTIVE; read releases to
+  FAILED and cannot reopen READY.
+- error racing with MAP_ACTIVE allows matching unmap to release the mapping
+  lease but rejects all future maps.
+- pending transition is cleared on terminal failure.
+
+Two-page pipeline:
+- page 0 refill accepted while page 1 is read.
+- page 1 refill accepted while earlier page 0 job is queued/in flight.
+- both jobs retire in ticket order.
+- each job publishes only its own expected generation.
+- current page is never exposed before its valid flag is published.
+- no two unsubmitted pending transitions can exist.
+
+EOF and looping:
+- partial final page publishes only its valid prefix.
+- zero-frame EOF page returns MA_AT_END.
+- exact-full final page discovers EOF on the subsequent fill as appropriate.
+- stale EOF from a superseded generation cannot set isDecoderAtEnd.
+- seek clears EOF only after successful queue admission.
+
+Generation wrap:
+- initialize pageGeneration near UINT32_MAX.
+- perform refill/seek/close transitions through wrap.
+- ensure no live accepted job can alias a reused generation.
+- verify executionPointer ordering bounds stale job lifetime.
+
+Ticket order/publication:
+- worker dequeues before producer commits metadata; publication barrier blocks
+  body until transaction release.
+- post failure rolls back only the latest ticket.
+- every accepted stale/success/error job increments executionPointer once.
+- queue FIFO and external worker immediate-processing contract are maintained.
+
+17. DESIGN DECISIONS AND ABI IMPACT
+-----------------------------------
+Selected decisions:
+- pageTransitionPending is a single durable unsubmitted transition record.
+- It is protected by the submission transaction.
+- It blocks additional page mapping until accepted.
+- The physical/logical page switch occurs only after successful queue admission.
+- Page generation advances only after job acceptance.
+- Every accepted page/seek/load job carries the generation(s) it is allowed to
+  publish.
+- Worker generation validation occurs both before decoder work and at final
+  publication.
+- Final page publication and generation invalidation are serialized by the
+  submission transaction.
+- Failed queue admission leaves pending state intact and consumes no ticket.
+- Public unmap reports successful consumption even if a refill remains pending;
+  a subsequent map/read reports MA_BUSY if retry still fails.
+- seek may supersede an unsubmitted pending transition after successful seek
+  job admission.
+- uninit cancels unsubmitted pending state and invalidates all page generations.
+- Remove the obsolete seekCounter when lifecycleState becomes authoritative.
+- Keep Stream Feeder and PCM ring isolation from the audio callback.
+
+ABI/source changes expected:
+- ma_resource_manager_data_stream gains lifecycleState (from 028C/028F),
+  pageGeneration[2], pending transition fields, mapping metadata, and cached
+  immutable format metadata if adopted.
+- ma_job PAGE_DATA_STREAM payload gains expectedGeneration.
+- ma_job SEEK_DATA_STREAM payload gains expectedPageGeneration[2].
+- ma_job LOAD_DATA_STREAM payload gains expectedPageGeneration[2].
+- The Resource Manager stream struct and job payload are concrete public
+  structures; all binaries/consumers must be rebuilt together.
+- Do not promise binary compatibility with the upstream v0.11.26 struct layout.
+- Keep source API signatures unchanged in this patch unless a separate
+  token-based map_ex/unmap_ex API is deliberately approved.
+
+FINAL DESIGN CONTRACT
+---------------------
+The accepted page-transition transaction is:
+
+  CONSUME FRAMES
+      -> advance absolute cursor exactly once
+      -> record one pending transition
+      -> try job admission under submission transaction
+          -> failure: retain pending; no page switch; no generation bump; no ticket
+          -> success: reserve/accept ticket; bump page generation; invalidate
+             consumed page; commit next page/cursor; clear pending
+      -> worker passes publication barrier
+      -> worker checks expected generation
+      -> worker decodes without transaction
+      -> worker reacquires transaction
+      -> worker rechecks generation/lifecycle
+          -> current: publish count/EOF, then valid flag
+          -> stale/closing: publish nothing
+      -> retire accepted ticket exactly once
+
+Seek/close use the same transaction to invalidate generations, so the final
+worker publication check prevents stale jobs from reviving old pages.
+
+This completes the design linkage between Reader Gate, Mapping Lease,
+pageTransitionPending, pageGeneration, submission ordering, seek, and uninit.
+
+No implementation source or tests were changed in this section.
+
+======================================================================
+END OF CORE-DESIGN-028G
+======================================================================
