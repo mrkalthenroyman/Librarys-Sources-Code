@@ -23647,3 +23647,307 @@ Its final test and atomic probe results must be added after completion.
 ======================================================================
 END OF CORE-AUDIT-028L
 ======================================================================
+
+
+======================================================================
+CORE-TEST-028M — LINUX BASELINE AND PRIORITY PLATFORM MATRIX
+======================================================================
+
+Date: 2026-12-31
+Branch: reconcile/fixed-v17-s1-s45
+Related design/audit:
+  CORE-DESIGN-028J
+  CORE-TEST-028K
+  CORE-AUDIT-028L
+
+Scope:
+  Record completed CI 205 evidence, record exact Linux x86_64 atomic
+  capability values, and add native Windows UCRT64 plus Android ARM64
+  validation jobs.
+
+Production source status: UNCHANGED.
+Upstream header status: UNCHANGED.
+Patch 0028 status: NOT IMPLEMENTED.
+
+1. CI 205 — COMPLETED SUCCESSFULLY
+----------------------------------
+
+Run:
+  https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52971113219
+
+Run ID:
+  52971113219
+
+Head commit:
+  734179612c326f174bd1e162295638785b89a7dc
+
+Runner:
+  Ubuntu 24.04.5, x86_64
+
+Final status:
+  completed / success
+
+The immutable upstream checksum verification succeeded. The patch-stack
+application and full-header regression step succeeded. The final generated
+header SHA256 printed by the job was:
+
+  5ee34a1e58604cda27466cc3df802505b737978d59908c6aa50afb9eb0e83d7f
+
+2. STREAM LIFECYCLE MODEL RESULTS
+---------------------------------
+
+The updated deterministic lifecycle model completed:
+
+  228 checks across 16 deterministic scenarios — PASS
+
+This includes:
+- 32-bit page-generation wrap and stale-worker rejection;
+- 32-bit execution-ticket wrap and FIFO ordering;
+- queue admission rollback;
+- mapping leases, seek invalidation, close/drain and read failures.
+
+The updated real-pthread lifecycle model completed:
+
+  3,212 checks across 9 real-thread scenarios — PASS
+
+It includes:
+- refill versus seek with a stale EOF worker;
+- uninit versus an accepted paused seek;
+- uninit draining an accepted queued job;
+- reader exclusion of seek/uninit;
+- 32-bit ticket wrap with two workers;
+- 500-job single-worker stress;
+- 1,000-job two-worker stress.
+
+The ThreadSanitizer build and run completed successfully and reported:
+
+  3,212 checks across 9 real-thread scenarios — PASS
+
+These results apply to the current 32-bit reconciled test sources. They are
+not proof that production Patch 0028 has been implemented. The test models
+validate the intended protocol, not the unmodified upstream Data Stream.
+
+3. LINUX X86_64 ATOMIC CAPABILITY — MEASURED
+-------------------------------------------
+
+The atomic_capabilities program was compiled and executed on the Linux
+x86_64 CI runner.
+
+Runtime output:
+
+  atomic_backend=modern-gcc-clang-__atomic-builtins
+  architecture=x86_64
+  pointer_bits=64
+  atomic32_size=4
+  atomic32_alignment_remainder=0
+  atomic32_is_lock_free=1
+  atomic64_size=8
+  atomic64_alignment_remainder=0
+  atomic64_is_lock_free=1
+  atomic32_compile_time_lock_free_macro=0_or_runtime
+  atomic64_compile_time_lock_free_macro=0_or_runtime
+  atomic_operation_checks=PASS
+
+Meaning:
+- the tested 32-bit atomic object was correctly aligned and lock-free;
+- the tested 64-bit atomic object was correctly aligned and lock-free;
+- the 32-bit and 64-bit operation correctness sequences passed;
+- the output is specific to the actual object addresses and Linux x86_64
+  toolchain used in this run.
+
+The log does not record an exact native Linux GCC version string; do not
+invent one. The runner OS/version and backend are recorded above.
+
+This does not certify hard-real-time behavior. In particular, the
+Resource Manager stream path can still post jobs and touch a locked FIFO
+queue from a data-source read. The Stream Feeder / PCM Ring boundary remains
+mandatory.
+
+4. WINDOWS MINToGW CROSS-COMPILE — COMPLETED, NOT A RUNTIME RESULT
+-----------------------------------------------------------------
+
+The Linux CI job installed the x86_64 MinGW-w64 GCC package version
+13.2.0-6ubuntu1+26.1 and successfully compiled:
+- generated miniaudio.c;
+- src/ma_ext.c;
+- tests/atomic_capabilities.c.
+
+The relevant compile-only command for the atomic probe used:
+
+  x86_64-w64-mingw32-gcc -std=gnu99 -Wall -Wextra
+    -I. -c ../tests/atomic_capabilities.c -o /dev/null
+
+This is not a Windows runtime measurement. It does not report Windows
+atomic32/atomic64 lock-free values. It is retained only as a successful
+Windows-target compile check.
+
+5. PRIORITY WINDOWS UCRT64 NATIVE RUNTIME JOB ADDED
+---------------------------------------------------
+
+The workflow now contains:
+  windows-ucrt64-atomic-probe
+
+Runner:
+  windows-latest
+
+Environment:
+  MSYS2 UCRT64
+
+Action:
+  msys2/setup-msys2@v2
+
+Installed compiler:
+  mingw-w64-ucrt-x86_64-gcc
+
+The job:
+1. verifies the immutable upstream checksum;
+2. rebuilds the patched generated header from the patch stack;
+3. prints the native GCC version and Windows/MSYS2 environment;
+4. builds atomic_capabilities.c as a Windows executable;
+5. runs the executable natively on Windows;
+6. records the actual 32-bit and 64-bit lock-free results.
+
+This is the first Windows-native runtime capability check in this matrix.
+It is separate from the previous Ubuntu-hosted MinGW compile-only step.
+The CI runner's installed GCC version may differ from the user's local
+MSYS2 UCRT64 GCC 16.2.0-7; a local run on the production development
+environment is still required.
+
+6. PRIORITY ANDROID ARM64 CROSS-COMPILE JOB ADDED
+-------------------------------------------------
+
+The workflow now contains:
+  android-arm64-atomic-compile
+
+Pinned NDK:
+  r27c / 27.2.12479018
+
+Target:
+  aarch64-linux-android24
+  ABI: arm64-v8a
+
+The job:
+1. installs the exact NDK version using sdkmanager;
+2. rebuilds the patched generated header;
+3. compiles tests/atomic_capabilities.c with the NDK LLVM Clang toolchain;
+4. checks that the produced executable is an AArch64 ELF file.
+
+This job is compile-only. It intentionally does not execute the Android
+binary on the Ubuntu x86_64 runner.
+
+Runtime measurement requires one of:
+- an actual ARM64 Android device; or
+- an Android ARM64 emulator image that can execute arm64-v8a native code.
+
+An x86_64-only Android AVD is not an ARM64 runtime test. Do not report
+atomic64 lock-free behavior for Android merely because this cross-compile
+succeeds.
+
+NDK compile form:
+
+  clang --target=aarch64-linux-android24
+    -std=gnu99 -O2 -Wall -Wextra -Wpedantic
+    -Ibuild -Iext
+    tests/atomic_capabilities.c
+    -o build/atomic_capabilities_android_arm64
+    -lm -ldl -pthread
+
+The Android NDK documentation supports selecting the target through the
+Clang --target option; NDK r27c is pinned here to keep the result
+reproducible for this platform checkpoint.
+
+7. CURRENT WORKFLOW AND PENDING RESULTS
+---------------------------------------
+
+Workflow update commit:
+  a1b36688f07855f6a25442639f9b81bb764b4759
+
+Workflow file blob SHA:
+  3b79d0c036e138e853f71a0ad12b1775ea29ce49
+
+New workflow run:
+  https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52977544548
+
+Run number:
+  206
+
+At the time of this record, run 206 had started and was still in progress.
+Do not claim either new platform job passed until its job result is fetched.
+
+Required run 206 outputs:
+- Windows UCRT64 GCC version;
+- Windows native architecture and pointer width;
+- Windows atomic32/atomic64 alignment and lock-free values;
+- Windows atomic operation correctness result;
+- Android NDK exact revision;
+- Android arm64-v8a compile and ELF machine result.
+
+8. PLATFORM MATRIX TRACKER
+--------------------------
+
+A. Linux x86_64 / GCC
+   Status: RUNTIME PASS
+   32-bit lock-free: 1
+   64-bit lock-free: 1
+   Evidence: CI 205.
+
+B. Windows x86_64 / MinGW from Ubuntu
+   Status: COMPILE-ONLY PASS
+   Runtime lock-free results: NOT MEASURED
+   Evidence: CI 205, package 13.2.0-6ubuntu1+26.1.
+
+C. Windows x86_64 / MSYS2 UCRT64
+   Status: NATIVE RUNTIME JOB ADDED; CI 206 PENDING
+   Additional required: local UCRT64 runtime using the user's exact GCC
+   16.2.0-7 toolchain.
+
+D. Android arm64-v8a / NDK r27c
+   Status: CROSS-COMPILE JOB ADDED; CI 206 PENDING
+   Runtime lock-free results: NOT MEASURED
+   Additional required: physical ARM64 device or ARM64 emulator.
+
+E. Android armeabi-v7a
+   Status: NOT STARTED
+   Requires separate 32-bit target compile and ARM32 runtime where possible.
+
+F. Linux ARM64
+   Status: NOT STARTED
+   Requires native ARM64 runtime; do not reuse Android ARM64 output.
+
+G. Windows MSVC x64
+   Status: NOT STARTED
+   Requires a separate build using the MSVC atomic backend.
+
+H. macOS x86_64 and arm64
+   Status: NOT STARTED
+   Requires native Clang runtime on each architecture.
+
+I. iOS/iPadOS arm64
+   Status: NOT STARTED
+   Compile-only first; runtime requires a test app/device.
+
+J. HarmonyOS and Windows ARM
+   Status: NOT STARTED
+   Requires the actual production toolchain and target runtime.
+
+9. SCOPE / CHANGE RECORD
+------------------------
+
+Changed:
+- .github/workflows/ma-fork-size-max.yml
+  Added native Windows UCRT64 runtime and Android ARM64 cross-compile jobs.
+
+Not changed:
+- miniaudoi-fork_fixes/miniaudio.h
+- ma-fork/upstream/miniaudio.h
+- numbered production patches
+- test model logic
+- atomic_capabilities.c
+
+CI 205 proves the Linux x86_64 test/model/probe results. CI 206 is the
+first validation of the new cross-platform jobs. No platform result is
+inferred until its own compiler/runtime evidence is recorded.
+
+======================================================================
+END OF CORE-TEST-028M
+======================================================================
