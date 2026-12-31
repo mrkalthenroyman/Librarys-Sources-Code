@@ -96,13 +96,6 @@ static struct timespec deadline_after_seconds(time_t seconds)
     return ts;
 }
 
-static int cond_wait_until(pthread_cond_t* cv, pthread_mutex_t* mutex,
-                           const struct timespec* deadline)
-{
-    int result = pthread_cond_timedwait(cv, mutex, deadline);
-    return result == 0 || result == ETIMEDOUT;
-}
-
 static Job* find_job_locked(Stream* s, uint64_t ticket)
 {
     size_t i;
@@ -282,10 +275,14 @@ static void wait_ticket_paused(Stream* s, uint64_t ticket)
     (void)pthread_mutex_lock(&s->mutex);
     for (;;) {
         Job* job = find_job_locked(s, ticket);
-        CHECK(job != NULL);
+        int waited;
+        if (job == NULL) abort();
         if (job->paused) break;
-        CHECK(cond_wait_until(&s->changed, &s->mutex, &deadline));
-        CHECK(deadline.tv_sec > time(NULL) || job->paused);
+        waited = pthread_cond_timedwait(&s->changed, &s->mutex, &deadline);
+        if (waited != 0) {
+            (void)fprintf(stderr, "timed out waiting for ticket pause\n");
+            abort();
+        }
     }
     (void)pthread_mutex_unlock(&s->mutex);
 }
@@ -403,8 +400,11 @@ static void wait_execution(Stream* s, uint64_t target)
     struct timespec deadline = deadline_after_seconds(WAIT_SECONDS);
     (void)pthread_mutex_lock(&s->mutex);
     while (s->execution_pointer < target) {
-        CHECK(cond_wait_until(&s->changed, &s->mutex, &deadline));
-        CHECK(deadline.tv_sec > time(NULL) || s->execution_pointer >= target);
+        int waited = pthread_cond_timedwait(&s->changed, &s->mutex, &deadline);
+        if (waited != 0) {
+            (void)fprintf(stderr, "timed out waiting for ticket retirement\n");
+            abort();
+        }
     }
     (void)pthread_mutex_unlock(&s->mutex);
 }
@@ -482,6 +482,39 @@ static void test_uninit_vs_paused_seek(void)
     CHECK(!s.pages[0].valid && !s.pages[1].valid);
     CHECK(find_job_locked(&s, 0U)->published_result == 0);
     CHECK(s.cleanup_count == 1U);
+    (void)pthread_mutex_unlock(&s.mutex);
+    assert_ticket_invariants(&s);
+    ++g_scenarios;
+    stream_stop(&s);
+}
+
+static void test_uninit_with_accepted_job_queued(void)
+{
+    Stream s;
+    uint64_t refill_ticket;
+    uint64_t seek_ticket = UINT64_MAX;
+    stream_init(&s, 2U, 32U);
+    pause_ticket(&s, 0U);
+    refill_ticket = submit_refill(&s, 0U, 32U, 0);
+    wait_ticket_paused(&s, refill_ticket);
+    CHECK(submit_seek(&s, 222U, &seek_ticket) == RES_OK);
+    CHECK(seek_ticket == 1U);
+    CHECK(submit_close(&s) == RES_OK);
+
+    (void)pthread_mutex_lock(&s.mutex);
+    CHECK(s.state == ST_CLOSING);
+    CHECK(!find_job_locked(&s, seek_ticket)->started);
+    (void)pthread_mutex_unlock(&s.mutex);
+
+    resume_ticket(&s, refill_ticket);
+    wait_execution(&s, 2U);
+    (void)pthread_mutex_lock(&s.mutex);
+    CHECK(s.state == ST_CLEANED);
+    CHECK(s.execution_pointer == 2U && s.retired_count == 2U);
+    CHECK(find_job_locked(&s, 0U)->published_result == 0);
+    CHECK(find_job_locked(&s, 1U)->published_result == 0);
+    CHECK(s.cleanup_count == 1U && s.stale_publications == 2U);
+    CHECK(!s.pages[0].valid && !s.pages[1].valid);
     (void)pthread_mutex_unlock(&s.mutex);
     assert_ticket_invariants(&s);
     ++g_scenarios;
@@ -630,9 +663,9 @@ static void test_worker_counts_and_ticket_stress(uint32_t workers, uint32_t iter
     uint32_t i;
     stream_init(&s, workers, 32U);
     for (i = 0; i < iterations; ++i) {
-        uint64_t ticket = submit_refill(&s, i % PAGE_COUNT, 32U, 0);
-        wait_execution(&s, ticket + 1U);
+        (void)submit_refill(&s, i % PAGE_COUNT, 32U, 0);
     }
+    wait_execution(&s, iterations);
     (void)pthread_mutex_lock(&s.mutex);
     CHECK(s.next_ticket == iterations);
     CHECK(s.execution_pointer == iterations);
@@ -651,6 +684,8 @@ int main(void)
     (void)printf("PASS: refill worker vs seek (two workers, stale EOF rejected)\n");
     test_uninit_vs_paused_seek();
     (void)printf("PASS: uninit vs accepted paused seek worker\n");
+    test_uninit_with_accepted_job_queued();
+    (void)printf("PASS: uninit drains a previously accepted queued job\n");
     test_worker_commit_then_seek_invalidates();
     (void)printf("PASS: worker publication before seek, then invalidation\n");
     test_reader_gate_blocks_seek_and_close();
