@@ -565,6 +565,52 @@ static int test_stale_worker_after_seek_and_exact_retirement(void)
     return 1;
 }
 
+static int test_worker_commit_before_seek_is_invalidated_by_seek(void)
+{
+    Stream s;
+    uint32_t available = 0U;
+    Job* refill;
+    Job* seek;
+    uint64_t old_generation;
+    init_stream(&s, 4U);
+
+    CHECK(map_page(&s, &available) == R_OK);
+    CHECK(unmap_page(&s, 4U) == R_OK);
+    refill = find_job(&s, 0U);
+    CHECK(refill != NULL && worker_start(&s, refill) == R_OK);
+    CHECK(finish_refill(&s, refill, 1, 4U) == R_OK);
+    CHECK(s.page[0].valid);
+    old_generation = s.page[0].generation;
+
+    CHECK(seek_submit(&s, 55U) == R_OK);
+    CHECK(s.page[0].generation > old_generation && !s.page[0].valid);
+    CHECK(!s.page[1].valid && s.state == S_SEEK);
+    seek = find_job(&s, 1U);
+    CHECK(seek != NULL && worker_start(&s, seek) == R_OK);
+    CHECK(finish_seek(&s, seek, 1) == R_OK);
+    CHECK(s.state == S_READY && s.page[0].valid && s.page[1].valid);
+    CHECK(s.absolute_cursor == 55U && s.execution_pointer == 2U);
+    return 1;
+}
+
+static int test_close_supersedes_accepted_seek_without_resurrection(void)
+{
+    Stream s;
+    Job* seek;
+    init_stream(&s, 4U);
+
+    CHECK(seek_submit(&s, 700U) == R_OK);
+    seek = find_job(&s, 0U);
+    CHECK(seek != NULL && s.state == S_SEEK);
+    CHECK(uninit_stream(&s) == R_OK && s.state == S_CLOSING);
+    CHECK(!s.page[0].valid && !s.page[1].valid);
+    CHECK(worker_start(&s, seek) == R_OK);
+    CHECK(finish_seek(&s, seek, 1) == R_OK);
+    CHECK(s.state == S_CLEANED && !s.page[0].valid && !s.page[1].valid);
+    CHECK(s.execution_pointer == 1U && s.next_ticket == 1U);
+    return 1;
+}
+
 static int test_publication_barrier_and_fifo_ticket_order(void)
 {
     Stream s;
@@ -787,6 +833,8 @@ int main(void)
         {"durable transition and retry", test_post_failure_is_durable_and_retry_does_not_reconsume},
         {"seek admission and pending supersession", test_seek_failure_preserves_pending_then_acceptance_supersedes},
         {"stale worker and exact ticket retirement", test_stale_worker_after_seek_and_exact_retirement},
+        {"worker commit before seek is invalidated", test_worker_commit_before_seek_is_invalidated_by_seek},
+        {"close supersedes accepted seek", test_close_supersedes_accepted_seek_without_resurrection},
         {"publication barrier and FIFO", test_publication_barrier_and_fifo_ticket_order},
         {"two-page refill pipeline", test_two_page_pipeline_accepts_second_refill_while_page_zero_fills},
         {"stale/current worker errors", test_stale_error_ignored_but_current_error_fails_stream},
