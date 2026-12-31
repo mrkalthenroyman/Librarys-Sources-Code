@@ -18,6 +18,7 @@ New functionality lives in `ext/` and only uses miniaudio's public API, so it su
     make resource-manager-stream-lifecycle-model # deterministic abstract stream lifecycle/interleaving model
     make resource-manager-stream-lifecycle-threads # pthread-controlled lifecycle interleavings and stress
     make resource-manager-stream-lifecycle-tsan # ThreadSanitizer for the pthread lifecycle model
+    make atomic-capabilities # report 32/64-bit atomic alignment and runtime lock-free status
     make rt-audit                  # Linux/glibc only
     tools/update-upstream.sh <tag> # per patch: APPLIES / ALREADY UPSTREAM (delete it) / CONFLICT (rebase by hand)
 
