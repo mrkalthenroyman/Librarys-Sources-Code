@@ -24,7 +24,7 @@ typedef enum {
 typedef enum { J_REFILL, J_SEEK } JobType;
 
 typedef struct {
-    uint64_t generation;
+    uint32_t generation;
     uint32_t frames;
     int valid;
 } Page;
@@ -32,7 +32,7 @@ typedef struct {
 typedef struct {
     int active;
     uint32_t page;
-    uint64_t generation;
+    uint32_t generation;
     uint64_t cursor;
     uint32_t maximum;
 } Lease;
@@ -47,11 +47,11 @@ typedef struct {
 
 typedef struct {
     int used;
-    uint64_t ticket;
+    uint32_t ticket;
     JobType type;
     uint32_t page;
-    uint64_t expected_generation;
-    uint64_t expected_generation_pair[PAGE_COUNT];
+    uint32_t expected_generation;
+    uint32_t expected_generation_pair[PAGE_COUNT];
     int published;
     int started;
     int retired;
@@ -66,8 +66,8 @@ typedef struct {
     uint64_t absolute_cursor;
     Lease lease;
     Pending pending;
-    uint64_t next_ticket;
-    uint64_t execution_pointer;
+    uint32_t next_ticket;
+    uint32_t execution_pointer;
     uint64_t retired_count;
     uint32_t fail_posts;
     Job jobs[JOB_CAPACITY];
@@ -86,7 +86,7 @@ static uint32_t failures;
     } \
 } while (0)
 
-static Job* find_job(Stream* s, uint64_t ticket)
+static Job* find_job(Stream* s, uint32_t ticket)
 {
     uint32_t i;
     for (i = 0; i < s->job_count; ++i) {
@@ -113,14 +113,13 @@ static void init_stream(Stream* s, uint32_t page_capacity)
  * Successful jobs remain unpublished until the caller commits stream metadata.
  */
 static Result admit(Stream* s, JobType type, uint32_t page,
-                    uint64_t expected, uint64_t gen0, uint64_t gen1, Job** out)
+                    uint32_t expected, uint32_t gen0, uint32_t gen1, Job** out)
 {
     Job* j;
-    uint64_t ticket;
+    uint32_t ticket;
 
     if (out == NULL) return R_INVALID;
     *out = NULL;
-    if (s->next_ticket == UINT64_MAX) return R_OVERFLOW;
     if (s->job_count >= JOB_CAPACITY) return R_BUSY;
 
     ticket = s->next_ticket;
@@ -166,7 +165,6 @@ static Result retire(Stream* s, Job* j)
 {
     if (j == NULL || !j->used || !j->started || j->retired) return R_INVALID;
     if (j->ticket != s->execution_pointer) return R_INVALID;
-    if (s->execution_pointer == UINT64_MAX) return R_OVERFLOW;
     j->retired = 1;
     s->execution_pointer += 1U;
     s->retired_count += 1U;
@@ -198,7 +196,7 @@ static Result retry_transition(Stream* s)
 {
     uint32_t old_page;
     uint32_t next_page;
-    uint64_t new_generation;
+    uint32_t new_generation;
     Job* j;
     Result r;
 
@@ -210,7 +208,6 @@ static Result retry_transition(Stream* s)
         return R_INVALID;
     if (s->absolute_cursor != s->pending.absolute_after_consume)
         return R_INVALID;
-    if (s->page[old_page].generation == UINT64_MAX) return R_OVERFLOW;
 
     new_generation = s->page[old_page].generation + 1U;
     r = admit(s, J_REFILL, old_page, new_generation, 0U, 0U, &j);
@@ -320,16 +317,14 @@ static Result unmap_page(Stream* s, uint32_t consumed)
 
 static Result seek_submit(Stream* s, uint64_t target)
 {
-    uint64_t gen0;
-    uint64_t gen1;
+    uint32_t gen0;
+    uint32_t gen1;
     Job* j;
     Result r;
 
     if (s->state == S_FAILED) return R_FAILED;
     if (s->state == S_CLOSING || s->state == S_CLEANED) return R_CLOSED;
     if (s->state != S_READY) return R_BUSY;
-    if (s->page[0].generation == UINT64_MAX ||
-        s->page[1].generation == UINT64_MAX) return R_OVERFLOW;
 
     gen0 = s->page[0].generation + 1U;
     gen1 = s->page[1].generation + 1U;
@@ -444,8 +439,8 @@ static Result uninit_stream(Stream* s)
 
     s->state = S_CLOSING;
     s->pending.active = 0;
-    if (s->page[0].generation < UINT64_MAX) s->page[0].generation += 1U;
-    if (s->page[1].generation < UINT64_MAX) s->page[1].generation += 1U;
+    s->page[0].generation += 1U;
+    s->page[1].generation += 1U;
     cleanup_if_drained(s);
     return R_OK;
 }
@@ -476,7 +471,7 @@ static int test_post_failure_is_durable_and_retry_does_not_reconsume(void)
 {
     Stream s;
     uint32_t available = 0U;
-    uint64_t generation;
+    uint32_t generation;
     uint64_t absolute;
     init_stream(&s, 4U);
     s.fail_posts = 2U;
@@ -507,8 +502,8 @@ static int test_seek_failure_preserves_pending_then_acceptance_supersedes(void)
 {
     Stream s;
     uint32_t available = 0U;
-    uint64_t g0;
-    uint64_t g1;
+    uint32_t g0;
+    uint32_t g1;
     uint64_t absolute;
     init_stream(&s, 4U);
     s.fail_posts = 1U;
@@ -571,7 +566,7 @@ static int test_worker_commit_before_seek_is_invalidated_by_seek(void)
     uint32_t available = 0U;
     Job* refill;
     Job* seek;
-    uint64_t old_generation;
+    uint32_t old_generation;
     init_stream(&s, 4U);
 
     CHECK(map_page(&s, &available) == R_OK);
@@ -765,24 +760,70 @@ static int test_uninit_rejects_active_reader_and_cancels_unsubmitted_work(void)
     return 1;
 }
 
-static int test_generation_and_ticket_overflow_are_rejected(void)
+static int test_32bit_generation_wrap_rejects_stale_worker(void)
 {
     Stream s;
     uint32_t available = 0U;
-    Job* job = NULL;
+    Job* refill;
+    Job* seek;
     init_stream(&s, 4U);
-    s.page[0].generation = UINT64_MAX;
 
+    /* Refill advances generation to UINT32_MAX. Seek then wraps it to zero
+     * while the old refill is still accepted but not yet retired.
+     */
+    s.page[0].generation = UINT32_MAX - 1U;
     CHECK(map_page(&s, &available) == R_OK);
-    CHECK(unmap_page(&s, 4U) == R_OK && s.pending.active);
-    CHECK(map_page(&s, &available) == R_OVERFLOW);
-    CHECK(s.page[0].generation == UINT64_MAX && s.next_ticket == 0U);
+    CHECK(unmap_page(&s, 4U) == R_OK);
+    refill = find_job(&s, 0U);
+    CHECK(refill != NULL);
+    CHECK(refill->expected_generation == UINT32_MAX);
+    CHECK(worker_start(&s, refill) == R_OK);
 
+    CHECK(seek_submit(&s, 777U) == R_OK);
+    seek = find_job(&s, 1U);
+    CHECK(seek != NULL);
+    CHECK(s.page[0].generation == 0U);
+    CHECK(seek->expected_generation_pair[0] == 0U);
+    CHECK(worker_start(&s, seek) == R_BUSY);
+
+    CHECK(finish_refill(&s, refill, 1, 4U) == R_OK);
+    CHECK(refill->retired && !s.page[0].valid);
+    CHECK(s.page[0].generation == 0U);
+    CHECK(worker_start(&s, seek) == R_OK);
+    CHECK(finish_seek(&s, seek, 1) == R_OK);
+    CHECK(s.state == S_READY && s.page[0].valid && s.page[1].valid);
+    CHECK(s.execution_pointer == 2U && s.next_ticket == 2U);
+    return 1;
+}
+
+static int test_32bit_ticket_wrap_preserves_fifo(void)
+{
+    Stream s;
+    Job* last;
+    Job* wrapped;
     init_stream(&s, 4U);
-    s.next_ticket = UINT64_MAX;
-    s.execution_pointer = UINT64_MAX;
-    CHECK(admit(&s, J_REFILL, 0U, 2U, 0U, 0U, &job) == R_OVERFLOW);
-    CHECK(job == NULL && s.next_ticket == UINT64_MAX && s.job_count == 0U);
+    s.next_ticket = UINT32_MAX;
+    s.execution_pointer = UINT32_MAX;
+
+    CHECK(admit(&s, J_REFILL, 0U, 2U, 0U, 0U, &last) == R_OK);
+    CHECK(last != NULL && last->ticket == UINT32_MAX);
+    CHECK(publish(last) == R_OK);
+    CHECK(worker_start(&s, last) == R_OK);
+
+    CHECK(admit(&s, J_REFILL, 1U, 2U, 0U, 0U, &wrapped) == R_OK);
+    CHECK(wrapped != NULL && wrapped->ticket == 0U);
+    CHECK(s.next_ticket == 1U);
+    CHECK(publish(wrapped) == R_OK);
+    CHECK(worker_start(&s, wrapped) == R_BUSY);
+
+    CHECK(retire(&s, last) == R_OK);
+    CHECK(s.execution_pointer == 0U);
+    CHECK(worker_start(&s, wrapped) == R_OK);
+    CHECK(retire(&s, wrapped) == R_OK);
+    CHECK(s.execution_pointer == 1U);
+    CHECK(s.retired_count == 2U);
+    CHECK(retire(&s, wrapped) == R_INVALID);
+    CHECK(s.execution_pointer == 1U);
     return 1;
 }
 
@@ -841,7 +882,8 @@ int main(void)
         {"failure with active mapping lease", test_failure_does_not_discard_active_mapping_lease},
         {"close and drain", test_close_invalidates_queued_and_inflight_jobs_then_drains},
         {"reader exclusion and close cancellation", test_uninit_rejects_active_reader_and_cancels_unsubmitted_work},
-        {"generation/ticket overflow", test_generation_and_ticket_overflow_are_rejected},
+        {"32-bit generation wrap rejects stale worker", test_32bit_generation_wrap_rejects_stale_worker},
+        {"32-bit ticket wrap preserves FIFO", test_32bit_ticket_wrap_preserves_fifo},
         {"queue capacity rollback", test_queue_capacity_failure_leaves_no_ticket_gap},
         {"failure during read", test_worker_failure_during_read_does_not_reopen_stream}
     };
