@@ -23936,12 +23936,14 @@ B. Windows x86_64 / MinGW from Ubuntu
    Evidence: CI 205, package 13.2.0-6ubuntu1+26.1.
 
 C. Windows x86_64 / MSYS2 UCRT64
-   Status: CI 206 LINK FAILED; CI 207 RETRY PENDING
-   Environment reached native UCRT64 GCC 16.2.0 (Rev9), x86_64.
-   Failure: linker could not find -latomic; no runtime probe output exists.
-   Corrective change: install mingw-w64-ucrt-x86_64-libatomic.
-   Additional required: local UCRT64 runtime using the user's exact GCC
-   16.2.0-7 toolchain.
+   Status: NATIVE RUNTIME PASS (CI 207)
+   Environment: Windows 10.0.26100 x86_64, MSYS2 UCRT64.
+   Compiler: gcc.exe (Rev9, Built by MSYS2 project) 16.2.0.
+   Backend: modern GCC/Clang __atomic builtins.
+   atomic32_is_lock_free=1; atomic64_is_lock_free=1.
+   Both objects were correctly aligned; operation checks PASS.
+   Local verification remains required for the user's exact UCRT64
+   package revision 16.2.0-7.
 
 D. Android arm64-v8a / NDK r27c
    Status: CROSS-COMPILE PASS (CI 206)
@@ -24063,6 +24065,98 @@ Then:
 
 Save the complete output. A successful build alone must not be recorded as
 the Android lock-free runtime result.
+
+
+
+11. WINDOWS UCRT64 NATIVE RUNTIME RESULT — CI 207
+-------------------------------------------------
+
+Workflow:
+  https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52977847751
+
+Windows job:
+  windows-ucrt64-atomic-probe
+  Job ID: 164029412386
+  Status: completed / success
+
+Environment:
+- Windows runner: Windows 10.0.26100, x86_64.
+- MSYSTEM: UCRT64.
+- GCC: gcc.exe (Rev9, Built by MSYS2 project) 16.2.0.
+- Backend selected: modern-gcc-clang-__atomic-builtins.
+
+The link failure in CI 206 was resolved by installing the optional
+mingw-w64-ucrt-x86_64-libatomic package. The generated executable was
+then executed natively on the Windows runner.
+
+Exact probe output:
+
+  atomic_backend=modern-gcc-clang-__atomic-builtins
+  architecture=x86_64
+  pointer_bits=64
+  atomic32_size=4
+  atomic32_alignment_remainder=0
+  atomic32_is_lock_free=1
+  atomic64_size=8
+  atomic64_alignment_remainder=0
+  atomic64_is_lock_free=1
+  atomic32_compile_time_lock_free_macro=0_or_runtime
+  atomic64_compile_time_lock_free_macro=0_or_runtime
+  atomic_operation_checks=PASS
+
+Conclusion:
+- aligned 32-bit atomic operations reported lock-free on this native
+  Windows UCRT64 runtime;
+- aligned 64-bit atomic operations also reported lock-free;
+- correctness sequence for CAS/load/store/exchange passed.
+
+This is a real Windows runtime result, unlike the earlier Ubuntu-hosted
+MinGW compile-only check.
+
+It is not yet the user's local development environment result. CI installed
+GCC 16.2.0 Rev9; the user's installed MSYS2 GCC package was previously
+identified as 16.2.0-7. Re-run locally and record the exact output before
+treating the two package revisions as identical.
+
+12. ANDROID ARM64 COMPILE RESULT — CI 207
+----------------------------------------
+
+Workflow:
+  https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52977847751
+
+Job:
+  android-arm64-atomic-compile
+  Job ID: 164029412698
+  Status: completed / success
+
+Pinned NDK:
+  27.2.12479018 (r27c)
+
+Target:
+  aarch64-linux-android24
+  ABI: arm64-v8a
+
+The atomic probe compiled and linked to an ELF 64-bit AArch64 PIE
+executable. The job verifies the ELF Machine field as AArch64.
+
+Runtime was intentionally not attempted. No Android atomic32/atomic64
+lock-free values are available yet. An ARM64 Android device or ARM64 AVD
+is required to execute the program. An x86_64 Android AVD must not be used
+as evidence of ARM64 runtime behavior.
+
+13. CI 207 AGGREGATE STATUS AT THE TIME OF THIS UPDATE
+------------------------------------------------------
+
+The two platform jobs have passed:
+- windows-ucrt64-atomic-probe: success;
+- android-arm64-atomic-compile: success.
+
+The Linux full-header validation job was still in progress at the time this
+entry was recorded. Therefore, do not call the entire CI 207 workflow
+successful until its size-max-full-header job also finishes successfully.
+
+The native Windows and Android compile results above are independently
+complete and can be retained even while the third job is still running.
 
 ======================================================================
 END OF CORE-TEST-028M
