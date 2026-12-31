@@ -23393,3 +23393,257 @@ Patch 0028 or establish production correctness.
 ======================================================================
 END OF CORE-TEST-028K
 ======================================================================
+
+
+======================================================================
+CORE-AUDIT-028L — ABSOLUTE CURSOR AND AUDIO-CALLBACK REACHABILITY
+======================================================================
+
+Date: 2026-12-31
+Branch: reconcile/fixed-v17-s1-s45
+Immutable upstream: miniaudio v0.11.26
+Upstream header blob:
+  b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+Scope:
+  Trace every Resource Manager Data Stream absoluteCursor operation,
+  establish whether the stock engine can reach it from its audio callback,
+  and decide whether this field should be changed for 32-bit targets.
+
+Production source status: UNCHANGED.
+Upstream header status: UNCHANGED.
+Patch 0028 status: NOT IMPLEMENTED.
+
+1. FIELD AND ALL RELEVANT OPERATIONS
+------------------------------------
+
+The stream field is declared as:
+
+  MA_ATOMIC(8, ma_uint64) absoluteCursor;
+
+Upstream line: 10491.
+
+The 8-byte alignment request is not a lock-free guarantee. The actual
+backend/compiler/CPU capability must be measured using the atomic capability
+probe. A correctly aligned 64-bit atomic may still use a runtime helper or
+legacy global spinlock on a target where the architecture cannot provide the
+operation lock-free.
+
+The complete Data Stream absoluteCursor access list in the pinned header is:
+
+A. Setter:
+   ma_resource_manager_data_stream_set_absolute_cursor()
+   upstream lines 72092-72100
+   - normalizes a cursor beyond totalLengthInPCMFrames when the length is known;
+   - writes the field with ma_atomic_exchange_64().
+
+B. Stream unmap:
+   upstream line 72448
+   - loads the current cursor using ma_atomic_load_64();
+   - adds frameCount;
+   - sends the result through the setter, which uses exchange_64().
+   This happens on every successful unmap, not only when a page boundary is
+   crossed.
+
+C. Seek:
+   upstream line 72568
+   - loads absoluteCursor with ma_atomic_load_64() for the same-position
+     no-op check.
+   The actual seek path then calls the setter to publish frameIndex.
+
+D. Public cursor getter:
+   ma_resource_manager_data_stream_get_cursor_in_pcm_frames()
+   upstream lines 72640-72670
+   - returns the current cursor using ma_atomic_load_64().
+
+E. Initialization:
+   ma_resource_manager_data_stream_init_ex() initializes the public cursor
+   to initialSeekPointInPCMFrames through the same setter before posting the
+   initial load job.
+
+No job-thread decoder operation needs to read or write absoluteCursor. Its
+main role is the public playback cursor shared by the public API.
+
+2. THE STOCK ENGINE CAN REACH THIS PATH FROM THE AUDIO THREAD
+-------------------------------------------------------------
+
+This is confirmed by the pinned upstream execution path, not an assumption.
+
+A. The node graph documentation, upstream lines 2417-2428, says that
+   ma_node_graph_read_pcm_frames() is expected to run on the audio thread and
+   is intentionally implemented without locks.
+
+B. The default engine device configuration selects
+   ma_engine_data_callback_internal when the caller did not supply a custom
+   data callback. See upstream line 77847.
+
+C. ma_engine_data_callback_internal(), upstream lines 77746-77777, calls
+   ma_engine_read_pcm_frames().
+
+D. ma_engine_read_pcm_frames(), upstream lines 78127-78150, calls
+   ma_node_graph_read_pcm_frames().
+
+E. ma_data_source_node_process_pcm_frames(), upstream lines 75710-75741,
+   calls ma_data_source_read_pcm_frames() for the node's data source.
+
+F. The sound-node processing path also calls
+   ma_data_source_read_pcm_frames() directly when filling its processing cache;
+   see upstream lines 77234-77250.
+
+Therefore, when a Resource Manager Data Stream is supplied to a live
+ma_data_source_node or ma_sound in the default engine graph, its read path
+can execute while the graph is being rendered on the audio thread.
+
+Important distinction:
+- The node graph's own traversal is designed to be lock-free.
+- A data-source callback invoked by a node is external work from the graph's
+  point of view. The graph's lock-free property does not make the selected
+  data source implementation lock-free or real-time safe.
+
+3. WHAT A STREAM READ DOES
+--------------------------
+
+ma_resource_manager_data_stream_read_pcm_frames() is implemented in terms of
+map/unmap (upstream lines 72478 onward).
+
+For each mapped block:
+- map checks stream result, seekCounter, page validity and the current page;
+- read copies the mapped PCM frames;
+- unmap advances the absolute cursor through load_64 + add + exchange_64;
+- if the read crosses a page boundary, unmap invalidates the consumed page,
+  updates currentPageIndex/relativeCursor, creates a page job and calls
+  ma_resource_manager_post_job().
+
+ma_resource_manager_post_job(), upstream lines 73023-73030, delegates to
+ma_job_queue_post().
+
+The default Resource Manager queue is the locked FIFO already audited in
+CORE-DESIGN-028A. Thus, at a page boundary, the callback can enter job-queue
+submission, which is not a bounded nonblocking real-time primitive. The
+stream may also return MA_BUSY when a page is unavailable or a seek is active.
+
+Consequently, even on a target where 64-bit atomics are lock-free, the stock
+direct Data Stream read path is not thereby certified hard-real-time safe.
+The 64-bit cursor operation is one concern, not the only concern.
+
+4. COMPOUND UPDATE AND PUBLIC-API SERIALIZATION
+-----------------------------------------------
+
+The unmap cursor advance is not one indivisible read-modify-write operation.
+It consists of:
+  load absoluteCursor
+  add frameCount
+  normalize through set_absolute_cursor()
+  exchange absoluteCursor
+
+The exchange is atomic, but the complete load/add/normalize/exchange sequence
+is not an atomic fetch-add transaction. A concurrent seek can interleave with
+this sequence and the final cursor value can reflect an ordering different
+from the intended caller order.
+
+This is not solved by changing the width of the atomic. The surrounding
+Data Stream public-side state also includes ordinary fields such as
+relativeCursor and currentPageIndex. The single-public-reader/serialized
+control-operation assumption and the seek/map/unmap race must remain covered
+by the Reader Gate and Mapping Lease design from CORE-DESIGN-028D and
+CORE-DESIGN-028F.
+
+For the redesigned stream:
+- one logical reader owns public cursor advancement;
+- seek closes reader admission before changing cursor/page state;
+- a live mapping lease prevents seek/uninit from invalidating mapped memory;
+- the callback never enters this Resource Manager cursor path.
+
+5. DESIGN DECISION
+------------------
+
+Decision: KEEP THE EXISTING 64-BIT absoluteCursor FIELD FOR NOW.
+
+Do not:
+- remove or narrow the public PCM-frame cursor;
+- add a second 64-bit generation/ticket counter;
+- assume MA_ATOMIC(8, ...) means lock-free;
+- infer 32-bit hard-real-time safety from a successful atomic correctness test;
+- introduce a 64-bit atomic or any Resource Manager lock/job submission into
+  the project audio callback.
+
+Keep the existing field and API-compatible semantics in the upstream
+reconciliation. Use the Stream Feeder / PCM Ring boundary:
+- Resource Manager Data Stream, decoder, VFS, cursor atomics and page-job
+  submission remain on the feeder/control side;
+- the audio callback consumes only already-prepared PCM ring frames;
+- underrun handling is bounded and does not call back into Resource Manager.
+
+If a later requirement insists that the stock direct-stream API itself must
+run inside a hard-real-time callback on 32-bit targets, that is a separate
+architecture change. A split high/low cursor or seqlock must not be added
+without a full memory-model and bounded-retry design; a reader retry loop can
+still wait behind a preempted writer, and non-atomic shared halves would create
+data races.
+
+6. ATOMIC CAPABILITY PROBE — EXACT LIMIT
+----------------------------------------
+
+The existing atomic_capabilities.c probe declares a same-type aligned
+MA_ATOMIC(8, ma_uint64) object, checks its address alignment, calls
+ma_atomic_is_lock_free_64() on that address and exercises 64-bit operation
+correctness.
+
+This reports the selected compiler/backend's capability for a correctly
+aligned 64-bit atomic object. It is not a latency benchmark and does not
+execute a live Resource Manager Data Stream instance. A true result still
+does not certify the entire stream callback path as real-time safe.
+
+The Linux x86_64 workflow result and all requested device/compiler matrix
+results must be recorded separately. Do not infer ARM32/ARM64, Windows,
+Android, Apple or other target results from a Linux x86_64 runner.
+
+7. RELATED CI FORMAT-CHECK FAILURE AND CORRECTION
+-------------------------------------------------
+
+Workflow run 204:
+  https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52967100833
+
+The deterministic lifecycle model completed successfully:
+  228 checks across 16 deterministic scenarios.
+
+The pthread model did not compile because worker_main() still printed a
+uint32_t ticket using PRIu64. With -Werror=format, GCC correctly rejected the
+format/type mismatch. The failure was in the test diagnostic format string,
+not a failed concurrency assertion.
+
+Correction committed:
+  734179612c326f174bd1e162295638785b89a7dc
+
+File:
+  miniaudoi-fork_fixes/ma-fork/tests/resource_manager_stream_lifecycle_threads.c
+
+Change:
+  PRIu64 -> PRIu32 for the uint32_t pause ticket diagnostic.
+
+New file blob SHA:
+  238aeebadad381d63d492ac9e7d74da7e305bed9
+
+The corrected line was refetched from GitHub and verified. No lifecycle logic,
+production header, upstream file or numbered patch was changed by this fix.
+
+Workflow run 205 was started for the correction:
+  https://github.com/mrkalthenroyman/Librarys-Sources-Code/actions/runs/52971113219
+
+At the time this audit section was written, run 205 was still in progress.
+Its final test and atomic probe results must be added after completion.
+
+8. FINAL STATUS
+---------------
+
+- absoluteCursor remains 64-bit and source-compatible.
+- Its setter, unmap, seek and getter sites have been traced.
+- Direct Data Stream use can be reached from the default engine audio callback.
+- Audio callback isolation remains required even when atomic64 is lock-free.
+- The Stream Feeder / PCM Ring design remains approved.
+- No production header or numbered patch was modified.
+- The 32-bit platform capability matrix remains open.
+
+======================================================================
+END OF CORE-AUDIT-028L
+======================================================================
