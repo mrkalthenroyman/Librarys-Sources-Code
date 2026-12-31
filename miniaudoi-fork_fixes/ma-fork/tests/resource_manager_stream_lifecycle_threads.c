@@ -412,12 +412,12 @@ static void assert_ticket_invariants(Stream* s)
     uint64_t retired = 0U;
     (void)pthread_mutex_lock(&s->mutex);
     CHECK(s->job_count <= MAX_JOBS);
-    CHECK(retired <= s->job_count);
-    CHECK((uint32_t)(s->next_ticket - s->execution_pointer) ==
-          (uint32_t)(s->job_count - (size_t)retired));
     for (i = 0; i < s->job_count; ++i) {
         if (s->jobs[i].retired) ++retired;
     }
+    CHECK(retired <= s->job_count);
+    CHECK((uint32_t)(s->next_ticket - s->execution_pointer) ==
+          (uint32_t)(s->job_count - (size_t)retired));
     CHECK(retired == s->retired_count);
     (void)pthread_mutex_unlock(&s->mutex);
 }
