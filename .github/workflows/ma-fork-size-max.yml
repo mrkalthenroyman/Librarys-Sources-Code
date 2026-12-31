@@ -50,7 +50,7 @@ jobs:
           echo "--- patch reject/original files ---"
           find build -maxdepth 1 -type f -name '*.rej' -print
           find build -maxdepth 1 -type f -name '*.orig' -print
-          make warnings smoke win-compile size-max pcm-rb-overflow pcm-dynamic-channels pcm-bpf-range backend-size-guards backend-layout-size-guards audio4-size-guards oss-size-guards opensl-size-guards device-cache-size-guards device-enum-capacity coreaudio-tracking-size-guards resource-manager-stream-page-buffer decoder-full-decode-growth resource-manager-decoded-buffer-guards node-graph-cache-guards engine-time-conversion-guards node-graph-time-overflow fader-cursor-overflow CC=gcc
+          make warnings smoke win-compile size-max pcm-rb-overflow pcm-dynamic-channels pcm-bpf-range backend-size-guards backend-layout-size-guards audio4-size-guards oss-size-guards opensl-size-guards device-cache-size-guards device-enum-capacity coreaudio-tracking-size-guards resource-manager-stream-page-buffer atomic-capabilities decoder-full-decode-growth resource-manager-decoded-buffer-guards node-graph-cache-guards engine-time-conversion-guards node-graph-time-overflow fader-cursor-overflow CC=gcc
           echo "GENERATED_HEADER_SHA256=$(sha256sum build/miniaudio.h | cut -d' ' -f1)"
 
       - name: Upload patch diagnostics
