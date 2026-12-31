@@ -22768,3 +22768,420 @@ They do not mark Patch 0028 implemented or production-ready.
 ======================================================================
 END OF CORE-TEST-028I
 ======================================================================
+
+
+======================================================================
+CORE-DESIGN-028J — ATOMIC BACKEND, WIDTH, AND LOCK-FREE AUDIT
+======================================================================
+
+Date: 2026-12-31
+Branch: reconcile/fixed-v17-s1-s45
+Immutable source: miniaudio v0.11.26
+Upstream header blob:
+  b8f61372d97c88b54b97227a5d1d60902726b8e4
+
+Production source status: UNCHANGED.
+Patch 0028 status: NOT IMPLEMENTED.
+
+1. AUDIT SCOPE
+--------------
+
+This audit inspected the immutable upstream implementation of:
+
+- MA_ATOMIC alignment and atomic safe types;
+- compiler/backend selection in the embedded c89atomic.h layer;
+- 8/16/32/64-bit atomic load/store/exchange/CAS operations;
+- ma_atomic_is_lock_free_32/64 implementation;
+- legacy global-lock fallbacks;
+- miniaudio spinlock implementation;
+- current Resource Manager Data Stream fields and counter widths;
+- ma_job.order and the stream execution-order functions.
+
+The source does not include <stdatomic.h>. It contains a custom atomic layer
+which selects compiler intrinsics, GCC/Clang builtins, legacy compiler
+primitives, or fallback implementations.
+
+Important source locations in the immutable header:
+- MA_ATOMIC declaration/alignment: approximately lines 4110-4128.
+- Atomic safe type declarations: approximately lines 4410-4450.
+- Architecture detection: approximately lines 11630-11690.
+- Atomic backend selection: approximately lines 14249-14282.
+- Lock-free capability macros and global-lock fallbacks: approximately
+  lines 14624-14735.
+- Modern GCC/Clang __atomic backend: approximately lines 15840-15918.
+- Legacy GCC and legacy GCC-ASM implementations: approximately
+  lines 15918-16990.
+- Typed atomic safe-type helpers: approximately lines 17474-17535.
+- miniaudio spinlock: approximately lines 17599-17636.
+- ma_job.order: approximately line 6434.
+- ma_resource_manager_data_stream layout: approximately lines 10480-10530.
+- stream ticket allocator: approximately lines 72025-72035.
+- stream unmap/absolute-cursor atomic operations: approximately lines
+  72410-72475.
+- stream seek and its 32-bit seekCounter: approximately lines 72550-72650.
+- stream worker ticket-order checks and retirement: approximately lines
+  73455-73655.
+
+2. MA_ATOMIC DOES NOT MEAN LOCK-FREE
+------------------------------------
+
+MA_ATOMIC(alignment, type) provides alignment:
+- C11-compatible compilers use _Alignas where that path is selected;
+- GCC-style compilers use an aligned attribute;
+- supported MSVC versions use __declspec(align);
+- fallback compilers may leave the type unaligned when alignment is not
+  required or cannot be expressed.
+
+ma_atomic_uint32 and ma_atomic_uint64 are type-safe wrapper structures.
+Their helper functions are generated in the implementation section. The
+helpers use sequentially-consistent operations by default. Explicit-order
+operations are available internally.
+
+Alignment is necessary for certain atomic implementations, but alignment
+does not itself guarantee that a given width is lock-free.
+
+The atomic layer is internal to the implementation; it is not a stable public
+API for applications to call directly.
+
+3. BACKEND SELECTION VERIFIED
+-----------------------------
+
+3.1 Modern GCC and Clang
+-----------------------
+
+Selected for GCC >= 4.7 and Clang, unless an atomic backend override has
+already been defined.
+
+Uses:
+- __atomic_load_n;
+- __atomic_store_n;
+- __atomic_exchange_n;
+- __atomic_compare_exchange_n;
+- __atomic_fetch_*;
+- __atomic_is_lock_free(size, pointer).
+
+The lock-free query is performed for a specific pointer and width. Therefore
+the correct probe is the actual aligned atomic object used by the program,
+not merely the architecture name.
+
+A 64-bit operation may be correct but not lock-free on a 32-bit target.
+Depending on the compiler/target/runtime, the implementation may require an
+out-of-line atomic helper and a runtime library such as libatomic. The
+project's link configuration must be checked for each target that needs it.
+
+Do not infer that all 64-bit atomics are lock-free merely because the compiler
+accepts the code.
+
+3.2 Modern MSVC
+---------------
+
+Uses Interlocked intrinsics, including ARM-specific acquire/release/no-fence
+variants where the source selects them.
+
+The source's lock-free flags are selected using architecture and processor
+capability conditions. For example, 64-bit lock-free capability on 32-bit x86
+depends on the processor instruction support; it is not assumed for every
+historical x86 CPU.
+
+3.3 Legacy GCC
+--------------
+
+The GCC 4.1-4.6 path uses __sync operations when the source's
+MA_ATOMIC_IS_LOCK_FREE_<width> flag is set.
+
+When a width is not marked lock-free, the fallback macros protect load,
+store, exchange, compare-and-swap, and fetch operations with
+ma_atomic_global_lock.
+
+That global lock is a miniaudio spinlock. It is shared by fallback atomic
+operations and is not a lock-free implementation of the requested operation.
+
+The legacy path marks 32-bit ARM operations lock-free, but marks 64-bit ARM
+operations lock-free only for the listed ARMv7-A/ARMv7-R and ARMv6K/Z/ZK
+architectures. Other legacy ARM32 configurations fall back for 64-bit
+operations.
+
+3.4 Legacy MSVC and legacy MSVC ASM
+-----------------------------------
+
+The source uses Interlocked operations or x86-specific assembly depending on
+compiler generation and architecture.
+
+64-bit x86 atomic support is conditional on processor capability such as
+CMPXCHG8B. Where the native path is not available, the global-lock fallback
+is used.
+
+3.5 Legacy GCC-ASM fallback caveat
+----------------------------------
+
+The legacy GCC-ASM operation implementations are explicitly specialized for
+x86/x64 instruction paths. The shared compile-time lock-free flag block also
+contains ARM/PPC capability conditions. For a non-x86/x64 compiler that falls
+into this legacy GCC-ASM backend, the operation implementation may still take
+the global-lock branch even where a compile-time lock-free flag was set.
+
+Consequently, do not use the legacy GCC-ASM backend's reported capability as
+a portable proof of lock-free behavior on ARM/PPC. Treat this backend as
+unsupported for those targets unless separately corrected and verified.
+
+3.6 ChibiCC
+-----------
+
+The ChibiCC backend reports all 8/16/32/64-bit widths as lock-free in its
+current implementation. This is a backend-specific assertion, not a
+cross-platform hardware guarantee. It requires independent validation before
+being accepted for any production target.
+
+4. GLOBAL FALLBACK LOCK AND SPINLOCK CONSEQUENCES
+------------------------------------------------
+
+The fallback macros call ma_atomic_spinlock_lock(&ma_atomic_global_lock).
+
+ma_atomic_spinlock_lock loops until the global flag is acquired. It does not
+yield. The separate miniaudio ma_spinlock_lock_ex implementation also spins;
+ma_spinlock_lock may call ma_yield() while waiting, whereas
+ma_spinlock_lock_noyield does not.
+
+Therefore:
+- atomicity and lock-free behavior are separate properties;
+- a 64-bit atomic operation may serialize with unrelated fallback atomics;
+- a fallback operation can wait for another thread holding the global lock;
+- ma_spinlock_lock is not a lock-free primitive;
+- ma_spinlock_lock_noyield is not a nonblocking primitive;
+- none of these waiting primitives may be introduced into the audio callback.
+
+The Stream Feeder / PCM Ring separation in CORE-DESIGN-028E remains mandatory:
+the audio callback consumes the engine PCM ring and does not enter Resource
+Manager stream state, submit jobs, acquire the submission transaction, or wait
+for a Resource Manager worker.
+
+5. CURRENT RESOURCE MANAGER WIDTHS
+----------------------------------
+
+The upstream Data Stream already uses:
+- absoluteCursor: aligned 64-bit atomic;
+- executionCounter: aligned 32-bit atomic;
+- executionPointer: aligned 32-bit atomic;
+- pageFrameCount[2]: aligned 32-bit atomics;
+- isPageValid[2]: aligned 32-bit atomics;
+- seekCounter: aligned 32-bit atomic.
+
+ma_job.order is ma_uint32. The existing stream ticket allocator uses
+ma_atomic_fetch_add_32, and workers compare job.order with executionPointer.
+
+The current absolute cursor path uses 64-bit atomics:
+- ma_resource_manager_data_stream_set_absolute_cursor() uses
+  ma_atomic_exchange_64();
+- unmap() reads absoluteCursor with ma_atomic_load_64();
+- seek reads absoluteCursor with ma_atomic_load_64().
+
+The stock Resource Manager Data Stream read path can be reached through a
+data-source sound node's processing callback. Therefore, on a 32-bit target
+where this 64-bit operation is not lock-free, the stock direct-stream path
+must not be described as guaranteed hard-real-time. The new project
+architecture avoids this by keeping Resource Manager access in the Stream
+Feeder and feeding the callback from a PCM ring. This audit does not claim
+that the unmodified stock engine has the same isolation.
+
+6. APPROVED WIDTH DECISIONS FOR PATCH 0028
+------------------------------------------
+
+Decision A — page generation is 32-bit, not 64-bit
+--------------------------------------------------
+
+Do not add 64-bit pageGeneration atomics.
+
+Use:
+  ma_uint32 pageGeneration[2];
+  ma_uint32 expectedGeneration in each refill job payload;
+  ma_uint32 expectedPageGeneration[2] in seek/load payloads where required.
+
+The stream's submission transaction protects every read and write of
+pageGeneration. A worker must:
+1. acquire the submission transaction;
+2. compare the expected generation and lifecycle state;
+3. copy any needed current state into local variables;
+4. release the transaction before decoder/VFS work;
+5. reacquire the transaction before final publication;
+6. compare again and publish only if generation/state still match.
+
+Because every shared access is inside the same transaction, pageGeneration
+does not need a separate atomic operation. Its ordinary ma_uint32 storage is
+sufficient and avoids a new 64-bit atomic dependency.
+
+Do not read pageGeneration outside the transaction, including in the worker's
+pre-decode check.
+
+Decision B — lifecycle state uses 32-bit atomic state
+-----------------------------------------------------
+
+Use an aligned 32-bit state field. Use a strong compare-exchange helper for
+single-step state transitions, with explicit acquire/release or acquire-release
+orders selected for each transition.
+
+The typed ma_atomic_uint32_compare_exchange helper is implemented using the
+weak compare-exchange operation. If that helper is chosen, callers must handle
+spurious failure correctly. Prefer the internal strong 32-bit
+compare-exchange operation for gate transitions when implementation access
+allows it.
+
+A 32-bit atomic is not automatically lock-free on every historical compiler
+and CPU. The capability probe must report the actual target result. Regardless
+of the result, Reader Gate and submission operations remain outside the audio
+callback.
+
+Decision C — retain 32-bit execution tickets
+--------------------------------------------
+
+Keep the existing ma_uint32/32-bit execution counter design and the 32-bit
+ma_job.order field. Do not widen them to 64-bit solely for theoretical
+lifetime.
+
+Ticket sequence arithmetic is modulo 2^32:
+- increment is unsigned and therefore wraps by definition;
+- workers compare order using equality with executionPointer;
+- no less-than/greater-than ordering comparison is permitted;
+- every accepted job retires exactly once;
+- a failed admission creates no accepted ticket;
+- the number of simultaneously outstanding jobs for one stream must remain
+  strictly below 2^32.
+
+The 028C-028G architecture provides a much tighter bound:
+- at most one outstanding refill job per physical page (two total);
+- at most one seek job while those refill jobs are pending;
+- load is an initialization phase and must not overlap ordinary refill/seek
+  admission;
+- uninit does not enqueue a new destruction job; it closes admission, drains,
+  and frees locally.
+
+Thus the intended maximum is three accepted-but-not-retired jobs per stream.
+This must be maintained as an explicit design invariant. If a future change
+allows a larger job set, the bound and wrap proof must be revisited.
+
+Decision D — 32-bit page generation wrap is safe only under the page ownership
+contract
+-------------------------------------------------------------------------------
+
+Generation values may wrap modulo 2^32; do not reject UINT32_MAX merely
+because the next value is zero.
+
+The no-ABA proof depends on these mandatory invariants:
+- no more than one unretired refill job may exist for a physical page;
+- a page cannot be scheduled for its next refill until the current refill has
+  published and retired;
+- a seek invalidates both pages and closes reader admission;
+- a seek cannot be followed by another seek until its accepted job reaches
+  its execution turn and completes;
+- uninit invalidates the pages and permanently closes admission.
+
+An old worker therefore cannot remain live while the same physical page
+completes an entire 2^32 generation cycle. A wrap test must prove the
+transition at UINT32_MAX -> 0 and the stale-worker rejection around that
+transition.
+
+If any implementation path permits a physical page to be re-used while an
+older job for that page is still live, this proof is invalid and must be
+revisited.
+
+7. EXISTING 64-BIT ABSOLUTE CURSOR — SEPARATE OPEN ITEM
+------------------------------------------------------
+
+This audit does NOT approve removing or changing absoluteCursor yet.
+
+The current field is an existing 64-bit atomic, already used by the upstream
+Data Stream API. Its exact lock-free status must be queried on each actual
+target using the capability probe below.
+
+Options for a future design review:
+- retain the current 64-bit field for compatibility and ensure it is accessed
+  only from non-real-time Stream Feeder/control paths;
+- or redesign cursor snapshots separately if the public getter must remain
+  concurrently readable on 32-bit targets without a 64-bit atomic.
+
+Do not add additional 64-bit generation or ticket atomics while this question
+is open.
+
+8. RUNTIME CAPABILITY PROBE ADDED
+---------------------------------
+
+Added:
+  miniaudoi-fork_fixes/ma-fork/tests/atomic_capabilities.c
+
+The test:
+- compiles the exact pinned/generated miniaudio implementation in one
+  translation unit;
+- queries ma_atomic_is_lock_free_32/64 for actual aligned object addresses;
+- prints selected compiler backend and architecture;
+- prints alignment remainders and lock-free results;
+- exercises 32-bit and 64-bit compare-and-swap, load, store, and exchange
+  correctness.
+
+Make target:
+  make atomic-capabilities
+
+Optional link override:
+  ATOMIC_LIBS=-latomic
+
+The diagnostic intentionally does not fail merely because 64-bit operations
+are not lock-free. A false lock-free result is a platform capability result,
+not an atomic-correctness failure. The test is not a real-time benchmark.
+
+The target is included in the aggregate POSIX "make check" and the standalone
+source is compile-checked by "make win-compile".
+
+Execution status in this task:
+- source and build target were added and verified on GitHub;
+- the capability program was NOT compiled or executed in this tool session;
+- no ARM32, ARM64, Windows runtime, macOS, iOS, or Android runtime capability
+  result is claimed;
+- no platform values are to be guessed before the probe is run.
+
+9. REQUIRED PLATFORM MATRIX
+---------------------------
+
+Run the probe from the generated ma-fork build on each real target:
+
+A. Windows x86_64 — GCC/MinGW UCRT64.
+B. Windows x86_64 — MSVC, if that compiler is part of the supported build.
+C. Linux x86_64 — GCC and Clang.
+D. Linux ARM64 — GCC and Clang.
+E. Android arm64-v8a — NDK Clang; execute on a matching device/emulator if
+   available.
+F. Android armeabi-v7a — NDK Clang; execute on ARM32 hardware or a matching
+   emulator.
+G. macOS x86_64 and arm64 — Clang.
+H. iOS/iPadOS arm64 — compile the probe; runtime output requires an executable
+   test app/device.
+I. Any additional supported HarmonyOS/Windows ARM targets — compile and run
+   with the exact production toolchain.
+
+For a target that requires libatomic, pass the proper ATOMIC_LIBS value and
+also ensure the production application link configuration includes the
+required runtime library.
+
+Record the exact compiler version, target triple, ABI, compile flags, link
+flags, runtime architecture, alignment remainders, and both lock-free results.
+
+10. FINAL DESIGN RULES
+----------------------
+
+- Do not add new 64-bit atomics for page generations or execution tickets.
+- Keep pageGeneration ordinary 32-bit state under the submission transaction.
+- Keep job expected-generation snapshots 32-bit.
+- Keep lifecycle state 32-bit atomic.
+- Keep execution tickets 32-bit modulo, equality-only, with the bounded
+  outstanding-job invariant.
+- Do not treat MA_ATOMIC alignment as a lock-free guarantee.
+- Do not treat ma_atomic_is_lock_free false as an atomic correctness failure.
+- Do not call a lock-backed atomic, a global spinlock, or a waiting spinlock
+  from the audio callback.
+- Keep all Data Stream/Decoder/VFS scheduling behind the Stream Feeder.
+- Probe actual 64-bit atomic capability for absoluteCursor on every target
+  before claiming direct Data Stream real-time safety.
+
+No production source, upstream header, or numbered patch was modified by this
+audit.
+
+======================================================================
+END OF CORE-DESIGN-028J
+======================================================================
