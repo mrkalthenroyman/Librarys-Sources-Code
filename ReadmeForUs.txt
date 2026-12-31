@@ -18739,3 +18739,264 @@ DECISION
 ======================================================================
 END OF CORE-DESIGN-028
 ======================================================================
+
+
+======================================================================
+CORE-DESIGN-028A — FIFO, SPINLOCK, AND WORKER-ORDER VERIFICATION
+======================================================================
+
+Date: 2026-12-31
+Status: SOURCE-VERIFIED DESIGN ADDENDUM — NO IMPLEMENTATION
+Baseline:
+- Immutable upstream: miniaudio v0.11.26
+- Header blob:
+  b8f61372d97c88b54b97227a5d1d60902726b8e4
+- Branch: reconcile/fixed-v17-s1-s45
+- Main design: CORE-DESIGN-028
+
+1. SPINLOCK TYPE AND INITIAL STATE — VERIFIED
+---------------------------------------------
+Upstream declaration:
+- ma_spinlock is typedef ma_uint32.
+- The source comment says spinlocks are 32-bit for compatibility reasons.
+- There is no separate ma_spinlock_init() API.
+
+Lock implementation:
+- ma_spinlock_lock_ex() obtains the lock with an atomic exchange of value 1,
+  using acquire ordering, and succeeds only when the previous value was 0.
+- When already locked, the yielding variant calls ma_yield() while waiting.
+- ma_spinlock_unlock() stores 0 with release ordering.
+
+Initialization evidence:
+- ma_job_queue_init_preallocated() starts with MA_ZERO_OBJECT(pQueue).
+- ma_job_queue contains a plain ma_spinlock lock field when
+  MA_USE_EXPERIMENTAL_LOCK_FREE_JOB_QUEUE is not defined.
+- The queue does not explicitly initialize this lock after zeroing the object.
+- ma_resource_manager_data_stream_init_ex() also zeroes pDataStream before
+  initializing the embedded data source.
+
+Conclusion:
+- A per-stream plain ma_spinlock can follow the library's existing zero-init
+  pattern, provided it is guaranteed to be zeroed before the object is exposed
+  to any concurrent caller.
+- The lock field should be unconditional with respect to MA_NO_THREADING and
+  MA_USE_EXPERIMENTAL_LOCK_FREE_JOB_QUEUE so the stream structure layout does
+  not vary with those build options.
+- Use the yielding ma_spinlock_lock() variant in the ordinary submission path.
+- The lock must only cover short state/ticket/queue-publication work. Never hold
+  it during decoder/VFS work, notification waiting, job completion waiting, or
+  teardown draining.
+- Check the return values from lock/unlock defensively, even though a non-NULL
+  embedded lock address should make MA_INVALID_ARGS impossible.
+
+ABI consequence:
+- ma_resource_manager_data_stream is a public concrete struct in the header.
+  Adding a field changes sizeof and member offsets. Consumers must be rebuilt
+  against the same header revision and compile-time configuration.
+- Do not claim binary compatibility with applications built against the
+  previous struct definition.
+
+2. DEFAULT JOB QUEUE FIFO — VERIFIED
+------------------------------------
+Queue structure and initialization:
+- The default ma_job_queue struct contains a ma_spinlock lock member.
+- Queue initialization zeroes the queue object.
+- The experimental lock-free build removes the queue lock member and omits
+  the corresponding lock/unlock calls.
+
+Default posting:
+- ma_job_queue_post() first allocates a slot. Slot-allocation failure returns
+  before the job is linked into the queue.
+- It writes the job into the allocated slot.
+- It then locks pQueue->lock, appends the new slot to the linked-list tail,
+  updates tail, and unlocks the queue lock.
+- For normal threaded mode, the semaphore is released after the job has been
+  linked and the queue lock released.
+- No error return is produced after successful linking in the normal post path.
+
+Default retrieval:
+- ma_job_queue_next() waits on the semaphore when configured for blocking mode.
+- It then locks the same queue lock, reads head->next, copies that job, advances
+  head, and unlocks.
+- In non-blocking mode the same linked-list removal is performed without the
+  semaphore wait, but still under the queue lock in the default build.
+- Therefore append order and removal order are FIFO in the default locked queue.
+
+Required implication for Patch 0028:
+- Serialize each stream's ticket reservation and call to
+  ma_resource_manager_post_job() under one per-stream submission lock.
+- The per-stream lock must remain held through the complete post call, not just
+  around executionCounter increment.
+- This guarantees that the order assigned to two jobs for the same stream is
+  the same as their successful queue insertion order.
+- Queue-full/slot-allocation failure happens before linking. While the
+  per-stream lock excludes another same-stream reservation, the most recent
+  executionCounter reservation can be rolled back safely before unlocking.
+- No generic fetch_sub rollback is permitted outside this serialized critical
+  section.
+
+3. EXPERIMENTAL LOCK-FREE QUEUE — EXPLICITLY BLOCKED
+----------------------------------------------------
+When MA_USE_EXPERIMENTAL_LOCK_FREE_JOB_QUEUE is defined:
+- The queue lock field and queue lock/unlock calls are compiled out.
+- ma_job_queue_next() contains an upstream source comment explicitly identifying
+  a bug when multiple threads execute the dequeue section concurrently: one
+  thread may free a head slot while another thread is still using it.
+- This is a known source-level limitation, not a hypothetical concern.
+
+Patch 0028 support decision:
+- The initial Patch 0028 correctness claim and required multi-worker test
+  matrix apply to the default locked queue.
+- Do not claim correctness for multiple concurrent consumers using the
+  experimental lock-free queue.
+- A one-consumer experimental configuration may be examined separately, but
+  it is not a substitute for fixing and testing the multi-consumer queue issue.
+- Any future enablement must have its own deterministic stress tests, memory
+  safety checks, and queue-specific acceptance criteria.
+
+4. WAIT-FOR-TURN PROOF — VALID WITH EXPLICIT PRECONDITIONS
+---------------------------------------------------------
+For the default locked FIFO queue, the intended ordering is:
+
+1. A producer acquires the stream submission lock.
+2. It reserves execution order N.
+3. It posts job N; successful queue insertion completes before the producer
+   releases the stream submission lock.
+4. A later same-stream producer cannot reserve N+1 until the first post has
+   completed. Thus job N is linked before job N+1.
+5. The FIFO queue cannot return N+1 before N has already been dequeued.
+6. With the built-in worker loop, a worker calls ma_job_process() immediately
+   after dequeuing a job. Therefore, if another worker has dequeued N+1 while
+   executionPointer still equals N, job N has already been assigned to another
+   worker and is either executing or has completed its final pointer advance.
+7. Job N+1 may wait/yield until executionPointer becomes N, then process.
+   It must not re-post itself or consume another queue slot.
+
+Worker-count cases:
+- One worker: same-stream jobs are naturally processed in FIFO order; an
+  out-of-order wait should never occur.
+- Two workers: the first worker can execute N while the second waits on N+1.
+- Four workers: the earliest job is already assigned to a worker before later
+  same-stream jobs are dequeued; at most the other workers can be waiting on
+  later tickets for that stream.
+- The proof depends on every accepted earlier job reaching exactly one terminal
+  path that advances executionPointer exactly once.
+
+Required preconditions:
+- Per-stream ticket reservation and queue insertion are serialized together.
+- Every stream job producer uses this one protocol.
+- A successful queue post means the job was actually linked.
+- Worker consumers do not remove an earlier job and then indefinitely park it
+  without processing it.
+- No job handler waits while holding the stream submission lock.
+- No handler re-posts an out-of-order stream job.
+- Every accepted job advances executionPointer exactly once on success, error,
+  and cancellation, except a separately specified final-destruction mechanism.
+
+Head-of-line risk:
+- A later job occupies a worker while waiting for its predecessor.
+- If a predecessor is slow, workers assigned to later jobs can be unavailable
+  for unrelated Resource Manager work.
+- This does not violate ordering correctness, but it may reduce throughput.
+- Test with jobThreadCount 1, 2, and 4, slow decoder/VFS callbacks, and
+  interleaved work from unrelated streams.
+- Record throughput and maximum wait duration; do not assume this scheme is
+  performance-neutral.
+
+No-threading / single-consumer behavior:
+- In no-threading mode, queue processing is serial. Given FIFO insertion and
+  serialized ticket assignment, an order mismatch is impossible under the
+  intended protocol.
+- Do not spin indefinitely inside a synchronously processed job if this
+  invariant is violated. Treat mismatch as an invariant failure and return a
+  visible error without claiming successful completion or freeing an object
+  whose earlier jobs may still reference it.
+- Exact error-state and recovery behavior for this impossible-state branch must
+  be specified in implementation review; it must not hang the no-threading
+  caller.
+
+External job consumers:
+- The public next_job/process_job workflow must be examined in implementation
+  review. A consumer must not dequeue an earlier stream job and hold it
+  indefinitely while allowing later stream jobs to be processed.
+- If externally managed consumers can reorder or defer jobs, the wait-for-turn
+  proof requires an explicit contract or a different scheduler.
+
+5. IMPORTANT REFINEMENT: LOCK THE WHOLE SUBMISSION TRANSACTION
+--------------------------------------------------------------
+The lock must not be hidden only inside a helper that reserves and posts, if
+the caller mutates stream state before invoking that helper.
+
+For page and seek operations, the transaction is:
+- acquire submission lock;
+- re-check lifecycle/result state;
+- snapshot any state that must be restored on failure;
+- publish the minimal in-progress state needed to block readers;
+- reserve the order and attempt queue insertion through a locked internal
+  helper;
+- on failure, roll back the ticket and the caller's state snapshot before
+  unlocking;
+- on success, retain the state and unlock.
+
+Use a low-level post-job-locked helper whose precondition is that the caller
+already holds the stream lock, or an equivalent transaction abstraction.
+Do not acquire the same non-recursive spinlock twice.
+
+For seek, the state snapshot includes at least absolute cursor, relative cursor,
+current page index, page-valid flags, decoder-at-end state, and seekCounter
+ownership. For page refill, the pending page-boundary state must be explicit
+and must not be confused with a successfully submitted refill.
+
+6. TEARDOWN AND PUBLIC-API CONCURRENCY CONTRACT
+-----------------------------------------------
+The submission lock can serialize job submission, but by itself it does not
+protect an API call that has begun reading/mapping the stream and has not yet
+entered the submission critical section.
+
+Initial implementation precondition:
+- The caller must stop playback and quiesce public read/map/seek operations
+  before calling stream uninit.
+- Uninit closes future submissions under the lock, drains all accepted jobs,
+  then releases stream resources.
+- Do not claim that arbitrary concurrent public API calls and uninit are safe
+  unless a separate in-flight public-operation reference protocol is added and
+  tested.
+
+7. REQUIRED TEST MATRIX UPDATE
+------------------------------
+Supported initial queue configuration:
+- Default locked queue, jobThreadCount = 1, 2, and 4.
+- Default locked queue in MA_NO_THREADING builds.
+- Default locked queue in runtime MA_RESOURCE_MANAGER_FLAG_NO_THREADING mode.
+- Interleaved stream A/B producers and deliberately slow earlier stream jobs.
+- Queue-full failure between ticket preparation and insertion.
+- Prove failed post rolls back ticket and state before another same-stream
+  producer proceeds.
+- Prove every accepted order advances exactly once and final pointer equals
+  counter after drain.
+- Prove no stream handler re-posts an out-of-order job.
+
+Separately blocked:
+- Multiple concurrent consumers with MA_USE_EXPERIMENTAL_LOCK_FREE_JOB_QUEUE.
+- This mode remains unsupported for Patch 0028 acceptance until the upstream
+  queue race/slot-reclamation defect is independently resolved.
+
+8. DESIGN DECISION UPDATE
+-------------------------
+- The zero-initialized ma_spinlock mechanism is source-verified and suitable
+  for a per-stream short critical section.
+- Default ma_job_queue FIFO is source-verified when the queue lock is enabled.
+- Same-stream ticket order can be coupled to FIFO insertion by holding the
+  per-stream lock over reservation and the complete successful post call.
+- Wait-for-turn is logically sound for built-in workers under the listed
+  preconditions, but carries measurable head-of-line blocking risk.
+- The experimental lock-free multi-consumer queue is excluded from the initial
+  Patch 0028 support claim.
+- The no-threading mismatch path must fail visibly rather than wait forever.
+- Public stream operations must be quiesced before uninit in the initial
+  design; arbitrary concurrent API teardown is not claimed safe.
+- No code or tests have been implemented in this review.
+
+======================================================================
+END OF CORE-DESIGN-028A
+======================================================================
