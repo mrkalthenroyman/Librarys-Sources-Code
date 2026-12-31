@@ -23992,6 +23992,78 @@ CI 205 proves the Linux x86_64 test/model/probe results. CI 206 is the
 first validation of the new cross-platform jobs. No platform result is
 inferred until its own compiler/runtime evidence is recorded.
 
+
+
+10. LOCAL RUNTIME EXECUTION — WINDOWS UCRT64 AND ANDROID ARM64
+-------------------------------------------------------------
+
+These commands are for the developer's own exact toolchains. Run them from
+the ma-fork directory after pulling the current reconciliation branch.
+
+A. Windows UCRT64 native runtime
+
+Open the MSYS2 UCRT64 shell:
+
+  pacman -S --needed mingw-w64-ucrt-x86_64-libatomic
+
+Then:
+
+  sh tools/apply-patches.sh
+  gcc --version
+  gcc -std=gnu99 -g -O1 -Wall -Wextra -Wpedantic -Ibuild -Iext tests/atomic_capabilities.c -o build/atomic_capabilities.exe -lm -latomic
+  ./build/atomic_capabilities.exe
+
+Record the complete output, including:
+- gcc version and MSYS2 package revision;
+- uname output / host architecture;
+- atomic backend;
+- pointer width;
+- 32-bit and 64-bit object sizes and alignment remainders;
+- atomic32_is_lock_free and atomic64_is_lock_free;
+- atomic_operation_checks.
+
+The UCRT64 CI runner used GCC 16.2.0 Rev9. The user's installed compiler
+revision should be recorded separately rather than assumed identical.
+
+B. Android arm64-v8a cross-compile from Windows PowerShell
+
+Set the SDK root to the installed Android SDK. The commands deliberately
+use environment variables instead of assuming the SDK installation path:
+
+  $SdkRoot = $env:ANDROID_SDK_ROOT
+  if ([string]::IsNullOrWhiteSpace($SdkRoot)) { $SdkRoot = $env:ANDROID_HOME }
+  if ([string]::IsNullOrWhiteSpace($SdkRoot)) { throw "Set ANDROID_SDK_ROOT or ANDROID_HOME to the Android SDK root." }
+
+  $NdkRoot = Join-Path $SdkRoot "ndk/27.2.12479018"
+  $Clang = Join-Path $NdkRoot "toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe"
+
+From the ma-fork directory, after running the patch generator:
+
+  sh tools/apply-patches.sh
+  & $Clang --target=aarch64-linux-android24 -std=gnu99 -O2 -Wall -Wextra -Wpedantic -Ibuild -Iext tests/atomic_capabilities.c -o build/atomic_capabilities_android_arm64 -lm -ldl -pthread
+
+Inspect the result with the NDK's llvm-readelf.exe or another ELF inspection
+tool. It must report Machine: AArch64.
+
+C. Android ARM64 runtime
+
+First connect an actual ARM64 Android device or start an ARM64 AVD:
+
+  adb devices -l
+  adb shell getprop ro.product.cpu.abilist
+
+Do not proceed with runtime claims unless the device ABI list contains
+arm64-v8a. An x86_64-only emulator is not an ARM64 runtime.
+
+Then:
+
+  adb push build/atomic_capabilities_android_arm64 /data/local/tmp/
+  adb shell chmod 755 /data/local/tmp/atomic_capabilities_android_arm64
+  adb shell /data/local/tmp/atomic_capabilities_android_arm64
+
+Save the complete output. A successful build alone must not be recorded as
+the Android lock-free runtime result.
+
 ======================================================================
 END OF CORE-TEST-028M
 ======================================================================
