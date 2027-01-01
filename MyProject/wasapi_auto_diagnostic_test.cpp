@@ -56,6 +56,11 @@ constexpr IID kAudioMeterInformationIid = {
     0xC02216F6, 0x8C67, 0x4B5B, {0x9D, 0x00, 0xD0, 0x08, 0xE7, 0x3E, 0x00, 0x64}
 };
 
+// KSJACK_DESCRIPTION2 capability flags from the Windows audio topology API.
+// Some MinGW header revisions provide the interface/structure without the symbolic macros.
+constexpr DWORD kJackPresenceDetectCapability = 0x00000001u;
+constexpr DWORD kJackDynamicFormatChangeCapability = 0x00000002u;
+
 
 class Logger {
 public:
@@ -284,35 +289,86 @@ std::string getJackTelemetry(IMMDevice* device) {
     HRESULT hr = device->Activate(__uuidof(IDeviceTopology), CLSCTX_ALL, nullptr,
         reinterpret_cast<void**>(topology.put()));
     if (FAILED(hr)) return "jackTopologyHr=" + hexHr(hr);
-
     ComPtr<IConnector> endpointConnector;
     hr = topology->GetConnector(0, endpointConnector.put());
     if (FAILED(hr)) return "jackGetConnectorHr=" + hexHr(hr);
-
     ComPtr<IConnector> adapterConnector;
     hr = endpointConnector->GetConnectedTo(adapterConnector.put());
     if (FAILED(hr)) return "jackGetConnectedToHr=" + hexHr(hr);
-
     ComPtr<IPart> adapterPart;
     hr = adapterConnector->QueryInterface(__uuidof(IPart), reinterpret_cast<void**>(adapterPart.put()));
     if (FAILED(hr)) return "jackQueryPartHr=" + hexHr(hr);
-
     ComPtr<IKsJackDescription> jackDescription;
     hr = adapterPart->Activate(CLSCTX_INPROC_SERVER, __uuidof(IKsJackDescription),
         reinterpret_cast<void**>(jackDescription.put()));
     if (FAILED(hr)) return "jackDescriptionUnavailableHr=" + hexHr(hr);
-
     UINT jackCount = 0;
     hr = jackDescription->GetJackCount(&jackCount);
     if (FAILED(hr)) return "jackGetCountHr=" + hexHr(hr);
 
+    // IsConnected is ambiguous unless the driver advertises jack-presence detection.
+    // Query IKsJackDescription2 on this bridge-pin part before interpreting it.
+    ComPtr<IKsJackDescription2> jackDescription2;
+    const HRESULT desc2ActivateHr = adapterPart->Activate(
+        CLSCTX_INPROC_SERVER, __uuidof(IKsJackDescription2),
+        reinterpret_cast<void**>(jackDescription2.put()));
+    UINT jackCount2 = 0;
+    HRESULT desc2CountHr = desc2ActivateHr;
+    if (SUCCEEDED(desc2ActivateHr)) {
+        desc2CountHr = jackDescription2->GetJackCount(&jackCount2);
+    }
+    const char* desc2Status = FAILED(desc2ActivateHr) ? "UNAVAILABLE" :
+        (FAILED(desc2CountHr) ? "COUNT_FAILED" : "AVAILABLE");
+
     std::ostringstream out;
-    out << "jackCount=" << jackCount;
+    out << "jackCount=" << jackCount
+        << " jackDesc2ActivateHr=" << hexHr(desc2ActivateHr)
+        << " jackDesc2GetCountHr=" << hexHr(desc2CountHr)
+        << " jackDesc2Status=" << desc2Status
+        << " jackDesc2Count=" << (SUCCEEDED(desc2CountHr) ? jackCount2 : 0)
+        << " jackCountsMatch="
+        << ((SUCCEEDED(desc2CountHr) && jackCount == jackCount2) ? "YES" : "NO");
+
     for (UINT index = 0; index < jackCount; ++index) {
         KSJACK_DESCRIPTION description{};
-        hr = jackDescription->GetJackDescription(index, &description);
-        out << " jack" << index << "Hr=" << hexHr(hr);
-        if (SUCCEEDED(hr)) {
+        const HRESULT descriptionHr = jackDescription->GetJackDescription(index, &description);
+        const bool desc2IndexAvailable = SUCCEEDED(desc2CountHr) && index < jackCount2;
+        KSJACK_DESCRIPTION2 description2{};
+        HRESULT description2Hr = E_NOINTERFACE;
+        bool hasDescription2 = false;
+        if (desc2IndexAvailable) {
+            description2Hr = jackDescription2->GetJackDescription2(index, &description2);
+            hasDescription2 = SUCCEEDED(description2Hr);
+        }
+
+        const bool presenceDetectionSupported = hasDescription2 &&
+            ((description2.JackCapabilities & kJackPresenceDetectCapability) != 0);
+        const char* presenceDetectionText = !hasDescription2 ? "UNKNOWN" :
+            (presenceDetectionSupported ? "YES" : "NO");
+        const char* physicalPresenceText = "UNKNOWN";
+        if (FAILED(descriptionHr)) {
+            physicalPresenceText = "UNKNOWN_JACK_DESCRIPTION_QUERY_FAILED";
+        } else if (!hasDescription2) {
+            physicalPresenceText = "UNKNOWN_CAPABILITY_QUERY_UNAVAILABLE";
+        } else if (!presenceDetectionSupported) {
+            physicalPresenceText = "UNRELIABLE_NO_PRESENCE_DETECTION";
+        } else {
+            physicalPresenceText = description.IsConnected ? "PRESENT" : "NOT_PRESENT";
+        }
+
+        out << " jack" << index << "Hr=" << hexHr(descriptionHr)
+            << " jack" << index << "Desc2IndexAvailable=" << (desc2IndexAvailable ? 1 : 0);
+        if (desc2IndexAvailable) out << " jack" << index << "Desc2Hr=" << hexHr(description2Hr);
+        out << " jack" << index << "PresenceDetectionSupported=" << presenceDetectionText
+            << " jack" << index << "PhysicalPresence=" << physicalPresenceText;
+        if (hasDescription2) {
+            out << " jack" << index << "JackCapabilities=0x"
+                << std::uppercase << std::hex << description2.JackCapabilities
+                << std::dec << std::nouppercase
+                << " jack" << index << "DynamicFormatChangeSupported="
+                << ((description2.JackCapabilities & kJackDynamicFormatChangeCapability) ? 1 : 0);
+        }
+        if (SUCCEEDED(descriptionHr)) {
             out << " jack" << index << "IsConnected=" << (description.IsConnected ? 1 : 0)
                 << " jack" << index << "ConnectionType=" << static_cast<unsigned>(description.ConnectionType)
                 << " jack" << index << "GeoLocation=" << static_cast<unsigned>(description.GeoLocation)
@@ -321,7 +377,6 @@ std::string getJackTelemetry(IMMDevice* device) {
     }
     return out.str();
 }
-
 float getDefaultEndpointPeak(IMMDeviceEnumerator* enumerator, std::string& endpointId,
                              HRESULT& result, std::string& jackTelemetry) {
     ComPtr<IMMDevice> device;
@@ -418,10 +473,11 @@ int main(int argc, char** argv) {
         std::cerr << "Cannot open log file: " << logPath << '\n';
         return 2;
     }
-    log.line("TEST_FORMAT=WASAPI_AUTO_DIAGNOSTIC_V2");
+    log.line("TEST_FORMAT=WASAPI_AUTO_DIAGNOSTIC_V3");
     log.line(std::string("DURATION_SECONDS=") + std::to_string(durationSeconds));
     log.line("AUTOMATION_MODE=NO_USER_PROMPTS_NO_DEVICE_DISABLE_NO_DEFAULT_POLICY_MUTATION");
     log.line("NOTE=Physical unplug/replug cannot be initiated safely by software; any OS-reported events are captured automatically.");
+    log.line("NOTE=IsConnected_is_trustworthy_only_when_JACKDESC2_PRESENCE_DETECT_CAPABILITY_is_set; otherwise_physical_presence_is_not_inferred.");
 
     const HRESULT comHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(comHr)) {
@@ -541,7 +597,7 @@ int main(int argc, char** argv) {
     const bool recoveredAfterEvent = anyOsTransition && stats.deviceRecoveries > 0 && healthy;
     log.line(std::string("AUTOMATIC_RESULT=") + (recoveredAfterEvent ? "PASS_TRANSITION_AND_RECOVERY_OBSERVED" :
         (healthy && anyOsTransition ? "OS_TRANSITION_OBSERVED_RECOVERY_NOT_CONFIRMED" :
-         (healthy ? "PASS_NO_OS_TRANSITION_OBSERVED_DURING_WINDOW" : "FAIL_BACKEND_UNHEALTHY"))));
+         (healthy ? "INCONCLUSIVE_NO_OS_TRANSITION_OBSERVED_DURING_WINDOW" : "FAIL_BACKEND_UNHEALTHY"))));
 
     engine.stopAll(false);
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
