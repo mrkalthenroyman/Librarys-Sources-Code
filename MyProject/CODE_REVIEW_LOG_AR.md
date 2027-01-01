@@ -1,6 +1,6 @@
 # سجل المراجعة الشاملة للكود — MyProject
 
-> **حالة السجل:** الجرد الأولي مكتمل، والتدقيق الفني جارٍ. اكتملت مراجعة `CMakeLists.txt` و`audio.h` و`audio_internal.h` و`audio_engine.cpp` و`audio_dsp.cpp` و`audio_legacy.cpp` و`audio_tests.cpp` و`audio_wasapi.cpp` و`miniaudio.h` و`miniaudio_fader_tests.c` بنسبة 100% وسُجلت النتائج؛ بقية الملفات لم يبدأ فحصها بعد.
+> **حالة السجل:** الجرد الأولي مكتمل، والتدقيق الفني جارٍ. اكتملت مراجعة `CMakeLists.txt` و`audio.h` و`audio_internal.h` و`audio_engine.cpp` و`audio_dsp.cpp` و`audio_legacy.cpp` و`audio_tests.cpp` و`audio_wasapi.cpp` و`miniaudio.h` و`miniaudio_fader_tests.c` و`wasapi_auto_diagnostic_test.cpp` بنسبة 100% وسُجلت النتائج؛ بقية الملفات لم يبدأ فحصها بعد.
 
 ## 1. هدف السجل وقاعدة الاكتمال
 
@@ -53,7 +53,7 @@
 
 | مجموعة الملفات | العدد | وضع المراجعة |
 |---|---:|---|
-| الشيفرة المصدرية والترويسات | 13 | 10 ملفات مكتملة من 13؛ 3 لم يبدأ فحصها |
+| الشيفرة المصدرية والترويسات | 13 | 11 ملفاً مكتملاً من 13؛ ملفان لم يبدأ فحصهما |
 | إعداد البناء | 1 | 100% — مفحوص بالكامل |
 | التوثيق وسجلات القرارات السابقة | 5 | 0% — غير مفحوص |
 | أدوات التشغيل | 1 | 0% — غير مفحوص |
@@ -83,7 +83,7 @@
 - [x] `MyProject/miniaudio.h` — **مفحوص 100% تفاضلياً** — Blob: `28fb95cfcbb5` — قورنت النسخة كاملةً مع `miniaudio.h.orig`، وفُحصت جميع مناطق الاختلاف المحلية؛ راجع القسم 15. لا يعني ذلك تدقيقاً مستقلاً لكل كود miniaudio الموروث غير المعدّل.
 - [ ] `MyProject/miniaudio.h.orig` — **غير مفحوص** (0%) — Blob: `02d2a91841fb`
 - [x] `MyProject/miniaudio_fader_tests.c` — **مفحوص 100% ساكناً** — Blob: `12f0a972752e` — أُغلقت المراجعة في 2027-01-01؛ راجع القسم 16.
-- [ ] `MyProject/wasapi_auto_diagnostic_test.cpp` — **غير مفحوص** (0%) — Blob: `162355022b35`
+- [x] `MyProject/wasapi_auto_diagnostic_test.cpp` — **مفحوص 100% ساكناً** — Blob: `162355022b35` — أُغلقت المراجعة في 2027-01-01؛ راجع القسم 17.
 - [ ] `MyProject/wasapi_diagnostic_test.cpp` — **غير مفحوص** (0%) — Blob: `207f903d7cde`
 - [ ] `MyProject/wasapi_smoke_test.cpp` — **غير مفحوص** (0%) — Blob: `62467caefeca`
 
@@ -747,7 +747,52 @@
 **اكتملت المراجعة الساكنة لـ `miniaudio_fader_tests.c` بنسبة 100%، من الأسطر 1 إلى 83.** سُجلت 3 ملاحظات تخص فشل setup، وقراءة مخرجات غير مهيأة بعد فشل المعالجة، وعدم اكتمال تأكيد منحنى fade. لم تُشغّل الاختبارات ولم يتغير كود الاختبار أو المكتبة.
 
 ---
-## 17. سجل الملاحظات والعيوب والقرارات
+## 17. التدقيق الفني التفصيلي — `MyProject/wasapi_auto_diagnostic_test.cpp`
+
+**الملف:** `MyProject/wasapi_auto_diagnostic_test.cpp`  
+**Blob SHA:** `162355022b359d9110878518e810d9b0ee0765c9`  
+**النطاق:** الأسطر 1–613 كاملة.  
+**المراجع المرتبطة:** `audio.h` و`audio_engine.cpp` و`audio_internal.h` و`audio_wasapi.cpp` و`CMakeLists.txt` وواجهات Windows MMDevice/DeviceTopology/EndpointVolume.  
+**نوع الفحص:** قراءة ساكنة كاملة لتدفق main، وإشعارات COM، وعمليات enumeration والـ jack telemetry، والـ meter والـ engine stats والنتيجة النهائية ودورة التنظيف. لم يُشغّل البرنامج على Windows في هذه الجولة.
+
+### 17.1 الملاحظات الفنية
+
+| المعرّف | الأسطر | التصنيف / الأولوية | الدليل والأثر | المعالجة والتحقق المقترح | الحالة |
+|---|---|---|---|---|---|
+| CR-AUTODIAG-0001 | 65–74، 177–225 | callback حاجب يخالف عقد MMNotificationClient / متوسطة إلى عالية | جميع callbacks في `EndpointObserver` تستدعي `Logger::line()`. هذه الدالة تنتظر `std::mutex` عبر `lock_guard`، وتنفذ `std::flush` للكونسول و`file_.flush()` لكل حدث. أحداث properties قد تتكرر؛ لذلك قد تنتظر callback على تنازع القفل أو قرص بطيء/ممتلئ بدلاً من العودة سريعاً. توثيق Microsoft ينص على أن callbacks الخاصة بـ `IMMNotificationClient` يجب أن تكون nonblocking وألا تنتظر على synchronization objects. التأخير لا يخصم frames مباشرةً من خيط الصوت، لكنه يعرقل تسليم/معالجة إشعارات endpoint وقد يسبب backlog ويشوّه زمن الحدث. | اجعل callback يلتقط حقولاً صغيرة فقط في queue محدودة nonblocking، ثم ينفذ خيط logger منفصل تحويل النص والكتابة والـ flush. لا تستخدم mutex أو file/console I/O أو allocations غير محدودة داخل callback. أضف ضغط إشعارات متزامن مع logger بطيء وتحقق أن callback latency تبقى محدودة وأن queue overflow يتم عده والإبلاغ عنه. | مفتوحة — نمط callback الحالي حاجب بصورة صريحة. |
+| CR-AUTODIAG-0002 | 196–225 | استثناءات C++ قد تعبر حدود COM callback / متوسطة | callbacks تبني `std::string` عبر concatenation و`narrow()`، و`OnPropertyValueChanged()` يستخدم `std::ostringstream`؛ ويمكن أن ترمي هذه العمليات `std::bad_alloc` أو استثناءات تخصيص أخرى. لا توجد `try/catch` داخل أي callback. إذا خرج استثناء C++ من دالة COM تُستدعى عبر vtable/RPC، فقد ينهي thread أو يفسد سلوك مستدعي COM بدلاً من إرجاع HRESULT صالح. هذه المخاطرة تزيد لأن callback يستدعي logger الذي ينشئ strings ويكتب streams. | اجعل حدود callbacks لا تسمح بخروج أي استثناء: catch `std::bad_alloc` وأي استثناء آخر وأعد HRESULT مناسباً، مع تجنب إنشاء نص/ostringstream داخل callback قدر الإمكان. أضف fault injection للتخصيص داخل كل callback وتحقق من عدم عبور exception وأن العدادات/الـ queue لا تفسد. | مفتوحة — لا توجد exception barrier عند حدود COM. |
+| CR-AUTODIAG-0003 | 217–224 | تسجيل PROPERTYKEY غير كامل / منخفضة | `OnPropertyValueChanged()` يطبع `fmtid.Data1` و`Data2` و`Data3` و`pid`، لكنه يهمل `fmtid.Data4[8]`. GUID يتكون من Data1/Data2/Data3/Data4؛ لذلك السجل لا يحتوي معرف fmtid كاملاً، وقد تتطابق النصوص الناتجة لمفتاحين يختلفان في Data4، ما يصعّب تحديد أي property تغيرت ويحد من قيمة تحليل أحداث V3/V4. | أضف الثمانية bytes من `Data4` بصيغة hex ثابتة إلى السجل أو استخدم formatter موحد لـ GUID/PROPERTYKEY. اختبر GUIDين متماثلين في Data1–Data3 مختلفين في Data4 وتأكد أن التمثيل النصي يميزهما. | مفتوحة — البيانات المسجلة لا تمثل كامل GUID. |
+| CR-AUTODIAG-0004 | 593–601 | property event تُحسب كأنها endpoint transition / متوسطة | `anyOsTransition` يضم `observer->properties()` إلى state/add/remove/default counters. ثم يستخدم المتغير في `recoveredAfterEvent` وفي وصف `AUTOMATIC_RESULT` برسائل `OS_TRANSITION_OBSERVED...`. تغيير property لا يثبت تبدل حالة endpoint أو إضافته/إزالته أو انتقال default device؛ لذا قد ينتج التقرير `OS_TRANSITION_OBSERVED_RECOVERY_NOT_CONFIRMED` أو حتى `PASS_TRANSITION_AND_RECOVERY_OBSERVED` لمجرد property update. هذا هو classifier false positive المعروف في قراءة نتائج V3. | افصل المفاهيم: `anyNotification` يشمل properties؛ `anyEndpointTransition` يشمل state/add/remove/default فقط. استخدم الثانية في عبارات transition/recovery، واطبع property events كفئة مستقلة. أضف اختباراً: property-only => notification=1 وtransition=0 ونتيجة transition تظل inconclusive؛ ثم اختبر كل فئة انتقال منفردة. | مفتوحة — نتيجة نهائية قد تعلن انتقالاً لم يقع. |
+| CR-AUTODIAG-0005 | 547–601 | لا يوجد ربط زمني/سببي بين notification وdevice recovery / متوسطة | `recoveredAfterEvent` يُحسب فقط من `anyOsTransition` و`stats.deviceRecoveries > 0` في snapshot نهائي. العداد تراكمي ولا يُلتقط عند كل event؛ لذا recovery حصل قبل transition أو بسبب عطل مختلف في وقت سابق يكفي لتمرير شرط «transition and recovery observed». حتى مع استبعاد properties، الشرط لا يثبت أن recovery وقع بعد transition المعني. | التقط baseline recovery counter قبل فترة الملاحظة، وراقب زيادة العداد بعد transition ذي timestamp محدد، واربط recovery بالـ endpoint ID/وقت الحدث إن أمكن. استخدم monotonic timestamps أو sequence ids، واطبع `recoveryDeltaAfterTransition` بدلاً من boolean مبني على counter نهائي غير مرتبط. اختبر recovery قبل event وevent بعد recovery، وevent يتبعه recovery، وevent بلا recovery. | مفتوحة — احتمال false positive في إثبات recovery. |
+| CR-AUTODIAG-0006 | 498–510، 573–610 | نافذة جمع الأحداث لا تتطابق مع نافذة baseline/final counters / متوسطة | تؤخذ لقطة `BEFORE` عند السطر 498 قبل إنشاء/تسجيل observer عند 499–504؛ أي event يقع بين اللقطة والتسجيل لن يدخل callback counters. وفي الطرف الآخر، تُقرأ counters وتُطبع عند 576–580 ثم تُحسب النتيجة، بينما لا يتم unregister إلا عند 607 بعد `stopAll/shutdown` وانتظار 300ms؛ أي event يصل بعد قراءة العدادات وقبل unregister قد يظهر في log event line لكنه لا يدخل `OS_NOTIFICATION_COUNTS` أو `AUTOMATIC_RESULT`. polling كل 5 ثوان قد يلتقط فقط default console ID ولا يعوض جميع state/add/remove/property events المفقودة. | سجل observer قبل baseline snapshot، ثم خذ snapshot بعد registration وحدد baseline sequencing، أو أجرِ reconciliation snapshot. في النهاية أوقف مرحلة observation وألغِ التسجيل بنجاح وانتظر انتهاء callbacks قبل أخذ العدادات النهائية وإصدار النتيجة. وثق حدود نافذة القياس. اختبر event يحدث تحديداً أثناء بدء التسجيل وآخر أثناء الإغلاق. | مفتوحة — توجد نافذتا فقد محتمل للأحداث. |
+| CR-AUTODIAG-0007 | 154–160، 163–174 | تسرب موارد COM عند فشل تخصيص/تحويل / منخفضة | `getDeviceId()` يأخذ `LPWSTR raw` من `IMMDevice::GetId()` ثم ينشئ `std::wstring value(raw)` قبل `CoTaskMemFree(raw)`. إذا فشل تخصيص wstring، لن يصل التنفيذ إلى تحرير ذاكرة COM؛ وهذا تكرار لنمط `CR-WASAPI-0003` في ملف التشخيص. كذلك `getFriendlyName()` يهيئ `PROPVARIANT` ثم يستدعي `PropVariantClear()` بعد تحويل الاسم؛ إذا رمى `narrow()` أثناء إنشاء string، لن ينفذ `PropVariantClear()`، فتتسرب قيمة PROPVARIANT/ذاكرتها. لا توجد معالجة عامة للاستثناءات في main. | استخدم RAII deleter لـ LPWSTR يضمن `CoTaskMemFree`، وRAII wrapper لـ PROPVARIANT يستدعي `PropVariantClear` عند كل خروج/استثناء. اختبر fault injection بعد نجاح GetId/GetValue وقبل اكتمال النسخ، وتحقق من تحرير كل الموارد. | مفتوحة — استثناء تخصيص يترك COM-owned resources دون تحرير. |
+| CR-AUTODIAG-0008 | 532–533، 542–543، 607–608 | تجاهل فشل إلغاء تسجيل COM observer قبل تحريره / منخفضة إلى متوسطة | كل مسارات الخروج تستدعي `UnregisterEndpointNotificationCallback(observer)` وتتجاهل HRESULT ثم تستدعي `observer->Release()`. توثيق Microsoft يوضح أن Register/Unregister لا يستدعيان AddRef/Release نيابةً عن التطبيق، وأن التطبيق مسؤول عن إبقاء callback object حياً حتى إلغاء التسجيل؛ لذا يجب معرفة أن إلغاء التسجيل تم بنجاح قبل إسقاط المرجع الأخير. إذا فشل unregister وبقي التسجيل فعلياً، فإن Release يحذف الكائن بينما قد تبقى الخدمة قادرة على استدعاء مؤشّره، كما أن `Logger&` داخله ستنتهي حياتها بعد رجوع main. لا نزعم أن هذا يحدث في المسار الطبيعي؛ الخطر في مسار HRESULT failure غير المفحوص. | تحقق من HRESULT في كل مسار، ولا تحرر observer أو logger ownership قبل تأكيد unregister/تأمين lifetime بديل. اجمع cleanup في RAII registration guard، وسجل فشل unregister مع طريقة آمنة للإبقاء على callback والـ logger حتى نهاية عمر enumerator/process. أضف اختبار فشل unregister إن أمكن عبر wrapper/mock. | مفتوحة — cleanup يعتمد على نجاح غير متحقق. |
+| CR-AUTODIAG-0009 | 69–74 | فشل الكتابة إلى ملف النتائج لا يُبلّغ / منخفضة | `Logger::line()` يفحص `file_` قبل الكتابة، ثم يكتب ويستدعي `flush()` لكنه لا يفحص `fail()`/`bad()` بعد ذلك ولا يسجل حالة فشل sticky. إذا امتلأ القرص أو انقطعت الكتابة بعد نجاح فتح الملف، سيستمر البرنامج في طباعة console، بينما يتوقف ملف النتائج عن استقبال أسطر لاحقة بصمت؛ وقد ينهي الاختبار بنجاح دون سجل مكتمل. | افحص stream state بعد كل write/flush أو على الأقل عند الإغلاق، وسجل `LOG_FILE_WRITE_FAILED` إلى stderr/console مع status flag ينعكس في نهاية الاختبار أو exit code. تجنب محاولة إعادة الكتابة إلى stream فاشل بلا إبلاغ. اختبر مسار disk-full أو streambuf يفشل. | مفتوحة — قد يكون ملف التقرير جزئياً دون علامة فشل. |
+| CR-AUTODIAG-0010 | 469–471، 550–571 | مدخل مدة التشغيل غير محقق ولا يوجد حد أعلى / منخفضة | `std::atoi(argv[2])` لا يميز النص غير الرقمي من الصفر، ولا يوفر مساراً موثوقاً لاكتشاف overflow إذا تجاوز النص مجال `int`. لا يوجد حد أعلى لمدة الاختبار؛ يمكن إدخال INT_MAX أو قيمة كبيرة جداً لتشغيل حلقة لسنوات، وعند `durationSeconds==INT_MAX` فإن زيادة متغير الحلقة `second` بعد آخر دورة قد تتجاوز signed int. القيمة السالبة/الصفرية تُقص إلى 10 دون توضيح للمستخدم. | استخدم `strtol` أو `std::from_chars` مع فحص كامل النص وrange، وحد أقصى عملي موثق (مثلاً مدة قصوى يحددها test harness)، وأعد exit code/usage error عند مدخل malformed أو تجاوز الحدود بدلاً من القص الصامت. اجعل عداد الحلقة من نوع واسع وتجنب overflow. اختبر null/empty/abc/negative/0/INT_MAX/out-of-range. | مفتوحة — parsing/range غير محكومين. |
+
+### 17.2 نقاط فُحصت ولم يظهر فيها خلل مباشر
+
+- `ComPtr<T>` غير قابل للنسخ ويحرر الواجهة عبر `Release()`، و`put()` يحرر القيمة السابقة قبل تمرير عنوان المؤشر إلى COM؛ لا يظهر double release في الاستخدامات الحالية.
+- `CoInitializeEx(COINIT_MULTITHREADED)` يقبل `S_OK` و`S_FALSE` لأن الفحص يستخدم `FAILED`، ويُوازن بـ `CoUninitialize()` من `CoScope`. عند فشل COM init يعود قبل إنشاء `CoScope`، وهذا صحيح.
+- ترتيب `EndpointObserver` في مسار النجاح الطبيعي هو register ثم unregister ثم Release؛ عدم وجود AddRef إضافي بعد التسجيل ليس خطأ، لأن توثيق Microsoft يوضح أن هاتين الدالتين لا تستدعيان AddRef/Release، وعلى التطبيق الاحتفاظ بمرجع callback بنفسه.
+- تعريف MinGW المحلي لـ `IAudioMeterInformation` يطابق ترتيب الواجهات الأربع بعد `IUnknown` في هذه الواجهة، ويستخدم GUID ثابتاً معروفاً بدلاً من الاعتماد على `__uuidof` للـ shim.
+- `getJackTelemetry()` لا يستنتج presence من `IsConnected` إلا عندما ينجح `IKsJackDescription2` وتكون `JACKDESC2_PRESENCE_DETECT_CAPABILITY` مضبوطة؛ وعند غياب capability أو الاستعلام يعيد UNKNOWN/UNRELIABLE. كما يحدّد عدد jack من `IKsJackDescription` ولا يفهرس Description2 إلا إذا كان index ضمن `jackCount2`.
+- `makeTone()` يتحقق من finite frequency/amplitude والحد Nyquist والـ amplitude قبل تحويل PCM إلى int16؛ والقيم الثابتة المستخدمة في main تقع ضمن المجال.
+- `oneShotStarted` يمثل نجاح الحصول على VoiceHandle/إدراج الطلب، والسطر النهائي يسميه `ONE_SHOT_PROBE_WAS_QUEUED`، لذا لا نزعم أنه دليل مستقل على سماع one-shot؛ هذا التسمية متسقة مع معنى المتغير.
+- لا يُغيّر الاختبار سياسة default endpoint ولا يعطّل أجهزة، ولا يحاول إنشاء unplug/replug اصطناعي؛ هذه الحدود موضحة في header/log messages وهي قرار أمان صحيح.
+
+### 17.3 مصادر عقد Windows ذات الصلة
+
+- [Microsoft Learn — IMMNotificationClient](https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nn-mmdeviceapi-immnotificationclient): callback methods should be nonblocking and should not wait on synchronization objects.
+- [Microsoft Learn — RegisterEndpointNotificationCallback](https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nf-mmdeviceapi-immdeviceenumerator-registerendpointnotificationcallback): register/unregister do not call the callback object's AddRef/Release; client owns its lifetime.
+- [Microsoft Learn — UnregisterEndpointNotificationCallback](https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nf-mmdeviceapi-immdeviceenumerator-unregisterendpointnotificationcallback): documents HRESULT results including E_NOTFOUND.
+
+### 17.4 قرار هذا الملف
+
+**اكتملت المراجعة الساكنة لـ `wasapi_auto_diagnostic_test.cpp` بنسبة 100%، من الأسطر 1 إلى 613.** سُجلت 10 ملاحظات فنية تخص blocking COM callbacks، سلامة exception boundary، اكتمال PROPERTYKEY، تصنيف transition/recovery، نافذة جمع الأحداث، إدارة موارد COM، نتيجة logger، والتحقق من duration. لم يُشغّل البرنامج على Windows ولم يتغير كود الاختبار.
+
+---
+## 18. سجل الملاحظات والعيوب والقرارات
 
 سنسجل كل ملاحظة برقم ثابت لا يتغير، حتى بعد إصلاحها. القالب:
 
@@ -778,6 +823,7 @@
 | `audio_wasapi.cpp` | `CR-WASAPI-0001` إلى `CR-WASAPI-0004` | 4 |
 | `miniaudio.h` | `CR-MINIAUDIO-0001` إلى `CR-MINIAUDIO-0006` | 6 |
 | `miniaudio_fader_tests.c` | `CR-FADETEST-0001` إلى `CR-FADETEST-0003` | 3 |
+| `wasapi_auto_diagnostic_test.cpp` | `CR-AUTODIAG-0001` إلى `CR-AUTODIAG-0010` | 10 |
 
 تفاصيل الملاحظات وأدلتها وحلولها المقترحة موجودة في قسمي التدقيق التفصيلي لكل ملف. لا تُحذف هذه المعرّفات عند إصلاح المشكلات؛ بل تتغير الحالة ويضاف دليل التحقق.
 
@@ -787,12 +833,12 @@
 - **INV-0002 — انقسام V2/V3 بين الفروع:** `main` يحتفظ بمصدر V2 في ملف التشخيص الآلي، بينما فرع V3 هو الذي يحتوي كود فحص `IKsJackDescription2`. وفي المقابل رُفعت نتائج جولة V3 الأخيرة إلى main. يلزم إبقاء ربط الاختبار بالمصدر الذي أنتجه دقيقاً.
 - **INV-0003 — نتائج اختبار غير مكتملة في إحدى المجلدات:** مجلد `203846` على main يحتوي ثلاثة ملفات فقط بحسب الجرد؛ لا نفترض أنه سجل اختبار كامل. سنحدد لاحقاً هل هو تشغيل مقطوع أم رفع جزئي.
 
-## 18. عدادات التقدم
+## 19. عدادات التقدم
 
 - الملفات الفريدة المدرجة: **148 / 148**.
-- ملفات مفحوصة 100%: **10 / 148 (6.76%)**.
+- ملفات مفحوصة 100%: **11 / 148 (7.43%)**.
 - ملفات قيد الفحص: **0**.
-- ملفات لم يبدأ فحصها: **138**.
+- ملفات لم يبدأ فحصها: **137**.
 - ملاحظات الجرد الأولية: **3**.
 - ملاحظات التدقيق الفني في CMakeLists.txt: **7**.
 - ملاحظات التدقيق الفني في audio.h: **20**.
@@ -804,8 +850,9 @@
 - ملاحظات التدقيق الفني في audio_wasapi.cpp: **4**.
 - ملاحظات التدقيق التفاضلي في miniaudio.h: **6**.
 - ملاحظات التدقيق الفني في miniaudio_fader_tests.c: **3**.
+- ملاحظات التدقيق الفني في wasapi_auto_diagnostic_test.cpp: **10**.
 
-## 19. سجل جلسات المراجعة
+## 20. سجل جلسات المراجعة
 
 | التاريخ | الملف/النطاق | ما تم إنجازه | نتيجة الجلسة |
 |---|---|---|---|
@@ -820,8 +867,9 @@
 | 2027-01-01 | MyProject/audio_wasapi.cpp | مراجعة الأسطر 1–395، وتتبع COM/endpoint notifications/format parsing وPCM serialization وخيط WASAPI ودورة stream والأحداث والاستعادة، مع فحص برامج smoke/diagnostic المرتبطة. | اكتمل 100% ساكناً؛ 4 ملاحظات جديدة، ولم تُشغّل اختبارات على جهاز Windows ولم يتغير كود التنفيذ. |
 | 2027-01-01 | MyProject/miniaudio.h | قراءة النسخة الحالية والمرجع كاملين (99,554/99,516 سطراً)، ومقارنة كاملة بمحاذاة مناطق الإضافة؛ تحليل كتل fader ذات المؤشر السالب، `set_fade_ex`، helper توقيت engine، handoff الذري، وتبعيات CMake/الاختبار. | اكتملت المراجعة التفاضلية للتغييرات المحلية 100%؛ 6 ملاحظات فنية مسجلة. المقاطع غير المعدلة ثبت تطابقها الحرفي مع `.orig`؛ لم تُشغّل اختبارات ولم يُعدّل كود المكتبة. |
 | 2027-01-01 | MyProject/miniaudio_fader_tests.c | مراجعة الأسطر 1–83، وفحص CHECK وinitFader وجميع حالات future/already-started/extreme offsets، والتحقق من CMake/CTest وتعريف MA_NO_ENGINE. | اكتمل 100% ساكناً؛ 3 ملاحظات جديدة، دون تشغيل الاختبارات أو تعديل كود الاختبار. |
+| 2027-01-01 | MyProject/wasapi_auto_diagnostic_test.cpp | مراجعة الأسطر 1–613، وتتبع COM/MMDevice notifications وLogger وendpoint snapshots وjack capability وpeak meter وengine stats وتصنيف النتيجة والتنظيف، والتحقق من عقود callback الرسمية. | اكتمل 100% ساكناً؛ 10 ملاحظات فنية جديدة، ولم يُشغّل على Windows ولم يتغير كود الاختبار. |
 
-## 20. قواعد الحفاظ على السجل
+## 21. قواعد الحفاظ على السجل
 
 1. لا نحذف الملاحظات بعد الإصلاح؛ نحدّث الحالة ونضيف دليلاً على الإصلاح.
 2. لا تعني حالة [x] أن جميع ملاحظات الملف قد أُصلحت؛ إنها تعني أن مراجعة الملف وتسجيل كل ما أمكن إثباته قد اكتملت.
