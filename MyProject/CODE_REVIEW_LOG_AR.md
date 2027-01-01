@@ -53,7 +53,7 @@
 
 | مجموعة الملفات | العدد | وضع المراجعة |
 |---|---:|---|
-| الشيفرة المصدرية والترويسات | 15 | 0% — غير مفحوص |
+| الشيفرة المصدرية والترويسات | 13 | 0% — غير مفحوص |
 | إعداد البناء | 1 | 0% — غير مفحوص |
 | التوثيق وسجلات القرارات السابقة | 5 | 0% — غير مفحوص |
 | أدوات التشغيل | 1 | 0% — غير مفحوص |
@@ -80,14 +80,13 @@
 - [ ] `MyProject/audio_legacy.cpp` — **غير مفحوص** (0%) — Blob: `1dd208a7abea`
 - [ ] `MyProject/audio_tests.cpp` — **غير مفحوص** (0%) — Blob: `0e786a4a5258`
 - [ ] `MyProject/audio_wasapi.cpp` — **غير مفحوص** (0%) — Blob: `f54294777d3c`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CompilerIdC/CMakeCCompilerId.c` — **غير مفحوص** (0%) — Blob: `baf4c90096dd`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CompilerIdCXX/CMakeCXXCompilerId.cpp` — **غير مفحوص** (0%) — Blob: `5f5d4357e092`
 - [ ] `MyProject/miniaudio.h` — **غير مفحوص** (0%) — Blob: `28fb95cfcbb5`
 - [ ] `MyProject/miniaudio.h.orig` — **غير مفحوص** (0%) — Blob: `02d2a91841fb`
 - [ ] `MyProject/miniaudio_fader_tests.c` — **غير مفحوص** (0%) — Blob: `12f0a972752e`
 - [ ] `MyProject/wasapi_auto_diagnostic_test.cpp` — **غير مفحوص** (0%) — Blob: `162355022b35`
 - [ ] `MyProject/wasapi_diagnostic_test.cpp` — **غير مفحوص** (0%) — Blob: `207f903d7cde`
 - [ ] `MyProject/wasapi_smoke_test.cpp` — **غير مفحوص** (0%) — Blob: `62467caefeca`
+
 
 ### B. إعداد البناء
 
