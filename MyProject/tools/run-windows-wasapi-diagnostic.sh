@@ -127,8 +127,8 @@ capture_windows_audio_devices "$DEV_AFTER"
         echo "OVERALL_RESULT=BASIC_TESTS_PASS"
         if [[ -f "$RUNTIME_LOG" ]]; then
             grep -E '^(AUTOMATIC_RESULT|OS_ENDPOINT_NOTIFICATION_OBSERVED|WINDOWS_ENDPOINT_SIGNAL_OBSERVED|FINAL_DEVICE_RECOVERIES|ONE_SHOT_PROBE_WAS_QUEUED|MAX_ENDPOINT_PEAK_OBSERVED)=' "$RUNTIME_LOG" || true
-        echo "--- Jack capability baseline ---"
-        grep '| T0_BASELINE |' "$RUNTIME_LOG" || true
+            echo "--- Jack capability baseline ---"
+            grep '| T0_BASELINE |' "$RUNTIME_LOG" || true
         fi
     else
         echo "OVERALL_RESULT=CHECK_LOGS"
