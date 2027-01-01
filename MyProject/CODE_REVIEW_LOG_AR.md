@@ -933,7 +933,7 @@
 
 ---
 
-### 20.5 أجزاء أولية تمت مراجعتها ولم يظهر فيها خلل مؤكد حتى الآن
+### 20.6 أجزاء أولية تمت مراجعتها ولم يظهر فيها خلل مؤكد حتى الآن
 
 - `MA_SIZE_MAX` و`MA_SIZE_MAX_IS_64BIT` و`ma_copy_memory_64/ma_zero_memory_64` تمت معاينة منطقها الأولي؛ استخدام `MA_SIZEOF_PTR` يفترض تطابق عرض المؤشر و`size_t`، وهو صحيح على أهداف Windows/Linux/Android/Apple المعتادة التي يستهدفها المشروع، لكنه يبقى افتراض منصة ينبغي توثيقه إذا أضيفت ABI غير معتادة.
 - helper `ma_uint64_mul_checked()` يتحقق من الضرب قبل التنفيذ ويحافظ على output كما هو عند الفشل. `ma_get_pcm_frame_range_size()` و`ma_get_array_size_in_bytes()` تتحقق من NULL/format/channels والضرب وحد `MA_SIZE_MAX` قبل commit للنتائج.
@@ -944,7 +944,7 @@
 - إضافة `ma_device__handle_duplex_callback_playback()` تملأ بقية output frames بالصمت إذا لم تستطع إنتاجها، لمنع تسريب محتوى سابق/غير مهيأ إلى خرج الجهاز؛ في المقطع الذي فُحص يتحرك مؤشر الإخراج مع عدد الإطارات المنتجة، ثم يبدأ ملء الصمت من موضع الإطار التالي.
 - يجب مواصلة فحص بقية تنفيذ كل مجموعة؛ هذه الملاحظات لا تعني إغلاق أقسام WASAPI أو DirectSound أو WinMM أو PulseAudio أو JACK أو CoreAudio أو decoders أو resource manager.
 
-### 20.6 مراجع فنية للتحقق من العقود
+### 20.7 مراجع فنية للتحقق من العقود
 
 - [Microsoft Learn — waveInPrepareHeader](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveinprepareheader) و[waveOutPrepareHeader](https://learn.microsoft.com/en-us/previous-versions/dd743868%28v%3Dvs.85%29): تعيدان `MMRESULT` يحدد نجاح prepare أو فشله، ويُضبط `WHDR_PREPARED` عند النجاح.
 - [Microsoft Learn — waveInUnprepareHeader](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveinunprepareheader): يجب استدعاؤها قبل تحرير buffer.
@@ -956,7 +956,7 @@
 - POSIX semaphore object/value contract: [sem_init(3p)](https://man.archlinux.org/man/sem_init.3p.en) و[Linux sem_init(3)](https://man7.org/linux/man-pages/man3/sem_init.3.html).
 - Windows format descriptor: [WAVEFORMATEX](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/ns-mmeapi-waveformatex) و[IAudioClient::IsFormatSupported](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-isformatsupported).
 
-### 20.7 قرار المرحلة الحالية
+### 20.8 قرار المرحلة الحالية
 
 **مراجعة `miniaudio.h.orig` لا تزال قيد التنفيذ.** أُنجز التحقق من منشأ الملف ومقارنته بالـ upstream، ومراجعة أولية لحدود الحساب العامة وواجهات notification وsemaphore/OpenSL/CoreAudio وWindows WASAPI وDirectSound وWinMM. أصبحت 15 ملاحظة أولية مسجلة؛ بينها regression محلي في native semaphore، وبقية الملاحظات الحالية موروثة/تتعلق بعقد baseline. لا تزال مجموعات POSIX/Apple والصوت والـ decoders وResource Manager وبقية المناطق المشتركة بحاجة إلى مراجعة. لم تُشغّل اختبارات ولم يتغير أي كود.
 
