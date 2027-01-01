@@ -1,6 +1,6 @@
 # سجل المراجعة الشاملة للكود — MyProject
 
-> **حالة السجل:** الجرد الأولي مكتمل، والتدقيق الفني جارٍ. اكتملت مراجعة `CMakeLists.txt` و`audio.h` و`audio_internal.h` و`audio_engine.cpp` و`audio_dsp.cpp` و`audio_legacy.cpp` و`audio_tests.cpp` و`audio_wasapi.cpp` و`miniaudio.h` و`miniaudio_fader_tests.c` و`wasapi_auto_diagnostic_test.cpp` و`wasapi_diagnostic_test.cpp` بنسبة 100% وسُجلت النتائج؛ بقية الملفات لم يبدأ فحصها بعد.
+> **حالة السجل:** الجرد الأولي مكتمل، والتدقيق الفني جارٍ. اكتملت مراجعة `CMakeLists.txt` و`audio.h` و`audio_internal.h` و`audio_engine.cpp` و`audio_dsp.cpp` و`audio_legacy.cpp` و`audio_tests.cpp` و`audio_wasapi.cpp` و`miniaudio.h` و`miniaudio_fader_tests.c` و`wasapi_auto_diagnostic_test.cpp` و`wasapi_diagnostic_test.cpp` و`wasapi_smoke_test.cpp` بنسبة 100% وسُجلت النتائج؛ بقية الملفات لم يبدأ فحصها بعد.
 
 ## 1. هدف السجل وقاعدة الاكتمال
 
@@ -53,7 +53,7 @@
 
 | مجموعة الملفات | العدد | وضع المراجعة |
 |---|---:|---|
-| الشيفرة المصدرية والترويسات | 13 | 11 ملفاً مكتملاً من 13؛ ملفان لم يبدأ فحصهما |
+| الشيفرة المصدرية والترويسات | 13 | 12 ملفاً مكتملاً من 13؛ ملف واحد لم يبدأ فحصه |
 | إعداد البناء | 1 | 100% — مفحوص بالكامل |
 | التوثيق وسجلات القرارات السابقة | 5 | 0% — غير مفحوص |
 | أدوات التشغيل | 1 | 0% — غير مفحوص |
@@ -85,7 +85,7 @@
 - [x] `MyProject/miniaudio_fader_tests.c` — **مفحوص 100% ساكناً** — Blob: `12f0a972752e` — أُغلقت المراجعة في 2027-01-01؛ راجع القسم 16.
 - [x] `MyProject/wasapi_auto_diagnostic_test.cpp` — **مفحوص 100% ساكناً** — Blob: `162355022b35` — أُغلقت المراجعة في 2027-01-01؛ راجع القسم 17.
 - [x] `MyProject/wasapi_diagnostic_test.cpp` — **مفحوص 100% ساكناً** — Blob: `207f903d7cde` — أُغلقت المراجعة في 2027-01-01؛ راجع القسم 18.
-- [ ] `MyProject/wasapi_smoke_test.cpp` — **غير مفحوص** (0%) — Blob: `62467caefeca`
+- [x] `MyProject/wasapi_smoke_test.cpp` — **مفحوص 100% ساكناً** — Blob: `62467caefeca` — أُغلقت المراجعة في 2027-01-01؛ راجع القسم 19.
 
 
 ### B. إعداد البناء
@@ -807,7 +807,7 @@
 | CR-DIAG-0001 | 273–290 | مدة probe تخالف تعليمات الاختبار / منخفضة | رسالة `PHASE_2_PREP` تقول إن الاختبار سيشغل «quiet 30-second one-shot tone»، لكن `makeTone(48000, 48000u * 60u, ...)` ينشئ صوتاً طوله 60 ثانية، كما يؤكد سجل `ONE_SHOT_PROBE_STARTED` النص `duration=60s`. يختلف دليل التشغيل المكتوب عن السلوك الفعلي؛ وقد يخطط المستخدم لتوقيت فصل الجهاز على أساس 30 ثانية بينما الاختبار ينتظر/يعرض 60 ثانية. | وحّد المدة في ثابت واحد `kOneShotProbeSeconds` واستخدمه في عدد الإطارات ورسالة المستخدم ورسالة السجل. أضف فحصاً حسابياً/اختباراً يثبت أن المدة المسجلة تطابق `frames/rate`. | مفتوحة — تناقض مباشر بين التعليمات والتنفيذ. |
 | CR-DIAG-0002 | 278–307 | one-shot قد ينتهي قبل تنفيذ إجراء الفصل / متوسطة | يُنشأ one-shot بطول 60 ثانية ويُدرج قبل استدعاء `waitForAction()` الذي ينتظر إدخال المستخدم دون مهلة. إذا احتاج المستخدم أكثر من 60 ثانية لفصل/تعطيل الجهاز، تنتهي النغمة قبل وقوع الحدث؛ ثم يبدأ `monitor()` بعد أن يعلن المستخدم أن الإجراء اكتمل. بذلك قد لا توجد أي one-shot نشطة أثناء إعادة فتح الجهاز، رغم أن التقرير يسجل `ONE_SHOT_PROBE_STARTED` و`AFTER_DISCONNECT_ONE_SHOT_CHECK`. لا يتم فحص حالة `oneShotHandle` بعد التعافي ولا وجود output للصوت تحديداً. | لا تبدأ مؤقت probe قبل انتظار المستخدم. اطلب الجاهزية أولاً، ثم ابدأ probe بفترة كافية/looped controlled source مباشرةً قبل طلب التنفيذ الفوري، أو استخدم probe loopable ويوقفه البرنامج بعد انتهاء نافذة المراقبة. سجّل/تحقق من أن الصوت كان نشطاً عند لحظة الانقطاع وعند أول render بعد recovery، ولا تكتف بنجاح enqueue. اختبر تأخير المستخدم أكثر من مدة probe الحالية. | مفتوحة — نافذة الإجراء البشري غير محدودة مقابل probe محدودة. |
 | CR-DIAG-0003 | 262–271، 292–307، 309–319، 327–347 | نسبة recovery إلى مرحلة المستخدم غير محكمة / متوسطة | `beforeSwitchRecoveries` و`beforeDisconnectRecoveries` و`beforeReconnectRecoveries` تُلتقط قبل عرض prompt وانتظار المستخدم. الزمن بين baseline وقيام المستخدم بالإجراء غير محدد؛ لذلك أي recovery يقع أثناء الانتظار قبل أن يبدل المستخدم الجهاز/يفصله/يعيده سيظهر ضمن phase delta وكأنه مرتبط بالإجراء. ثم يحسب `HOTSWAP_RESULT` من `finalStats.deviceRecoveries > 0` بصورة كلية ولا يستخدم deltas المسجلة في القرار؛ كما أن exit code النهائي يعيد 0 متى نجح `basicPass` حتى إن لم تحدث recovery في أي مرحلة. التقرير إذن يجمع deltas للمراجعة اليدوية لكنه لا يثبت causality ولا يجعل حالة hot-swap قابلة للتمييز آلياً عن basic health. | خذ baseline الخاص بكل مرحلة بعد تأكيد المستخدم أنه أكمل الإجراء مباشرةً وقبل نافذة monitor، أو أضف علامة زمنية واضحة قبل وبعد الإجراء. اجعل النتيجة التفصيلية مستقلة عن `BASIC_RESULT`، وقرر صراحةً هل exit code يمثل صحة backend فقط أم نجاح سيناريو hot-swap. إذا كان المطلوب automation قابل للفرز، استخدم exit code منفصلاً أو ملف نتيجة فيه basic/recovery status لكل مرحلة. اختبر recovery أثناء prompt وقبل الإجراء، وrecovery أثناء monitor، وعدم recovery مطلقاً. | مفتوحة — phase attribution وexit contract لا يمثلان تحققاً من التعافي لكل إجراء. |
-| CR-DIAG-0004 | 166–178، 211–347 | لا توجد exception boundary للبرنامج / منخفضة إلى متوسطة | `makeTone()` ينشئ `std::vector`، وبناء السجلات يستخدم `std::string`/`std::ostringstream`، والـ Logger ينشئ نص timestamp ويكتب عبر streams. هذه العمليات يمكن أن ترمي `std::bad_alloc` أو `std::length_error` أو استثناءات stream إذا فُعّلت exceptions. لا يوجد `try/catch` حول `main` أو مراحل التجربة؛ لذلك قد يخرج البرنامج دون سجل منظم أو تنفيذ مسار توقف/إغلاق المحرك عند فشل تخصيص بعد `initialize()`. بعض الموارد لها destructors، لكن لا توجد guard مخصصة تربط shutdown/النتيجة/ملف السجل بكل مسارات الاستثناء. | أضف top-level exception boundary مع RAII لإغلاق المحرك وتسجيل النتيجة، مع ضمان أن معالجة OOM نفسها لا تعتمد على تخصيصات جديدة. يمكن أيضاً حصر catch حول بناء الصوت/الرسائل وإرجاع status واضح. اختبر fault injection بعد initialize وقبل/أثناء makeTone وlogging. | مفتوحة — استثناءات التخصيص لا تتحول إلى فشل تشخيصي مضبوط. |
+| CR-DIAG-0004 | 166–178، 211–347 في `wasapi_diagnostic_test.cpp`؛ و16–46، 51–153 في `wasapi_smoke_test.cpp` | لا توجد exception boundary للبرنامج / منخفضة إلى متوسطة | `makeTone()` ينشئ `std::vector`، وبناء السجلات يستخدم `std::string`/`std::ostringstream`، والـ Logger ينشئ نص timestamp ويكتب عبر streams. هذه العمليات يمكن أن ترمي `std::bad_alloc` أو `std::length_error` أو استثناءات stream إذا فُعّلت exceptions. لا يوجد `try/catch` حول `main` أو مراحل التجربة؛ لذلك قد يخرج البرنامج دون سجل منظم أو تنفيذ مسار توقف/إغلاق المحرك عند فشل تخصيص بعد `initialize()`. بعض الموارد لها destructors، لكن لا توجد guard مخصصة تربط shutdown/النتيجة/ملف السجل بكل مسارات الاستثناء. | أضف top-level exception boundary مع RAII لإغلاق المحرك وتسجيل النتيجة، مع ضمان أن معالجة OOM نفسها لا تعتمد على تخصيصات جديدة. يمكن أيضاً حصر catch حول بناء الصوت/الرسائل وإرجاع status واضح. اختبر fault injection بعد initialize وقبل/أثناء makeTone وlogging. | مفتوحة — استثناءات التخصيص لا تتحول إلى فشل تشخيصي مضبوط. |
 
 ### 18.2 ملاحظات سابقة تمتد إلى هذا الملف — لا نكرر جذورها
 
@@ -832,7 +832,44 @@
 **اكتملت المراجعة الساكنة لـ `wasapi_diagnostic_test.cpp` بنسبة 100%، من الأسطر 1 إلى 350.** سُجلت 4 ملاحظات جديدة تخص تناقض مدة probe، واحتمال انتهائها أثناء انتظار الإجراء، وإسناد recovery إلى مرحلة غير دقيقة، وغياب exception boundary. كما رُبطت مشكلتا logger وsnapshot بالملاحظات السابقة دون تكرار معرفاتهما. لم يُشغّل البرنامج على Windows ولم يتغير كود الاختبار.
 
 ---
-## 19. سجل الملاحظات والعيوب والقرارات
+## 19. التدقيق الفني التفصيلي — `MyProject/wasapi_smoke_test.cpp`
+
+**الملف:** `MyProject/wasapi_smoke_test.cpp`  
+**Blob SHA:** `62467caefeca27abb445719a3981686f2c4c6ad8`  
+**النطاق:** الأسطر 1–154 كاملة.  
+**المراجع المرتبطة:** `audio.h` و`audio_engine.cpp` و`audio_internal.h` و`audio_dsp.cpp` و`audio_wasapi.cpp` و`CMakeLists.txt` و`wasapi_diagnostic_test.cpp` و`wasapi_auto_diagnostic_test.cpp`.  
+**نوع الفحص:** قراءة ساكنة كاملة لتوليد stereo/mono PCM، وتهيئة WASAPI، وتسلسل تشغيل 2D/3D، وتحريك voice، وlow-pass toggling، وفترة hot-swap، وإحصاءات النهاية وشروط الخروج. لم يُشغّل على Windows.
+
+### 19.1 الملاحظات الفنية
+
+| المعرّف | الأسطر | التصنيف / الأولوية | الدليل والأثر | المعالجة والتحقق المقترح | الحالة |
+|---|---|---|---|---|---|
+| CR-SMOKE-0001 | 127–132، 138–153 | hot-swap غير مختبر فعلياً رغم تسمية الاختبار / متوسطة | نافذة hot-swap مدتها 2.5 ثانية فقط (`100 × 25ms`) ويُطلب من المستخدم أن «يحاول» تبديل جهاز Windows خلالها دون prompt انتظار/تأكيد أو رصد endpoint identity. `deviceRecoveries` يُطبع فقط ولا يدخل شرط النجاح، والبرنامج يرجع 0 إذا كان `renderedFrames>0` و`droppedCommands==0` حتى لو لم يحدث أي تبديل أو recovery. من غير المرجح أن تتيح 2.5 ثانية إكمال فتح Settings وتغيير الجهاز، وحتى إذا لم يبدّل المستخدم شيئاً يبقى الاختبار PASS. لذلك يختبر هذا الجزء استمرار backend لفترة قصيرة، ولا يثبت hot-swap. | افصل Smoke Playback عن Hot-swap. اجعل hot-swap خطوة تفاعلية تنتظر تأكيد المستخدم أو تعتمد endpoint notifications/polling وهوية endpoint، ثم قس recovery delta بعد الإجراء. إذا كانت hot-swap اختيارية، اطبع `SKIPPED/INCONCLUSIVE` ولا تعرضها كجزء تم اجتيازه من smoke. اختبر بدون تبديل وبوجود تبديل ناجح وفشل recovery. | مفتوحة — شرط النتيجة لا يثبت الفرضية المسماة. |
+| CR-SMOKE-0002 | 67–69، 138–153 | شرط صحة نهائي لا يكشف توقف backend بعد أول render / متوسطة | يلتقط `initStats.backendRunning` بعد initialize ويطبعه فقط، لكن في النهاية لا يشمل شرط `stats.backendRunning` ولا `err.occurrences`/مرحلة الخطأ؛ النجاح يعتمد فقط على `stats.renderedFrames != 0` و`stats.droppedCommands == 0`. إذا عمل backend وأنتج بعض الإطارات ثم توقف/فشل قبل نهاية السيناريو، سيبقى `renderedFrames>0` ويمكن للبرنامج أن يرجع 0 مع `backendRunning=false` أو أخطاء backend متراكمة. هذا يجعل final health weaker من واجهة الإحصاءات المتاحة. | اجعل pass criterion يشمل `stats.initialized` و`stats.backendRunning`، وافحص backend error وفق سياسة معلنة (مثلاً لا يوجد خطأ حرج مستمر أو فشل غير متعافٍ)، مع طباعة stage/code/occurrences. قِس صحة backend في عدة نقاط أثناء الاختبار لا في النهاية فقط. أضف اختباراً يوقف backend بعد أن renderedFrames أصبحت غير صفرية ثم يتحقق من nonzero exit. | مفتوحة — false pass ممكن بعد عطل لاحق. |
+| CR-SMOKE-0003 | 71–88، 90–125، 138–153 | لا يوجد تحقق من خروج صوت مسموع / متوسطة | كل التأكيدات تعتمد على نجاح `play2D/play3D` في الحصول على handle، نجاح `updateVoice`، وارتفاع `renderedFrames`. هذه إشارات برمجية إلى قبول الصوت ومعالجة/إرسال إطارات، لكنها لا تثبت أن الإشارة وصلت من DAC أو أن الجهاز غير muted أو أن volume/route الفيزيائي يسمح بسماعها. لا يوجد loopback capture/meter أو خطوة تطلب من المشغّل تأكيد سماع left/right stereo والـ 3D pulse، و`renderedFrames` يمكن أن يتقدم مع endpoint muted أو output inaudible. لذلك قد يسمى الاختبار «Live playback» ويمر رغم عدم سماع أي صوت. | أضف مستوى تحقق صريحاً: على الأقل prompt للمستخدم لتأكيد اليسار ثم اليمين ثم استمرار الـ 3D، أو loopback capture على endpoint مناسب لمقارنة RMS/الترددات بعد render، مع التمييز بين `ENGINE_RENDER_PASS` و`AUDIBLE_OUTPUT_CONFIRMED`. لا تعتبر frame counter وحده دليل audibility. اختبر endpoint muted وvolume صفر/غير مسموع، ثم جهازاً يعمل. | مفتوحة — فجوة بين software render والتحقق الفيزيائي للصوت. |
+
+### 19.2 نقاط فُحصت ولم يظهر فيها خلل حسابي مباشر
+
+- `makeStereoPingPong()` يضمن `frames>=2` قبل حساب `half=frames/2`، فلا توجد قسمة modulo على صفر. حد `frames<=SIZE_MAX/2` يمنع overflow في `frames*2` عند تحديد عدد عناصر المتجه؛ حجم المتجه الفعلي يبقى خاضعاً لحدود `vector::max_size` والتخصيص.
+- `makeMonoPulse()` يستخدم rate موجباً وعدد frames موجباً، ويولد عينات من مزيج 220/440 Hz عند 22,050 Hz؛ Nyquist يظل أعلى من الترددين. القيم المستخدمة حالياً ثابتة وصحيحة.
+- سعة `makeStereoPingPong` لا تتجاوز 0.35 قبل int16 conversion، وسعة `makeMonoPulse` مقيدة بـ `std::clamp` إلى `[-1,1]`، لذلك التحويل إلى int16 لا يتجاوز النطاق.
+- `stereo` عبارة عن 72,000 frame عند 48kHz = 1.5 ثانية؛ 36,000 frame لكل قناة اختبارية، والـ modulo envelope لا يخرج عن حدود المتجه. `pulse` مدته ثانية واحدة ويعمل looping في مسار 3D.
+- `play2D` و`play3D` يتحقق الاختبار من مقابضهما، كما يتحقق من نتيجة كل `updateVoice()`؛ إذا فشل قبول الأمر أو تعذر المقبض يظهر failure مبكر ويتبع ذلك shutdown.
+- الحلقة 3D تنفذ 150 خطوة × 25ms ≈ 3.75 ثانية؛ والتحويل من `sin/cos` إلى float في نطاق ±1800 آمن. low-pass يُضبط عند step 50 ثم يعاد إلى bypass عند step 100.
+- `stopAll(false)` يتبعها انتظار 50ms ثم `collectGarbage()` قبل snapshots؛ لا يظهر استخدام مباشر لمؤشر PCM منتهي العمر.
+- CMake يبني هذا الهدف على Windows ضمن WASAPI tools، وعدم تسجيل WASAPI smoke ضمن CTest مغطى مسبقاً في `CR-CMAKE-0003`؛ لا نكرر مشكلة registration هنا.
+
+### 19.3 ملاحظات سابقة تمتد إلى هذا الملف
+
+- **`CR-DIAG-0004`:** هذا البرنامج أيضاً ينشئ `std::vector` لمخازن PCM ولا يضع exception boundary على `main`; تم توسيع نطاق نفس مشكلة عدم تحويل OOM/`length_error` إلى نتيجة smoke مضبوطة. لا نكررها كمعرف جديد.
+- **`CR-AUDIOH-0007`:** `setListener()` و`setEnvironmentLowPass()` واجهتان `void`، فلا يستطيع الاختبار التحقق من قبول كل command بصورة فردية. عداد `droppedCommands` النهائي يلتقط بعض حالات الرفض، لكنه لا يثبت تطبيق كل إعداد؛ لا ننشئ تكراراً للملاحظة العامة.
+
+### 19.4 قرار هذا الملف
+
+**اكتملت المراجعة الساكنة لـ `wasapi_smoke_test.cpp` بنسبة 100%، من الأسطر 1 إلى 154.** سُجلت 3 ملاحظات جديدة تخص اختبار hot-swap، وشرط صحة backend النهائي، وغياب قياس audibility. وُسّعت الملاحظة `CR-DIAG-0004` لتشمل غياب exception boundary في هذا الملف أيضاً. لم يُشغّل الاختبار على Windows ولم يتغير كود التنفيذ.
+
+---
+## 20. سجل الملاحظات والعيوب والقرارات
 
 سنسجل كل ملاحظة برقم ثابت لا يتغير، حتى بعد إصلاحها. القالب:
 
@@ -865,6 +902,7 @@
 | `miniaudio_fader_tests.c` | `CR-FADETEST-0001` إلى `CR-FADETEST-0003` | 3 |
 | `wasapi_auto_diagnostic_test.cpp` | `CR-AUTODIAG-0001` إلى `CR-AUTODIAG-0010` | 10 |
 | `wasapi_diagnostic_test.cpp` | `CR-DIAG-0001` إلى `CR-DIAG-0004` | 4 |
+| `wasapi_smoke_test.cpp` | `CR-SMOKE-0001` إلى `CR-SMOKE-0003` | 3 |
 
 تفاصيل الملاحظات وأدلتها وحلولها المقترحة موجودة في قسمي التدقيق التفصيلي لكل ملف. لا تُحذف هذه المعرّفات عند إصلاح المشكلات؛ بل تتغير الحالة ويضاف دليل التحقق.
 
@@ -874,12 +912,12 @@
 - **INV-0002 — انقسام V2/V3 بين الفروع:** `main` يحتفظ بمصدر V2 في ملف التشخيص الآلي، بينما فرع V3 هو الذي يحتوي كود فحص `IKsJackDescription2`. وفي المقابل رُفعت نتائج جولة V3 الأخيرة إلى main. يلزم إبقاء ربط الاختبار بالمصدر الذي أنتجه دقيقاً.
 - **INV-0003 — نتائج اختبار غير مكتملة في إحدى المجلدات:** مجلد `203846` على main يحتوي ثلاثة ملفات فقط بحسب الجرد؛ لا نفترض أنه سجل اختبار كامل. سنحدد لاحقاً هل هو تشغيل مقطوع أم رفع جزئي.
 
-## 20. عدادات التقدم
+## 21. عدادات التقدم
 
 - الملفات الفريدة المدرجة: **148 / 148**.
-- ملفات مفحوصة 100%: **12 / 148 (8.11%)**.
+- ملفات مفحوصة 100%: **13 / 148 (8.78%)**.
 - ملفات قيد الفحص: **0**.
-- ملفات لم يبدأ فحصها: **136**.
+- ملفات لم يبدأ فحصها: **135**.
 - ملاحظات الجرد الأولية: **3**.
 - ملاحظات التدقيق الفني في CMakeLists.txt: **7**.
 - ملاحظات التدقيق الفني في audio.h: **20**.
@@ -893,8 +931,9 @@
 - ملاحظات التدقيق الفني في miniaudio_fader_tests.c: **3**.
 - ملاحظات التدقيق الفني في wasapi_auto_diagnostic_test.cpp: **10**.
 - ملاحظات التدقيق الفني في wasapi_diagnostic_test.cpp: **4**.
+- ملاحظات التدقيق الفني في wasapi_smoke_test.cpp: **3**.
 
-## 21. سجل جلسات المراجعة
+## 22. سجل جلسات المراجعة
 
 | التاريخ | الملف/النطاق | ما تم إنجازه | نتيجة الجلسة |
 |---|---|---|---|
@@ -911,8 +950,9 @@
 | 2027-01-01 | MyProject/miniaudio_fader_tests.c | مراجعة الأسطر 1–83، وفحص CHECK وinitFader وجميع حالات future/already-started/extreme offsets، والتحقق من CMake/CTest وتعريف MA_NO_ENGINE. | اكتمل 100% ساكناً؛ 3 ملاحظات جديدة، دون تشغيل الاختبارات أو تعديل كود الاختبار. |
 | 2027-01-01 | MyProject/wasapi_auto_diagnostic_test.cpp | مراجعة الأسطر 1–613، وتتبع COM/MMDevice notifications وLogger وendpoint snapshots وjack capability وpeak meter وengine stats وتصنيف النتيجة والتنظيف، والتحقق من عقود callback الرسمية. | اكتمل 100% ساكناً؛ 10 ملاحظات فنية جديدة، ولم يُشغّل على Windows ولم يتغير كود الاختبار. |
 | 2027-01-01 | MyProject/wasapi_diagnostic_test.cpp | مراجعة الأسطر 1–350، وتتبع initialize/playback والـ baseline والمراحل اليدوية الثلاث، one-shot probe وrecovery deltas وhealth/result/exit code والـ cleanup، ومقارنة نقاط التصميم مع V3 auto test. | اكتمل 100% ساكناً؛ 4 ملاحظات جديدة، وتوسيع CR-AUTODIAG-0009 وCR-INTERNAL-0006، دون تشغيل على Windows أو تعديل كود. |
+| 2027-01-01 | MyProject/wasapi_smoke_test.cpp | مراجعة الأسطر 1–154، والتحقق من توليد PCM stereo/mono والحسابات والعينة، initialize، 2D/3D playback وupdateVoice وlow-pass، نافذة hot-swap وشروط final stats/exit code. | اكتمل 100% ساكناً؛ 3 ملاحظات جديدة، وتوسيع CR-DIAG-0004، دون تشغيل على Windows أو تعديل كود. |
 
-## 22. قواعد الحفاظ على السجل
+## 23. قواعد الحفاظ على السجل
 
 1. لا نحذف الملاحظات بعد الإصلاح؛ نحدّث الحالة ونضيف دليلاً على الإصلاح.
 2. لا تعني حالة [x] أن جميع ملاحظات الملف قد أُصلحت؛ إنها تعني أن مراجعة الملف وتسجيل كل ما أمكن إثباته قد اكتملت.
