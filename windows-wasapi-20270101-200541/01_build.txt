@@ -1,0 +1,2 @@
+[1/2] Linking C executable miniaudio_fader_tests.exe
+[2/2] Linking CXX executable wasapi_diagnostic_test.exe
