@@ -327,7 +327,7 @@ std::string getJackTelemetry(IMMDevice* device) {
         << " jackDesc2Status=" << desc2Status
         << " jackDesc2Count=" << (SUCCEEDED(desc2CountHr) ? jackCount2 : 0)
         << " jackCountsMatch="
-        << ((SUCCEEDED(desc2CountHr) && jackCount == jackCount2) ? "YES" : "NO");
+        << (FAILED(desc2CountHr) ? "UNKNOWN" : (jackCount == jackCount2 ? "YES" : "NO"));
 
     for (UINT index = 0; index < jackCount; ++index) {
         KSJACK_DESCRIPTION description{};
@@ -377,6 +377,7 @@ std::string getJackTelemetry(IMMDevice* device) {
     }
     return out.str();
 }
+
 float getDefaultEndpointPeak(IMMDeviceEnumerator* enumerator, std::string& endpointId,
                              HRESULT& result, std::string& jackTelemetry) {
     ComPtr<IMMDevice> device;
