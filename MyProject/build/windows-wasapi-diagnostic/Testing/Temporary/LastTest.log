@@ -1,0 +1,36 @@
+Start testing: Jan 01 20:05 West Bank Gaza Standard Time
+----------------------------------------------------------
+1/2 Testing: audio_engine_tests
+1/2 Test: audio_engine_tests
+Command: "C:/Users/Mr Kalthen Roy Man/Desktop/MyProject/build/windows-wasapi-diagnostic/audio_tests.exe"
+Directory: C:/Users/Mr Kalthen Roy Man/Desktop/MyProject/build/windows-wasapi-diagnostic
+"audio_engine_tests" start time: Jan 01 20:05 West Bank Gaza Standard Time
+Output:
+----------------------------------------------------------
+Running full audio engine tests...
+Tests: 10690, Failures: 0
+<end of output>
+Test time =   0.17 sec
+----------------------------------------------------------
+Test Passed.
+"audio_engine_tests" end time: Jan 01 20:05 West Bank Gaza Standard Time
+"audio_engine_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+2/2 Testing: miniaudio_fader_tests
+2/2 Test: miniaudio_fader_tests
+Command: "C:/Users/Mr Kalthen Roy Man/Desktop/MyProject/build/windows-wasapi-diagnostic/miniaudio_fader_tests.exe"
+Directory: C:/Users/Mr Kalthen Roy Man/Desktop/MyProject/build/windows-wasapi-diagnostic
+"miniaudio_fader_tests" start time: Jan 01 20:05 West Bank Gaza Standard Time
+Output:
+----------------------------------------------------------
+miniaudio fader checks: PASS (0 failures)
+<end of output>
+Test time =   0.01 sec
+----------------------------------------------------------
+Test Passed.
+"miniaudio_fader_tests" end time: Jan 01 20:05 West Bank Gaza Standard Time
+"miniaudio_fader_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Jan 01 20:05 West Bank Gaza Standard Time
