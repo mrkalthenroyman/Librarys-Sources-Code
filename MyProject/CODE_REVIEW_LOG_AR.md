@@ -1,6 +1,6 @@
 # سجل المراجعة الشاملة للكود — MyProject
 
-> **حالة السجل:** الجرد الأولي مكتمل، والتدقيق الفني جارٍ. اكتملت مراجعة `CMakeLists.txt` و`audio.h` و`audio_internal.h` و`audio_engine.cpp` و`audio_dsp.cpp` و`audio_legacy.cpp` و`audio_tests.cpp` بنسبة 100% وسُجلت النتائج؛ بقية الملفات لم يبدأ فحصها بعد.
+> **حالة السجل:** الجرد الأولي مكتمل، والتدقيق الفني جارٍ. اكتملت مراجعة `CMakeLists.txt` و`audio.h` و`audio_internal.h` و`audio_engine.cpp` و`audio_dsp.cpp` و`audio_legacy.cpp` و`audio_tests.cpp` و`audio_wasapi.cpp` بنسبة 100% وسُجلت النتائج؛ بقية الملفات لم يبدأ فحصها بعد.
 
 ## 1. هدف السجل وقاعدة الاكتمال
 
@@ -53,7 +53,7 @@
 
 | مجموعة الملفات | العدد | وضع المراجعة |
 |---|---:|---|
-| الشيفرة المصدرية والترويسات | 13 | 7 ملفات مكتملة من 13؛ 6 لم يبدأ فحصها |
+| الشيفرة المصدرية والترويسات | 13 | 8 ملفات مكتملة من 13؛ 5 لم يبدأ فحصها |
 | إعداد البناء | 1 | 100% — مفحوص بالكامل |
 | التوثيق وسجلات القرارات السابقة | 5 | 0% — غير مفحوص |
 | أدوات التشغيل | 1 | 0% — غير مفحوص |
@@ -79,7 +79,7 @@
 - [x] `MyProject/audio_internal.h` — **مفحوص 100%** — Blob: `bc38693e1ece` — أُغلقت المراجعة في 2027-01-01؛ راجع القسم 9.
 - [x] `MyProject/audio_legacy.cpp` — **مفحوص 100%** — Blob: `1dd208a7abea` — أُغلقت المراجعة في 2027-01-01؛ راجع القسم 12.
 - [x] `MyProject/audio_tests.cpp` — **مفحوص 100%** — Blob: `0e786a4a5258` — أُغلقت المراجعة في 2027-01-01؛ راجع القسم 13.
-- [ ] `MyProject/audio_wasapi.cpp` — **غير مفحوص** (0%) — Blob: `f54294777d3c`
+- [x] `MyProject/audio_wasapi.cpp` — **مفحوص 100%** — Blob: `f54294777d3c` — أُغلقت المراجعة في 2027-01-01؛ راجع القسم 14.
 - [ ] `MyProject/miniaudio.h` — **غير مفحوص** (0%) — Blob: `28fb95cfcbb5`
 - [ ] `MyProject/miniaudio.h.orig` — **غير مفحوص** (0%) — Blob: `02d2a91841fb`
 - [ ] `MyProject/miniaudio_fader_tests.c` — **غير مفحوص** (0%) — Blob: `12f0a972752e`
@@ -631,7 +631,49 @@
 **اكتملت المراجعة الساكنة لـ `audio_tests.cpp` بنسبة 100%، من الأسطر 1 إلى 485.** سُجلت 3 ملاحظات جديدة تخص موثوقية assertions وسلامة setup واكتمال التحقق من non-finite، وربطت فجوات التغطية الأخرى بالملاحظات السابقة منعاً للتكرار. لم تُشغّل الاختبارات ولم يتغير أي ملف كود.
 
 ---
-## 14. سجل الملاحظات والعيوب والقرارات
+## 14. التدقيق الفني التفصيلي — `MyProject/audio_wasapi.cpp`
+
+**الملف:** `MyProject/audio_wasapi.cpp`  
+**Blob SHA:** `f54294777d3c8b070fe033f575f6ddbbef776828`  
+**النطاق:** الأسطر 1–395 كاملة.  
+**المراجع المرتبطة:** `audio.h` و`audio_internal.h` و`audio_engine.cpp` و`audio_dsp.cpp` و`CMakeLists.txt` و`wasapi_smoke_test.cpp` و`wasapi_diagnostic_test.cpp` و`wasapi_auto_diagnostic_test.cpp`.  
+**نوع الفحص:** قراءة ساكنة كاملة لتكامل COM، endpoint notifications، صيغة الخرج، تحويل PCM، إنشاء WASAPI، خيط backend، event loop، الاستعادة، وإدارة الموارد. جرى فحص طبيعة برامج WASAPI المرتبطة لتحديد نوع التغطية؛ لم تُشغّل على جهاز Windows في هذه الجلسة.
+
+### 14.1 الملاحظات الفنية
+
+| المعرّف | الأسطر | التصنيف / الأولوية | الدليل والأثر | المعالجة والتحقق المقترح | الحالة |
+|---|---|---|---|---|---|
+| CR-WASAPI-0001 | 220–233، 299–315 | تراجع صامت في اكتشاف تبديل/إزالة endpoint / متوسطة | إنشاء `deviceChangeEvent` اختياري، وإن فشل `CreateEventW` لا يسجل خطأ ولا يمنع استمرار backend. وإذا نجح إنشاء الحدث لكن فشل `new (nothrow) DeviceNotifier` أو `RegisterEndpointNotificationCallback`، لا تسجل أي ملاحظة وتظل قيمة `deviceChangeEvent` غير null؛ لذلك يضيفها backend إلى `WaitForMultipleObjects` رغم أنها لن تُرسل إليها إشعارات. كذلك فشل `GetId()` يترك `currentId_` فارغاً، وعندها لا تتطابق إشعارات `OnDeviceStateChanged/OnDeviceRemoved` مع endpoint. المسار الدوري كل 200ms يستدعي `GetCurrentPadding()` فقط ولا يعيد فحص هوية default endpoint؛ إذا تغير default endpoint وبقي الجهاز القديم صالحاً، فقد يستمر المحرك في إخراج الصوت إلى الجهاز القديم دون اكتشاف التبديل. | اجعل نتيجة إعداد notifier واضحة: إما فشل تهيئة backend في وضع يطلب hot-swap موثوقاً، أو سجّل degraded mode وألغِ حدثاً لن يستخدم، مع fallback حقيقي يعيد استعلام `eRender/eConsole` وendpoint ID خلال polling. سجّل مراحل/رموز فشل CreateEvent/GetId/Register، وأضف اختباراً بحقن فشل كل مرحلة ثم تغيير default endpoint مع إبقاء endpoint السابق فعالاً. | مفتوحة — مسار degraded mode لا يضمن إعادة اكتشاف default endpoint. |
+| CR-WASAPI-0002 | 261–268، 270–337، 343–374 | انتظار تهيئة غير محدود / متوسطة | `start()` تنتظر `startCv_.wait()` حتى `startDone_` دون timeout. لا يرسل backend إشارة النجاح/الفشل إلا بعد `CoInitializeEx` وفتح الجهاز وتفعيل `IAudioClient` وجلب mix format وتهيئة event stream وبدء العميل، أو عند رجوع فشل صريح. إذا علق driver/COM/system call داخل `openStream()` أو قبل `signalStart()` فلن تعود `Engine::initialize()` للمستدعي أبداً، ولا يستطيع مسارها المعتاد الوصول إلى `shutdown()` لإرسال `stopEvent_`. هذا احتمال يعتمد على توقف API/driver وليس سلوكاً طبيعياً متوقعاً. | صمم عقد startup قابل للإلغاء/الانتهاء بمهلة مع ضمان lifetime آمن لـ `Engine::Impl` وbackend thread. لا يكفي إضافة `wait_for` ثم إرجاع false إذا ظل الخيط يعمل ويحتفظ بمرجع `Impl`؛ يلزم حل shutdown/cancellation لا يترك خيطاً يكتب في كائن محرر. اختبر backend وهمياً يعلق قبل الإشارة، وتحقق من أن initialize لا يترك thread أو Impl dangling. | مفتوحة — خطر تعليق غير محدود عند توقف خارجي. |
+| CR-WASAPI-0003 | 220–225 | تسريب COM task memory عند فشل تخصيص نادر / منخفضة | `IMMDevice::GetId()` يخصص `devId` عبر COM task allocator، ثم تنفذ `idStr = devId` قبل `CoTaskMemFree(devId)`. إذا رمى تخصيص `std::wstring` استثناءً (مثل `std::bad_alloc`)، يقفز التنفيذ إلى catch العام في `backendMain()` قبل تحرير `devId`. ينتهي مسار الفشل ويُسجل Resource، لكن كتلة الذاكرة التي أعادها COM تتسرب. | لفّ `LPWSTR` مباشرةً في RAII deleter يستدعي `CoTaskMemFree` قبل أي عملية قد ترمي، ثم انسخ النص من خلال المؤشر المحروس. أضف fault injection لتخصيص `wstring` بعد نجاح `GetId()` وتحقق من تحرير مورد COM. | مفتوحة — مسار OOM محدد. |
+| CR-WASAPI-0004 | 151–208؛ ملفات الاختبار المرتبطة | نقص اختبارات parser/serializer لصيغ WASAPI / متوسطة | `parseFormat()` و`writeSample()` و`writeStereo()` تتعامل مع حالات عديدة: PCM16/24/32، IEEE float32، WAVEFORMATEXTENSIBLE، valid-bits أقل من container bits، channel mask، mono، stereo ومتعدد القنوات. لا توجد اختبارات وحدات اصطناعية لهذه الحالات في `audio_tests.cpp`؛ أما `wasapi_smoke_test.cpp` و`wasapi_diagnostic_test.cpp` و`wasapi_auto_diagnostic_test.cpp` فهي برامج تشغيل/تشخيص تعتمد على endpoint حقيقي، فلا تضمن تجربة جميع الصيغ وحدود البتات وتوزيعات القنوات على كل جهاز. قد تبقى أخطاء في التحويل أو القناة أو التعامل مع صيغة جهاز معينة غير مكتشفة. | افصل تحليل WAVEFORMATEXTENSIBLE وتحويل العينة عن COM داخل helpers قابلة للاختبار أو قدم واجهة اختبار داخلية، ثم اختبر عينات مرجعية لكل PCM width/valid bits/float، وendianness/sign extension/clipping، وchannel mask صحيح/ناقص/زائد، وmono/stereo/5.1. يمكن إبقاء اختبارات الجهاز الفعلية خارج CTest، لكن ينبغي أن توجد اختبارات حتمية لا تحتاج جهازاً. اربط ذلك بملاحظة عدم تسجيل اختبارات WASAPI في CTest `CR-CMAKE-0003` دون اعتبارها نفس المشكلة. | مفتوحة — فجوة تغطية لصيغة الجهاز والتحويل. |
+
+### 14.2 نقاط مرتبطة بملاحظات سابقة — لا نكررها
+
+- **`CR-ENGINE-0001`:** `createOsBackend()` يستخدم `std::make_unique<WasapiBackend>`؛ استثناء التخصيص لا يزال خارج كتلة try في `Engine::initialize()`. سجلناه في تدقيق engine ولا نكرر مشكلة التهيئة نفسها هنا.
+- **`CR-LEGACY-0004`:** هذا الملف يؤكد أن backend يستدعي `impl_.mix()` مباشرة في خيط WASAPI؛ الجمع مع `Audio_RenderFrames()` غير مسموح بموجب عقد الخيط الواحد المسجل سابقاً.
+- **`CR-CMAKE-0003`:** أدوات smoke/diagnostic الخاصة بـ WASAPI ليست مسجلة كاختبارات CTest. ملاحظة `CR-WASAPI-0004` أضيق: حتى عند تشغيل تلك الأدوات يدوياً لا توجد اختبارات اصطناعية منفصلة لتحليل الصيغ وتحويل العينات.
+- **`CR-INTERNAL-0001`:** خيط WASAPI هو real-time consumer لعمليات atomics في Impl؛ lock-freedom للذرات 64-bit يظل مسألة منصة مسجلة سابقاً.
+
+### 14.3 نقاط تم التحقق منها ولم يظهر فيها خلل مباشر ضمن المسار الحالي
+
+- **عمر COM:** `CoInitializeEx(COINIT_MULTITHREADED)` يُستدعى في خيط backend، وتحرر `ComScope` عبر `CoUninitialize()` بعد انتهاء Streams المحلية؛ فحص النجاح يسمح بـ `S_FALSE` بصورة صحيحة.
+- **ملكية COM:** `ComRef` يحرر الواجهات عبر `Release()`، و`Stream` يحرر `WAVEFORMATEX` عبر `CoTaskMemFree`. كما أن notifier يوازن المرجع الابتدائي مع مرجع التسجيل، ويحاول unregister ثم يفصل event تحت mutex قبل إغلاق الـ handle؛ لم يظهر مسار واضح لاستخدام الحدث بعد إغلاقه.
+- **إدارة stream:** لا يضبط `started=true` إلا بعد نجاح `IAudioClient::Start()`، وبالتالي لا يستدعي destructor `Stop()` على client لم يبدأ. كما يوقف stream عند مغادرة نطاق iteration قبل محاولة إعادة الفتح.
+- **التنسيق:** event الخاص بالصوت وdevice event هما auto-reset، بينما stop event manual-reset؛ ترتيب `WaitForMultipleObjects` يعالج stop ثم device switch ثم render/timeout، وtimeout يسمح بفحص padding دوري.
+- **GetBuffer/ReleaseBuffer:** لا يُستدعى `ReleaseBuffer` بعد فشل `GetBuffer`؛ وعند نجاح المزج والكتابة، تُسجل أخطاء `ReleaseBuffer` ويعاد فتح stream. تهيئة stream priming تتعامل مع GetBuffer ثم ReleaseBuffer(SILENT) قبل Start.
+- **الاستعادة:** الأخطاء بعد التشغيل تسجل مرحلة backend، وتغلق Stream، ثم تعيد المحاولة بعد مهلة؛ كما أن device-switch يُعامل منفصلاً عن إعادة الفتح بعد عطل backend، ويتبع ذلك recovery flush وفق سياسة engine الحالية.
+- **فك صيغة الخرج:** يدعم التنفيذ PCM 16/24/32-bit وIEEE float32، ويأخذ valid bits في WAVEFORMATEXTENSIBLE بالحسبان. صيغة غير مدعومة تُرفض صراحةً بـ UnsupportedFormat بدلاً من تفسيرها خطأً.
+- **القنوات المتعددة:** `writeStereo()` يكتب L/R في موضعي Front Left/Front Right بعد التحقق من channel mask، ويترك القنوات الأخرى صفراً. هذا سلوك stereo-front mapping وليس upmix محيطي؛ يجب توثيق القرار إذا كان مطلوباً دعم إخراج صوتي على Center/Surround/LFE.
+- **الاستثناءات:** `backendMain` محاط بـ catch لـ `bad_alloc` وcatch عام، ويسجل Resource/Thread ويوقف `backendRunning` ويستدعي `abortInitialization()`. كما أن تخصيص scratch داخل خيط backend يخضع لهذه المعالجة؛ الاستثناء المختلف المسجل في `CR-WASAPI-0003` يتعلق بذاكرة COM حصل عليها `GetId()` قبل اكتمال النسخ.
+- **MMCSS:** تحميل `avrt.dll` اختياري؛ غياب المكتبة أو الدوال لا يوقف backend، بينما عند نجاح التهيئة يتم revert قبل FreeLibrary.
+
+### 14.4 قرار هذا الملف
+
+**اكتملت المراجعة الساكنة لـ `audio_wasapi.cpp` بنسبة 100%، من الأسطر 1 إلى 395.** سُجلت 4 ملاحظات جديدة تخص إشعارات endpoint، انتظار startup، تحرير ذاكرة COM عند OOM، وفجوة اختبار صيغ الجهاز. لا تتضمن هذه الجولة اختباراً فعلياً على Windows أو تغييراً لكود التنفيذ.
+
+---
+## 15. سجل الملاحظات والعيوب والقرارات
 
 سنسجل كل ملاحظة برقم ثابت لا يتغير، حتى بعد إصلاحها. القالب:
 
@@ -659,6 +701,7 @@
 | `audio_dsp.cpp` | `CR-DSP-0001` إلى `CR-DSP-0003` | 3 |
 | `audio_legacy.cpp` | `CR-LEGACY-0001` إلى `CR-LEGACY-0006` | 6 |
 | `audio_tests.cpp` | `CR-TEST-0001` إلى `CR-TEST-0003` | 3 |
+| `audio_wasapi.cpp` | `CR-WASAPI-0001` إلى `CR-WASAPI-0004` | 4 |
 
 تفاصيل الملاحظات وأدلتها وحلولها المقترحة موجودة في قسمي التدقيق التفصيلي لكل ملف. لا تُحذف هذه المعرّفات عند إصلاح المشكلات؛ بل تتغير الحالة ويضاف دليل التحقق.
 
@@ -668,12 +711,12 @@
 - **INV-0002 — انقسام V2/V3 بين الفروع:** `main` يحتفظ بمصدر V2 في ملف التشخيص الآلي، بينما فرع V3 هو الذي يحتوي كود فحص `IKsJackDescription2`. وفي المقابل رُفعت نتائج جولة V3 الأخيرة إلى main. يلزم إبقاء ربط الاختبار بالمصدر الذي أنتجه دقيقاً.
 - **INV-0003 — نتائج اختبار غير مكتملة في إحدى المجلدات:** مجلد `203846` على main يحتوي ثلاثة ملفات فقط بحسب الجرد؛ لا نفترض أنه سجل اختبار كامل. سنحدد لاحقاً هل هو تشغيل مقطوع أم رفع جزئي.
 
-## 15. عدادات التقدم
+## 16. عدادات التقدم
 
 - الملفات الفريدة المدرجة: **148 / 148**.
-- ملفات مفحوصة 100%: **7 / 148 (4.73%)**.
+- ملفات مفحوصة 100%: **8 / 148 (5.41%)**.
 - ملفات قيد الفحص: **0**.
-- ملفات لم يبدأ فحصها: **141**.
+- ملفات لم يبدأ فحصها: **140**.
 - ملاحظات الجرد الأولية: **3**.
 - ملاحظات التدقيق الفني في CMakeLists.txt: **7**.
 - ملاحظات التدقيق الفني في audio.h: **20**.
@@ -682,8 +725,9 @@
 - ملاحظات التدقيق الفني في audio_dsp.cpp: **3**.
 - ملاحظات التدقيق الفني في audio_legacy.cpp: **6**.
 - ملاحظات التدقيق الفني في audio_tests.cpp: **3**.
+- ملاحظات التدقيق الفني في audio_wasapi.cpp: **4**.
 
-## 16. سجل جلسات المراجعة
+## 17. سجل جلسات المراجعة
 
 | التاريخ | الملف/النطاق | ما تم إنجازه | نتيجة الجلسة |
 |---|---|---|---|
@@ -695,8 +739,9 @@
 | 2027-01-01 | MyProject/audio_dsp.cpp | مراجعة الأسطر 1–155، والتحقق من sinc table والتطبيع والنطاقات والطور وفهرسة mono/stereo وPCM والـ spatial gains والـ limiter، ومقارنة اختبارات DSP الحالية. | اكتمل 100% ساكناً؛ 3 ملاحظات مسجلة، وفحص عددي لجميع صفوف sinc، دون تعديل الكود أو تشغيل اختبارات جديدة. |
 | 2027-01-01 | MyProject/audio_legacy.cpp | مراجعة الأسطر 1–98، وتتبع تحويل PCM والواجهات القديمة وAmbientCache وLRU والتهيئة والإغلاق والـ rendering، ومقارنة `testLegacyApi()` وتتبع مسار WASAPI render. | اكتمل 100% ساكناً؛ 6 ملاحظات جديدة، وتوسيع CR-AUDIOH-0017، دون تعديل الكود أو تشغيل اختبارات تنفيذية. |
 | 2027-01-01 | MyProject/audio_tests.cpp | مراجعة الأسطر 1–485، وفحص CHECK/CHECK_NEAR ومساعدات الإشارة وRMS وجميع اختبارات validation/DSP/spatial/engine/ambient/legacy، ومقارنة الفجوات بالملاحظات السابقة. | اكتمل 100% ساكناً؛ 3 ملاحظات جديدة، وتحديث رابط تغطية CR-INTERNAL-0008، دون تشغيل الاختبارات أو تعديل كود. |
+| 2027-01-01 | MyProject/audio_wasapi.cpp | مراجعة الأسطر 1–395، وتتبع COM/endpoint notifications/format parsing وPCM serialization وخيط WASAPI ودورة stream والأحداث والاستعادة، مع فحص برامج smoke/diagnostic المرتبطة. | اكتمل 100% ساكناً؛ 4 ملاحظات جديدة، ولم تُشغّل اختبارات على جهاز Windows ولم يتغير كود التنفيذ. |
 
-## 17. قواعد الحفاظ على السجل
+## 18. قواعد الحفاظ على السجل
 
 1. لا نحذف الملاحظات بعد الإصلاح؛ نحدّث الحالة ونضيف دليلاً على الإصلاح.
 2. لا تعني حالة [x] أن جميع ملاحظات الملف قد أُصلحت؛ إنها تعني أن مراجعة الملف وتسجيل كل ما أمكن إثباته قد اكتملت.
