@@ -1237,6 +1237,39 @@
 اكتملت المراجعة الساكنة الأولية لمساري Null وWeb Audio. أضيفت 11 ملاحظة جديدة (CR-ORIG-0066..0076): أربع في Null، وسبع في Web Audio. تشمل النتائج تسرب التهيئة الجزئية، فشل المزامنة وإخفاء أخطائها، false-success في capture permission، قصور إغلاق MediaStream وunlock listeners، ومخاطر async teardown/lifetime في المتصفح. جميع ملاحظات المجموعة موروثة من upstream 0.11.26؛ أما الـ checked-size المحلي في Web Audio فبدا سليماً. لا نعتبر هذا إغلاقاً لملف miniaudio.h.orig: ما زالت decoders وResource Manager وبقية الأجزاء التي لم تصلها المراجعة بحاجة إلى الفحص. لم تُشغّل اختبارات Null أو Browser/Emscripten، ولم يتغير أي كود مصدر.
 
 
+
+---
+
+### 20.25 مجموعة Decoders — ma_decoder وWAV وFLAC وMP3 وVorbis
+
+تمت مراجعة طبقة decoder العامة، وقراءة الإطارات والـ seek والتهيئة والإغلاق، وتحميل الملف كاملاً، ثم المقاطع ذات الصلة في WAV وFLAC وMP3 وstb_vorbis. قورنت الدوال المعدلة مع upstream 0.11.26، كما جرت مراجعة عقود القراءة والـ seek في data source ومراجع تنسيق FLAC وAPEv2 وstb_vorbis. ظهرت ثلاث ملاحظات موروثة من upstream؛ أما الإصلاحات المحلية في اختيار custom decoder وحساب أحجام decode-full، وتحويل PCM 24-bit، وبعض إصلاحات FLAC/MP3 فقد بدت صحيحة في النطاق المفحوص.
+
+| المعرّف | الأسطر المحلية | التصنيف / الأولوية | الدليل والأثر | المعالجة والتحقق المقترح | المنشأ / الحالة |
+|---|---|---|---|---|---|
+| CR-ORIG-0077 | 89,037–89,040؛ 89,202–89,204؛ الجمع عند 89,238–89,242، 89,547–89,550، 89,930، 90,280، 90,348–90,352 | تضييق تنبؤ FLAC ذي 64-bit إلى 32-bit قبل جمع residual / عالية | `ma_dr_flac__calculate_prediction_64_s32()` يراكم حاصل التنبؤ في `ma_int64 prediction`، لكنه يعيده كـ `ma_int32` عبر `return (ma_int32)(prediction >> shift)` قبل أن يضيف المستدعي residual. وتُظهر مسارات Rice المرجعية وscalar وSSE/NEON وunencoded أن الجمع النهائي يحصل بعد هذا التضييق في متغير/عنصر 32-bit. ينص RFC 9639 Appendix A.4 صراحةً على أن residuals مقيدة بنطاق signed 32-bit (مع استثناء أقل قيمة سالبة)، لكن **prediction نفسها غير مقيدة بهذا النطاق**، ولذلك يجب تنفيذ جمع كل residual مع prediction في signed integer واسع بما يكفي. إذا تجاوزت prediction مجال S32 ثم عوّضها residual إلى sample صالح ضمن bit depth، فإن cast المبكر يفقد البتات العليا قبل التعويض، ويمكن أن ينتج PCM خاطئاً من FLAC صحيح. التغيير المحلي الذي يستخدم unsigned 32-bit في الجمع يتجنب signed-overflow UB، لكنه لا يعالج فقدان البتات الناتج من return type. | اجعل مسار 64-bit يعيد prediction من نوع `ma_int64` (أو يكتبها إلى مخرج 64-bit)، واجمع residual معها في signed 64-bit، ثم تحقق من مجال sample النهائي وضيّقه بعد اكتمال الجمع فقط. لا تغيّر المسارات التي يثبت فيها `ma_dr_flac__use_64_bit_prediction()` أن S32 كافٍ. اختبر bitstreams صحيحة ذات 32-bit samples وLPC orders/precisions تجعل prediction خارج S32 مع residual يعيد sample إلى مجاله، وقارن الناتج بمرجع FLAC مستقل مع UBSan. | موروث من upstream 0.11.26؛ مفتوحة. |
+| CR-ORIG-0078 | 5,885–5,886؛ 6,7729–6,7742؛ 67,637–67,640؛ 69,325–69,335 | Vorbis pull mode لا يدعم forward seek الذي يستخدم output pointer يساوي NULL / عالية | عقد `ma_data_source_read_pcm_frames()` يذكر أن `pFramesOut = NULL` يجب أن ينفذ forward seek بدلاً من تخزين العينات، وتستخدم `ma_decoder_read_pcm_frames()` هذا المسار فعلياً عندما يكون طلب القراءة لتجاوز الإطارات دون إخراج صوت (69,333–69,335). في Vorbis push mode يوجد فحص صريح لـ `pFramesOut != NULL` ويتجاوز نسخ العينات مع تحديث cursor (67,648–67,659). أما pull mode فيمرر `ma_offset_pcm_frames_ptr(pFramesOut,...)` مباشرةً إلى `stb_vorbis_get_samples_float_interleaved()` من دون فحص. عندما يكون `pFramesOut == NULL` و`frameCount > 0`، يستمر stb في نسخ العينات إلى `buffer`؛ تنفيذ الدالة يكتب عبر `*buffer++` ولا يقدم مسار discard لمؤشر null. لذلك قد يحدث null dereference بدلاً من تنفيذ forward seek في Vorbis file/memory (pull-mode) devices. | أضف مسار discard صريحاً في pull mode: اقرأ دفعات إلى scratch buffer محدود ثم تجاهلها مع تحديث cursor، أو استخدم آلية seek مدعومة من stb عند ضمان الدقة المطلوبة. لا تمرر NULL إلى `stb_vorbis_get_samples_float_interleaved()`. اختبر `ma_data_source_seek_pcm_frames()` وقراءة decoder بمؤشر output NULL على Vorbis file وmemory، مع مقارنة cursor والنتيجة بمسار read العادي. | موروث من upstream 0.11.26؛ مفتوحة. |
+| CR-ORIG-0079 | 67,729–67,741 | Vorbis pull mode يحد عدد الإطارات بدلاً من عدد العينات قبل تحويله إلى int / متوسطة إلى عالية | يحد الكود `framesRemaining` إلى `INT_MAX` (67,733–67,735)، ثم يحسب وسيط stb بهذه الصيغة: `(int)framesRemaining * channels` (67,737). لكن توقيع `stb_vorbis_get_samples_float_interleaved()` يستقبل `int num_floats`، أي عدد العينات المتداخلة لا عدد frames. عندما يكون `channels > 1` ويتجاوز `framesRemaining * channels` قيمة `INT_MAX`، يحدث unsigned wrap أو تحويل خارج مجال `int` بحسب الأنواع/المنصة؛ وقد يصل إلى stb رقم سالب أو أصغر كثيراً. في تنفيذ stb يحسب `len = num_floats / channels`، وإذا أصبح سالباً/صفراً فلن يقرأ frames كما طلب backend؛ ثم يرى miniaudio `framesRead == 0` ويعلن `MA_AT_END` رغم أن الملف لم يصل إلى نهايته. يمكن بلوغ الحد بقراءة كبيرة متواصلة، ويصبح الحد الفعلي أقل كلما زاد عدد القنوات. | حدد أقصى عدد frames في كل استدعاء إلى `INT_MAX / channels` (بعد التحقق من أن channels غير صفري)، أو احسب عدد العينات في نوع أوسع وتحقق من حد `INT_MAX` قبل التحويل. اختبر على الأقل mono/stereo وقنوات متعددة مع requests حول `INT_MAX/channels)، باستخدام mock لـ stb أو طبقة اختبار تتحقق من قيمة `num_floats` دون تخصيص مخزن ضخم. | موروث من upstream 0.11.26؛ مفتوحة. |
+
+**التغييرات المحلية التي بدت سليمة أو حسّنت السلوك مقارنةً بـ upstream:**
+
+- في `ma_decoder_init__internal()` أصبح فشل اختيار backend مخصص لا يؤدي إلى إرجاع `MA_NO_BACKEND` عندما يكون custom decoder قد نجح بالفعل في تهيئة الصيغة الصريحة المطلوبة. وبالمثل، معالجة `ma_decoder_init_vfs()` ونسخة wide-path لم تعد ترفض نجاح custom decoder لمجرد أن `encodingFormat` محدد. كما أن مسار VFS المحلي يفحص حالة handle قبل close في مسار الفشل.
+- helper المحلي `ma_decoder_get_full_decode_buffer_capacity()` يتحقق من حجم frame والضرب/التخصيص، و`ma_decoder__full_decode_and_uninit()` يفصل `MA_AT_END` كحالة اكتمال طبيعية عن الأخطاء الحقيقية، ويرفض counts غير الممكنة وينظف الذاكرة عند الفشل. لم يظهر خلل حسابي مباشر في هذين المسارين ضمن المراجعة.
+- WAV: أضيف `ma_dr_wav__s24_to_s32()` لتوحيد استخراج signed 24-bit PCM مع مراعاة endianness المضيف، وأصبحت دوال s24→s16/f32/s32 تعتمد عليه. تتبع قراءة WAV يبدل sample bytes إلى endianness المضيف قبل التحويل؛ لم يظهر خلل في helper أو callers المفحوصة.
+- FLAC: دوال قراءة 32-bit unaligned أصبحت تحول كل byte صراحةً إلى `ma_uint32` قبل shift، فتمنع signed-shift overflow في التجميع. كما أضيفت معالجة midpoint عندما تكون `pcmRangeLo == 0` في binary seek، وتغيرت جمعيات predictor/residual إلى unsigned 32-bit لتجنب signed-overflow UB في العمليات المعيارية. لكن هذا لا يعالج قصّ prediction ذي 64-bit المسجل في CR-ORIG-0077.
+- MP3: مسار APEv2 المحلي يقرأ `tagSize` من الإزاحة الصحيحة 12–15، ويقرأ version/flags ويضيف 32 bytes فقط عند وجود header وفق flag؛ المرجع upstream في هذه النسخة يقرأ reserved bytes 24–27. كما يكرر فحص الوسوم الخلفية ويضيف Lyrics3v2، ويحسّن frame matching للتوقف عند ID3v1/null tail. كذلك local float→s16 يصفّر NaN، و`ma_dr_mp3dec_f32_to_s16()` يستخدم unaligned SIMD store مناسباً. هذه تغييرات محلية سليمة في المقاطع التي فُحصت، وليست عيوباً جديدة.
+- تمت مقارنة دوال Vorbis الست عشرة المحلية بالوظائف المناظرة upstream؛ لم يظهر اختلاف محلي في هذه المجموعة، لذلك الملاحظتان المسجلتان تخصان السلوك الموروث.
+
+**مراجع التحقق الفني:**
+
+- [RFC 9639 — Appendix A.4, Residual](https://www.rfc-editor.org/rfc/rfc9639.html): يحدد نطاق residual signed 32-bit، وينص على أن prediction قد تتجاوز 32-bit وأن الجمع يجب أن يستخدم signed type واسعاً بما يكفي.
+- [stb_vorbis.c — get_samples_float_interleaved](https://github.com/mendsley/stbvorbis/blob/master/stb_vorbis.c): توقيع الوسيط `int num_floats` وسلوك نسخ العينات إلى `buffer`.
+- [Mutagen APEv2 specification](https://mutagen-specs.readthedocs.io/en/latest/apev2/apev2.html): layout للـ footer/header؛ size عند البايتات 12–15، flags عند 20–23، reserved عند 24–31، وحجم tag يشمل footer ولا يشمل header.
+
+### 20.25.1 قرار مجموعة Decoders
+
+اكتملت المراجعة الساكنة الأولية للمجموعة التي تشمل `ma_decoder` وWAV وFLAC وMP3 وstb_vorbis. أضيفت 3 ملاحظات جديدة (`CR-ORIG-0077..0079`)، وكلها موروثة من upstream 0.11.26: قصّ FLAC 64-bit prediction قبل جمع residual، وعدم دعم Vorbis pull mode لمؤشر output NULL رغم أن data source contract يستخدمه للـ forward seek، والخطأ في تحويل frame count إلى int sample count عند القنوات المتعددة. لم يظهر regression محلي جديد في هذه المجموعة؛ بعض تغييرات decoder/WAV/FLAC/MP3 المحلية حسّنت التحقق والتعامل مع الحدود، ومن ضمنها إصلاح APEv2 size offset في MP3. ما زال `miniaudio.h.orig` قيد الفحص، ولم تبدأ بعد مراجعة Resource Manager وبقية الأجزاء غير المغطاة. لم تُشغّل اختبارات WAV/FLAC/MP3/Vorbis ولم يتغير أي كود مصدر.
+
+
 ## 21. سجل الملاحظات والعيوب والقرارات
 
 سنسجل كل ملاحظة برقم ثابت لا يتغير، حتى بعد إصلاحها. القالب:
@@ -1267,7 +1300,7 @@
 | `audio_tests.cpp` | `CR-TEST-0001` إلى `CR-TEST-0003` | 3 |
 | `audio_wasapi.cpp` | `CR-WASAPI-0001` إلى `CR-WASAPI-0004` | 4 |
 | `miniaudio.h` | `CR-MINIAUDIO-0001` إلى `CR-MINIAUDIO-0006` | 6 |
-| `miniaudio.h.orig` | `CR-ORIG-0001` إلى `CR-ORIG-0076` (أولي) | 76 |
+| `miniaudio.h.orig` | `CR-ORIG-0001` إلى `CR-ORIG-0079` (أولي) | 79 |
 | `miniaudio_fader_tests.c` | `CR-FADETEST-0001` إلى `CR-FADETEST-0003` | 3 |
 | `wasapi_auto_diagnostic_test.cpp` | `CR-AUTODIAG-0001` إلى `CR-AUTODIAG-0010` | 10 |
 | `wasapi_diagnostic_test.cpp` | `CR-DIAG-0001` إلى `CR-DIAG-0004` | 4 |
@@ -1283,7 +1316,7 @@
 
 ## 22. عدادات التقدم
 
-- مجموع الملاحظات الفنية المسجلة عبر الملفات: **156** (80 خارج `.orig` + 76 في `.orig`).
+- مجموع الملاحظات الفنية المسجلة عبر الملفات: **159** (80 خارج `.orig` + 79 في `.orig`).
 
 - الملفات الفريدة المدرجة: **148 / 148**.
 - ملفات مفحوصة 100%: **13 / 148 (8.78%)**.
@@ -1299,7 +1332,7 @@
 - ملاحظات التدقيق الفني في audio_tests.cpp: **3**.
 - ملاحظات التدقيق الفني في audio_wasapi.cpp: **4**.
 - ملاحظات التدقيق التفاضلي في miniaudio.h: **6**.
-- ملاحظات التدقيق الأولية في miniaudio.h.orig: **76** (الملف قيد الفحص).
+- ملاحظات التدقيق الأولية في miniaudio.h.orig: **79** (الملف قيد الفحص).
 - ملاحظات التدقيق الفني في miniaudio_fader_tests.c: **3**.
 - ملاحظات التدقيق الفني في wasapi_auto_diagnostic_test.cpp: **10**.
 - ملاحظات التدقيق الفني في wasapi_diagnostic_test.cpp: **4**.
@@ -1332,6 +1365,7 @@
 | 2027-01-01 | MyProject/miniaudio.h.orig (CoreAudio tranche) | مراجعة process-global device tracking وlistener registration/removal، reentrant notifications، dynamic library lifetime، AudioUnit SetProperty/init/reinit/start/stop/uninit، AudioBufferList allocation/resize، input callback، stopEvent وCFString/AVAudioSession paths؛ مقارنة مع upstream `0.11.26` وعقود Apple. | أضيفت 13 ملاحظة أولية (CR-ORIG-0028..0040)، جميعها موروثة من upstream. local checked-size helpers لـ AudioBufferList/tracked-device array بدت سليمة. الملف ما زال قيد الفحص ولم تُشغّل اختبارات. |
 
 | 2027-01-02 | MyProject/miniaudio.h.orig (Null + Web Audio tranche) | مراجعة Null init/operation thread/start/stop/uninit، ومقارنة دوال Null الأربع عشرة بالـ upstream؛ ثم Web Audio ScriptProcessor/AudioWorklets/getUserMedia/context listeners/uninit/Promise lifecycle، ومقارنة الدوال المعدلة مع upstream. | أضيفت 11 ملاحظة أولية (CR-ORIG-0066..0076)، وتوثيق checked-size المحلي السليم، مع تسجيل مخاطر browser/Emscripten التي تتطلب runtime validation. لم تُشغّل اختبارات Null أو Browser/Emscripten ولم يتغير كود مصدر. |
+| 2027-01-02 | MyProject/miniaudio.h.orig (Decoders tranche) | مراجعة decoder wrapper/init/read/seek/full decode، وWAV 24-bit conversion، وFLAC prediction/Rice/seek، وMP3 frame matching/end tags/PCM conversion، وstb_vorbis push/pull/read/seek؛ مقارنة الدوال المتغيرة مع upstream 0.11.26 والتحقق من عقود FLAC وAPEv2 وstb_vorbis. | أضيفت 3 ملاحظات أولية (CR-ORIG-0077..0079): FLAC 64-bit prediction truncation وVorbis null-output forward seek وint sample-count overflow. تم توثيق إصلاحات محلية سليمة في decoder/WAV/FLAC/MP3؛ لم تُشغّل اختبارات ولم يتغير كود مصدر. |
 | 2027-01-01 | MyProject/miniaudio.h.orig (AAudio + OpenSL tranche) | مراجعة stream builder/init/uninit، error callbacks وreroute jobs، device start/stop، OpenSL buffer queues وformat enumeration وPCM mapping وglobal engine/library lifetime؛ مقارنة مع upstream 0.11.26 ومراجعة عقود Android NDK. | أضيفت 14 ملاحظة أولية (CR-ORIG-0052..0065)، منها partial-init leak وduplex reroute/rollback في AAudio، وformat/rate/start-stop/queue lifecycle/race في OpenSL. تمت مراجعة التغييرات المحلية الخاصة بالـ checked buffer sizing؛ لم تُشغّل اختبارات Android ولم يتغير كود مصدر. |
 | 2027-01-01 | MyProject/miniaudio.h.orig (sndio + OpenBSD audio4 + OSS tranche) | مراجعة device info وread/write/start/stop وcontext dynamic linking وduplex init، تنسيق audio_swpar والـ period units، OSS format masks وfragment request، parser للـ device IDs؛ مقارنة المواضع ذات الصلة مع upstream `0.11.26` وعقود OpenBSD/OSS الرسمية. | أضيفت 11 ملاحظة أولية (CR-ORIG-0041..0051)، وامتدت CR-ORIG-0018 لتشمل sndio وOSS. لم يظهر regression محلي جديد في المجموعة؛ التحسينات المحلية checked-size بدت سليمة في النطاق. الملف ما زال قيد الفحص ولم تُشغّل اختبارات أو يُعدّل كود مصدر. |
 
