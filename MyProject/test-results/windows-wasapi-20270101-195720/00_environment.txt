@@ -1,0 +1,32 @@
+WASAPI_DIAGNOSTIC_RUN=20270101-195720
+PROJECT_ROOT=/c/Users/Mr Kalthen Roy Man/Desktop/MyProject
+OUTPUT_DIR=/c/Users/Mr Kalthen Roy Man/Desktop/MyProject/test-results/windows-wasapi-20270101-195720
+MSYSTEM=UCRT64
+MSYSTEM_PREFIX=/ucrt64
+MINGW_CHOST=x86_64-w64-mingw32
+GXX_TARGET=x86_64-w64-mingw32
+
+--- uname ---
+MINGW64_NT-10.0-19045 DESKTOP-Q3910UE 3.6.12-50c44b7c.x86_64 2026-10-30 16:46 UTC x86_64 Msys
+
+--- g++ ---
+g++.exe (Rev8, Built by MSYS2 project) 16.2.0
+Copyright (C) 2026 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+
+--- gcc ---
+gcc.exe (Rev8, Built by MSYS2 project) 16.2.0
+Copyright (C) 2026 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+
+--- cmake ---
+cmake version 4.5.2
+
+CMake suite maintained and supported by Kitware (kitware.com/cmake).
+
+--- ninja ---
+1.13.2

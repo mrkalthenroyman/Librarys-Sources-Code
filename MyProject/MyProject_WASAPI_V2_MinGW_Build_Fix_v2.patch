@@ -1,0 +1,57 @@
+--- a/wasapi_auto_diagnostic_test.cpp
++++ b/wasapi_auto_diagnostic_test.cpp
+@@ -37,7 +37,25 @@
+ #include <thread>
+ #include <vector>
+ 
++// MinGW-w64 currently ships endpointvolume.h with only a forward declaration
++// for IAudioMeterInformation. The Windows SDK provides the full interface,
++// but MinGW users need this ABI-compatible declaration to call its vtable.
++// Keep the shim MinGW-only to avoid redeclaring the SDK interface on MSVC.
++#if defined(__MINGW32__)
++struct IAudioMeterInformation : public IUnknown {
++public:
++    virtual HRESULT STDMETHODCALLTYPE GetPeakValue(float* peak) = 0;
++    virtual HRESULT STDMETHODCALLTYPE GetMeteringChannelCount(UINT* channelCount) = 0;
++    virtual HRESULT STDMETHODCALLTYPE GetChannelsPeakValues(UINT32 channelCount, float* peakValues) = 0;
++    virtual HRESULT STDMETHODCALLTYPE QueryHardwareSupport(DWORD* hardwareSupportMask) = 0;
++};
++#endif
++
+ namespace {
++constexpr IID kAudioMeterInformationIid = {
++    0xC02216F6, 0x8C67, 0x4B5B, {0x9D, 0x00, 0xD0, 0x08, 0xE7, 0x3E, 0x00, 0x64}
++};
++
+ 
+ class Logger {
+ public:
+@@ -115,8 +133,8 @@
+         case eConsole: return "CONSOLE";
+         case eMultimedia: return "MULTIMEDIA";
+         case eCommunications: return "COMMUNICATIONS";
++        default: return "UNKNOWN";
+     }
+-    return "UNKNOWN";
+ }
+ 
+ const char* flowName(EDataFlow flow) {
+@@ -124,8 +142,8 @@
+         case eRender: return "RENDER";
+         case eCapture: return "CAPTURE";
+         case eAll: return "ALL";
++        default: return "UNKNOWN";
+     }
+-    return "UNKNOWN";
+ }
+ 
+ std::string getDeviceId(IMMDevice* device) {
+@@ -312,7 +330,7 @@
+     endpointId = getDeviceId(device.get());
+     jackTelemetry = getJackTelemetry(device.get());
+     ComPtr<IAudioMeterInformation> meter;
+-    result = device->Activate(__uuidof(IAudioMeterInformation), CLSCTX_ALL, nullptr,
++    result = device->Activate(kAudioMeterInformationIid, CLSCTX_ALL, nullptr,
+         reinterpret_cast<void**>(meter.put()));
+     if (FAILED(result)) return -1.0f;
+     float peak = 0.0f;

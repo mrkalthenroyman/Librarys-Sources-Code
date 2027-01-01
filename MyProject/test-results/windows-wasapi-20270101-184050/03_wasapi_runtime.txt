@@ -1,0 +1,94 @@
+2027-01-01 18:41:09.669 | TEST_FORMAT=WASAPI_DIAGNOSTIC_V1
+2027-01-01 18:41:09.671 | COMPILED_FOR=_WIN32
+2027-01-01 18:41:09.671 | COMPILER=MinGW
+2027-01-01 18:41:09.671 | PROCESSOR_ARCHITECTURE=9
+2027-01-01 18:41:09.671 | LOG_FILE=C:/Users/Mr Kalthen Roy Man/Desktop/MyProject/test-results/windows-wasapi-20270101-184050/03_wasapi_runtime.txt
+2027-01-01 18:41:09.671 | INSTRUCTIONS=Keep this console open. Do not run another instance of this test at the same time.
+2027-01-01 18:41:09.672 | INITIALIZE_BEGIN | useOsBackend=1 requestedRate=48000 masterVolume=0.35
+2027-01-01 18:41:09.791 | INITIALIZE_OK
+2027-01-01 18:41:09.791 | AFTER_INITIALIZE | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=480 activeVoices=0 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:09.795 | PLAYBACK_STARTED | tone=440Hz channels=mono duration=1s loop=1 volume=0.7
+2027-01-01 18:41:09.795 | MONITOR_BEGIN phase=BASELINE durationSeconds=8
+2027-01-01 18:41:10.803 | BASELINE | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=48960 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:11.804 | BASELINE | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=96960 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:12.804 | BASELINE | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=144960 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:13.819 | BASELINE | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=193440 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:14.820 | BASELINE | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=241920 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:15.836 | BASELINE | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=290400 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:16.837 | BASELINE | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=338400 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:17.853 | BASELINE | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=387360 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:17.853 | MONITOR_END phase=BASELINE
+2027-01-01 18:41:17.853 | USER_ACTION_REQUIRED phase=PHASE_1_DEFAULT_SWITCH | While the tone is playing, change Windows Settings > System > Sound > Output to a DIFFERENT playback device. If only one output device is available, choose S to skip.
+2027-01-01 18:41:31.216 | USER_ACTION_COMPLETED phase=PHASE_1_DEFAULT_SWITCH
+2027-01-01 18:41:31.216 | MONITOR_BEGIN phase=AFTER_DEFAULT_DEVICE_SWITCH durationSeconds=15
+2027-01-01 18:41:32.219 | AFTER_DEFAULT_DEVICE_SWITCH | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=1076640 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:33.220 | AFTER_DEFAULT_DEVICE_SWITCH | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=1124640 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:34.222 | AFTER_DEFAULT_DEVICE_SWITCH | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=1173120 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:35.237 | AFTER_DEFAULT_DEVICE_SWITCH | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=1221600 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:36.238 | AFTER_DEFAULT_DEVICE_SWITCH | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=1269600 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:37.254 | AFTER_DEFAULT_DEVICE_SWITCH | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=1318560 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:38.254 | AFTER_DEFAULT_DEVICE_SWITCH | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=1366560 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:39.256 | AFTER_DEFAULT_DEVICE_SWITCH | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=1414560 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:40.270 | AFTER_DEFAULT_DEVICE_SWITCH | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=1463520 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:41.272 | AFTER_DEFAULT_DEVICE_SWITCH | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=1511520 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:42.286 | AFTER_DEFAULT_DEVICE_SWITCH | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=1560000 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:43.287 | AFTER_DEFAULT_DEVICE_SWITCH | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=1608000 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:44.289 | AFTER_DEFAULT_DEVICE_SWITCH | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=1656000 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:45.304 | AFTER_DEFAULT_DEVICE_SWITCH | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=1704960 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:46.320 | AFTER_DEFAULT_DEVICE_SWITCH | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=1753440 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:46.320 | MONITOR_END phase=AFTER_DEFAULT_DEVICE_SWITCH
+2027-01-01 18:41:46.320 | PHASE_1_DEFAULT_SWITCH_RECOVERY_DELTA=0 before=0 after=0
+2027-01-01 18:41:46.320 | USER_READY_REQUIRED | PHASE_2_PREP: Press ENTER when ready. The test will then start a quiet 30-second one-shot tone before asking you to disconnect the current output.
+2027-01-01 18:41:50.660 | USER_READY | PHASE_2_PREP: Press ENTER when ready. The test will then start a quiet 30-second one-shot tone before asking you to disconnect the current output.
+2027-01-01 18:41:50.875 | ONE_SHOT_PROBE_STARTED | frequency=523.25Hz duration=60s loop=0 volume=0.45
+2027-01-01 18:41:50.875 | AFTER_ONE_SHOT_QUEUED | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=1972320 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:41:50.875 | USER_ACTION_REQUIRED phase=PHASE_2_ENDPOINT_DISCONNECT | NOW disconnect/disable the CURRENT default output endpoint (USB/Bluetooth if possible). Keep it disconnected. If there is no safe removable endpoint, choose S to skip.
+2027-01-01 18:41:59.436 | USER_ACTION_SKIPPED phase=PHASE_2_ENDPOINT_DISCONNECT
+2027-01-01 18:41:59.436 | ONE_SHOT_PROBE_CANCELLED | disconnect phase skipped
+2027-01-01 18:41:59.437 | MONITOR_BEGIN phase=PHASE_2_DISCONNECT_SKIPPED durationSeconds=5
+2027-01-01 18:42:00.439 | PHASE_2_DISCONNECT_SKIPPED | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=2431200 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:01.449 | PHASE_2_DISCONNECT_SKIPPED | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=2479680 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:02.469 | PHASE_2_DISCONNECT_SKIPPED | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=2528640 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:03.489 | PHASE_2_DISCONNECT_SKIPPED | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=2577600 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:04.499 | PHASE_2_DISCONNECT_SKIPPED | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=2626080 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:04.499 | MONITOR_END phase=PHASE_2_DISCONNECT_SKIPPED
+2027-01-01 18:42:04.499 | PHASE_2_ENDPOINT_DISCONNECT_RECOVERY_DELTA=0 before=0 after=0
+2027-01-01 18:42:04.499 | AFTER_DISCONNECT_ONE_SHOT_CHECK | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=2626080 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:04.499 | USER_ACTION_REQUIRED phase=PHASE_3_ENDPOINT_RECONNECT | Reconnect/enable that same endpoint. If Windows does not automatically make it the default output, select it again under Settings > System > Sound > Output. If you skipped disconnect, choose S here too.
+2027-01-01 18:42:20.474 | USER_ACTION_COMPLETED phase=PHASE_3_ENDPOINT_RECONNECT
+2027-01-01 18:42:20.475 | MONITOR_BEGIN phase=AFTER_ENDPOINT_RECONNECT durationSeconds=20
+2027-01-01 18:42:21.489 | AFTER_ENDPOINT_RECONNECT | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=3441600 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:22.504 | AFTER_ENDPOINT_RECONNECT | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=3490560 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:23.505 | AFTER_ENDPOINT_RECONNECT | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=3538560 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:24.506 | AFTER_ENDPOINT_RECONNECT | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=3586560 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:25.529 | AFTER_ENDPOINT_RECONNECT | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=3635520 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:26.549 | AFTER_ENDPOINT_RECONNECT | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=3684480 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:27.559 | AFTER_ENDPOINT_RECONNECT | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=3732960 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:28.579 | AFTER_ENDPOINT_RECONNECT | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=3781920 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:29.589 | AFTER_ENDPOINT_RECONNECT | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=3830400 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:30.589 | AFTER_ENDPOINT_RECONNECT | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=3878400 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:31.608 | AFTER_ENDPOINT_RECONNECT | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=3927360 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:32.608 | AFTER_ENDPOINT_RECONNECT | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=3975360 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:33.609 | AFTER_ENDPOINT_RECONNECT | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=4023360 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:34.609 | AFTER_ENDPOINT_RECONNECT | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=4071360 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:35.609 | AFTER_ENDPOINT_RECONNECT | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=4119360 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:36.629 | AFTER_ENDPOINT_RECONNECT | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=4168320 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:37.629 | AFTER_ENDPOINT_RECONNECT | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=4216320 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:38.639 | AFTER_ENDPOINT_RECONNECT | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=4264800 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:39.639 | AFTER_ENDPOINT_RECONNECT | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=4312800 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:40.659 | AFTER_ENDPOINT_RECONNECT | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=4361760 activeVoices=1 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:40.659 | MONITOR_END phase=AFTER_ENDPOINT_RECONNECT
+2027-01-01 18:42:40.659 | PHASE_3_ENDPOINT_RECONNECT_RECOVERY_DELTA=0 before=0 after=0
+2027-01-01 18:42:40.659 | STOP_BEGIN
+2027-01-01 18:42:41.679 | BEFORE_SHUTDOWN | initialized=1 backendRunning=1 outputRate=48000 renderedFrames=4410720 activeVoices=0 deviceRecoveries=0 droppedCommands=0 backendErrorStage=None backendErrorCode=0x0 backendErrorOccurrences=0
+2027-01-01 18:42:41.679 | BASIC_RESULT=PASS
+2027-01-01 18:42:41.679 | RECOVERY_OBSERVED=0
+2027-01-01 18:42:41.679 | HOTSWAP_RESULT=INCONCLUSIVE_NO_RECOVERY_COUNTER
+2027-01-01 18:42:41.679 | RECOVERY_COUNT=0
+2027-01-01 18:42:41.679 | FINAL_BACKEND_RUNNING=1
+2027-01-01 18:42:41.679 | FINAL_BACKEND_ERROR_STAGE=None
+2027-01-01 18:42:41.679 | FINAL_BACKEND_ERROR_CODE=0x0
+2027-01-01 18:42:41.679 | FINAL_BACKEND_ERROR_OCCURRENCES=0
+2027-01-01 18:42:41.679 | SHUTDOWN_BEGIN
+2027-01-01 18:42:41.694 | SHUTDOWN_COMPLETE
+2027-01-01 18:42:41.694 | TEST_COMPLETE

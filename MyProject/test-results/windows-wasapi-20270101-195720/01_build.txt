@@ -1,0 +1,49 @@
+[1/20] Building CXX object CMakeFiles/audio_engine.dir/audio_legacy.cpp.obj
+[2/20] Building CXX object CMakeFiles/audio_engine.dir/audio_dsp.cpp.obj
+[3/20] Building CXX object CMakeFiles/audio_engine_headless.dir/audio_legacy.cpp.obj
+[4/20] Building CXX object CMakeFiles/audio_engine_headless.dir/audio_dsp.cpp.obj
+[5/20] Building CXX object CMakeFiles/audio_engine.dir/audio_engine.cpp.obj
+[6/20] Building CXX object CMakeFiles/audio_engine_headless.dir/audio_engine.cpp.obj
+[7/20] Building CXX object CMakeFiles/wasapi_smoke_test.dir/wasapi_smoke_test.cpp.obj
+[8/20] Building CXX object CMakeFiles/audio_engine_headless.dir/audio_wasapi.cpp.obj
+[9/20] Building CXX object CMakeFiles/audio_engine.dir/audio_wasapi.cpp.obj
+[10/20] Building CXX object CMakeFiles/audio_tests.dir/audio_tests.cpp.obj
+[11/20] Linking CXX static library libaudio_engine_headless.a
+[12/20] Linking CXX static library libaudio_engine.a
+[13/20] Linking CXX executable audio_tests.exe
+[14/20] Linking CXX executable wasapi_smoke_test.exe
+[15/20] Building CXX object CMakeFiles/wasapi_auto_diagnostic_test.dir/wasapi_auto_diagnostic_test.cpp.obj
+FAILED: [code=1] CMakeFiles/wasapi_auto_diagnostic_test.dir/wasapi_auto_diagnostic_test.cpp.obj 
+C:\msys64\ucrt64\bin\g++.exe  -I"C:/Users/Mr Kalthen Roy Man/Desktop/MyProject" -g -std=c++17 -Wall -Wextra -Wpedantic -MD -MT CMakeFiles/wasapi_auto_diagnostic_test.dir/wasapi_auto_diagnostic_test.cpp.obj -MF CMakeFiles\wasapi_auto_diagnostic_test.dir\wasapi_auto_diagnostic_test.cpp.obj.d -o CMakeFiles/wasapi_auto_diagnostic_test.dir/wasapi_auto_diagnostic_test.cpp.obj -c "C:/Users/Mr Kalthen Roy Man/Desktop/MyProject/wasapi_auto_diagnostic_test.cpp"
+C:/Users/Mr Kalthen Roy Man/Desktop/MyProject/wasapi_auto_diagnostic_test.cpp: In function 'const char* {anonymous}::roleName(ERole)':
+C:/Users/Mr Kalthen Roy Man/Desktop/MyProject/wasapi_auto_diagnostic_test.cpp:114:12: warning: enumeration value 'ERole_enum_count' not handled in switch [-Wswitch]
+  114 |     switch (role) {
+      |            ^
+C:/Users/Mr Kalthen Roy Man/Desktop/MyProject/wasapi_auto_diagnostic_test.cpp: In function 'const char* {anonymous}::flowName(EDataFlow)':
+C:/Users/Mr Kalthen Roy Man/Desktop/MyProject/wasapi_auto_diagnostic_test.cpp:123:12: warning: enumeration value 'EDataFlow_enum_count' not handled in switch [-Wswitch]
+  123 |     switch (flow) {
+      |            ^
+C:/Users/Mr Kalthen Roy Man/Desktop/MyProject/wasapi_auto_diagnostic_test.cpp: In function 'float {anonymous}::getDefaultEndpointPeak(IMMDeviceEnumerator*, std::string&, HRESULT&, std::string&)':
+C:/Users/Mr Kalthen Roy Man/Desktop/MyProject/wasapi_auto_diagnostic_test.cpp:319:19: error: invalid use of incomplete type 'struct IAudioMeterInformation'
+  319 |     result = meter->GetPeakValue(&peak);
+      |                   ^~
+In file included from C:/Users/Mr Kalthen Roy Man/Desktop/MyProject/wasapi_auto_diagnostic_test.cpp:16:
+C:/msys64/ucrt64/include/endpointvolume.h:91:19: note: forward declaration of 'struct IAudioMeterInformation'
+   91 | typedef interface IAudioMeterInformation IAudioMeterInformation;
+      |                   ^~~~~~~~~~~~~~~~~~~~~~
+C:/Users/Mr Kalthen Roy Man/Desktop/MyProject/wasapi_auto_diagnostic_test.cpp: In instantiation of 'void {anonymous}::ComPtr<T>::reset() [with T = IAudioMeterInformation]':
+C:/Users/Mr Kalthen Roy Man/Desktop/MyProject/wasapi_auto_diagnostic_test.cpp:72:17:   required from '{anonymous}::ComPtr<T>::~ComPtr() [with T = IAudioMeterInformation]'
+   72 |     ~ComPtr() { reset(); }
+      |                 ^~~~~
+C:/Users/Mr Kalthen Roy Man/Desktop/MyProject/wasapi_auto_diagnostic_test.cpp:314:36:   required from here
+  314 |     ComPtr<IAudioMeterInformation> meter;
+      |                                    ^~~~~
+C:/Users/Mr Kalthen Roy Man/Desktop/MyProject/wasapi_auto_diagnostic_test.cpp:79:34: error: invalid use of incomplete type 'struct IAudioMeterInformation'
+   79 |     void reset() { if (p_) { p_->Release(); p_ = nullptr; } }
+      |                              ~~~~^~~~~~~
+C:/msys64/ucrt64/include/endpointvolume.h:91:19: note: forward declaration of 'struct IAudioMeterInformation'
+   91 | typedef interface IAudioMeterInformation IAudioMeterInformation;
+      |                   ^~~~~~~~~~~~~~~~~~~~~~
+[16/20] Building CXX object CMakeFiles/wasapi_diagnostic_test.dir/wasapi_diagnostic_test.cpp.obj
+[17/20] Building C object CMakeFiles/miniaudio_fader_tests.dir/miniaudio_fader_tests.c.obj
+ninja: build stopped: subcommand failed.

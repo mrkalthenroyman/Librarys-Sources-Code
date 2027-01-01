@@ -1,0 +1,485 @@
+// audio_tests.cpp
+// Comprehensive unit & integration tests for audio::Engine.
+
+#ifndef AUDIO_EXTERNAL_BACKEND
+#define AUDIO_EXTERNAL_BACKEND
+#endif
+#include "audio_internal.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+#include <vector>
+
+using namespace audio;
+using namespace audio::detail;
+
+namespace {
+
+int g_tests = 0, g_failures = 0;
+
+#define CHECK(cond) do { \
+    ++g_tests; \
+    if (!(cond)) { \
+        std::printf("FAIL: %s (line %d)\n", #cond, __LINE__); \
+        ++g_failures; \
+    } \
+} while (0)
+
+#define CHECK_NEAR(a, b, eps) do { \
+    ++g_tests; \
+    double _a = (a), _b = (b); \
+    if (std::fabs(_a - _b) > (eps)) { \
+        std::printf("FAIL: %s (line %d): %.9f vs %.9f (eps=%.2e)\n", \
+                    #a, __LINE__, _a, _b, (double)(eps)); \
+        ++g_failures; \
+    } \
+} while (0)
+
+std::vector<std::int16_t> makeSine(double freqHz, std::uint32_t sampleRate,
+                                   std::size_t frames, double amp = 0.5) {
+    std::vector<std::int16_t> out(frames, 0);
+    for (std::size_t i = 0; i < frames; ++i) {
+        const double phase = 2.0 * double(kPi) * freqHz * double(i) / double(sampleRate);
+        const double v = std::clamp(std::sin(phase) * amp, -1.0, 1.0);
+        out[i] = static_cast<std::int16_t>(std::lround(v * 32767.0));
+    }
+    return out;
+}
+
+double rmsChannel(const std::vector<float>& interleaved,
+                  std::size_t startFrame, std::size_t frameCount, std::size_t ch) {
+    double sumSq = 0.0;
+    for (std::size_t i = 0; i < frameCount; ++i) {
+        const double s = double(interleaved[(startFrame + i) * 2 + ch]);
+        sumSq += s * s;
+    }
+    return std::sqrt(sumSq / double(frameCount));
+}
+
+void testBounded() {
+    CHECK(bounded(0.0f, -1.0f, 1.0f) == 0.0f);
+    CHECK(bounded(2.5f, -1.0f, 1.0f) == 1.0f);
+    CHECK(bounded(-2.5f, -1.0f, 1.0f) == -1.0f);
+    CHECK(bounded(0.5f, 0.0f, 1.0f) == 0.5f);
+
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    CHECK(bounded(nan, -1.0f, 1.0f) == 0.0f);
+    CHECK(bounded(inf, -1.0f, 1.0f) == 0.0f);
+    CHECK(bounded(-inf, -1.0f, 1.0f) == 0.0f);
+}
+
+void testFinite() {
+    CHECK(finite({0.0f, 0.0f, 0.0f}));
+    CHECK(finite({1.5f, -2.5f, 3.5f}));
+
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    CHECK(!finite({nan, 0.0f, 0.0f}));
+    CHECK(!finite({0.0f, inf, 0.0f}));
+    CHECK(!finite({0.0f, 0.0f, -inf}));
+}
+
+void testConversions() {
+    CHECK(toFloat(-32768) == -1.0f);
+    CHECK(toFloat(0) == 0.0f);
+    CHECK_NEAR(double(toFloat(32767)), 32767.0 / 32768.0, 1e-6);
+
+    CHECK(toInt16(-1.0f) == -32768);
+    CHECK(toInt16(0.0f) == 0);
+    CHECK(toInt16(1.0f) == 32767);
+    CHECK(toInt16(2.0f) == 32767);
+    CHECK(toInt16(-2.0f) == -32768);
+
+    for (int v : {-32768, -16384, -1, 0, 1, 16384, 32766})
+        CHECK(toInt16(toFloat(static_cast<std::int16_t>(v))) == v);
+}
+
+
+void testSoundBufferValidation() {
+    const std::int16_t sample = 1234;
+    CHECK(!SoundBuffer::create(nullptr, 1, 22050, 1));
+    CHECK(!SoundBuffer::create(&sample, 0, 22050, 1));
+    CHECK(!SoundBuffer::create(&sample, 1, 0, 1));
+    CHECK(!SoundBuffer::create(&sample, 1, kMaxSourceSampleRate + 1, 1));
+    CHECK(!SoundBuffer::create(&sample, 1, 22050, 3));
+    CHECK(!SoundBuffer::create(&sample, 1, 22050, 2));
+    CHECK(!SoundBuffer::create(&sample, SIZE_MAX, 22050, 1));
+
+    CHECK((!SoundBufferView{nullptr, 1, 22050, 1}.valid()));
+    CHECK((!SoundBufferView{&sample, 1, 22050, 2}.valid()));
+    CHECK((SoundBufferView{&sample, 1, 22050, 1}.valid()));
+}
+
+void testSincTable() {
+    std::vector<float> table;
+    buildSincTable(table);
+    CHECK(table.size() == kSincSize);
+
+    for (int band = 0; band < kSincBands; ++band) {
+        for (int phase = 0; phase <= kSincPhases; ++phase) {
+            const float* k = table.data() +
+                (std::size_t(band) * (kSincPhases + 1) + std::size_t(phase)) * kSincTaps;
+            double sum = 0;
+            for (int t = 0; t < kSincTaps; ++t) sum += double(k[t]);
+            CHECK_NEAR(sum, 1.0, 1e-4);
+        }
+    }
+
+    const float* k0 = table.data();
+    CHECK_NEAR(double(k0[15]), 1.0, 1e-5);
+    for (int t = 0; t < kSincTaps; ++t)
+        if (t != 15) CHECK_NEAR(double(k0[t]), 0.0, 1e-5);
+}
+
+void testResampling() {
+    std::int16_t linData[] = {0, 8000, 16000, 24000, 32000};
+    auto linBuf = SoundBuffer::create(linData, 5, 22050, 1);
+    double mid = double(sampleChannel(*linBuf, 2.5, 0, false, ResampleQuality::Linear));
+    double expected = 0.5 * (double(toFloat(16000)) + double(toFloat(24000)));
+    CHECK_NEAR(mid, expected, 1e-6);
+
+    std::int16_t hermData[] = {0, 8000, 16000, 24000, 32000, 24000, 16000, 8000, 0};
+    auto hermBuf = SoundBuffer::create(hermData, 9, 22050, 1);
+    CHECK_NEAR(double(sampleChannel(*hermBuf, 4.0, 0, false, ResampleQuality::CubicHermite)),
+               double(toFloat(32000)), 1e-6);
+    CHECK_NEAR(double(sampleChannel(*hermBuf, 2.0, 0, false, ResampleQuality::CubicHermite)),
+               double(toFloat(16000)), 1e-6);
+    CHECK_NEAR(double(sampleChannel(*hermBuf, 4.5, 0, false, ResampleQuality::CubicHermite)),
+               0.885009765625, 1e-6);
+
+    std::int16_t sincData[32];
+    for (int i = 0; i < 32; ++i) sincData[i] = static_cast<std::int16_t>(i * 1000);
+    auto sincBuf = SoundBuffer::create(sincData, 32, 22050, 1);
+    std::vector<float> table;
+    buildSincTable(table);
+    CHECK_NEAR(double(sampleSincChannel(*sincBuf, 15.0, 0, false, table.data())),
+               double(toFloat(sincData[15])), 1e-5);
+}
+
+void testSpatialGains() {
+    ListenerState l;
+    l.position = {0, 0, 0};
+    l.cosYaw = 1; l.sinYaw = 0;
+    float left, right;
+
+    computeSpatialGains(l, {0, 0, 0}, 1.0f, false, left, right);
+    CHECK_NEAR(double(left), 180.0 / 256.0, 1e-6);
+    CHECK_NEAR(double(right), 180.0 / 256.0, 1e-6);
+
+    computeSpatialGains(l, {0, 0, 1000}, 1.0f, true, left, right);
+    CHECK_NEAR(double(left), 0.390990, 1e-5);
+    CHECK_NEAR(double(right), 0.390990, 1e-5);
+
+    computeSpatialGains(l, {1000, 0, 0}, 1.0f, true, left, right);
+    CHECK_NEAR(double(left), 0.055874, 1e-4);
+    CHECK_NEAR(double(right), 0.558557, 1e-5);
+
+    float fL, fR, bL, bR;
+    computeSpatialGains(l, {0, 0, 1000}, 1.0f, true, fL, fR, SpatialMode::TrueForwardBack);
+    computeSpatialGains(l, {0, 0, -1000}, 1.0f, true, bL, bR, SpatialMode::TrueForwardBack);
+    CHECK(bL < fL && bR < fR);
+}
+
+void testStereoBuffers() {
+    constexpr std::size_t kFrames = 4800;
+    std::vector<std::int16_t> mono = makeSine(440.0, 48000, kFrames, 0.5);
+    std::vector<std::int16_t> leftOnlyStereo(kFrames * 2, 0);
+    for (std::size_t i = 0; i < kFrames; ++i) leftOnlyStereo[i * 2] = mono[i];
+
+    // Odd sample count for 2-channel buffer must fail validation.
+    CHECK(!SoundBuffer::create(leftOnlyStereo.data(), 101, 48000, 2));
+    CHECK(!SoundBuffer::create(leftOnlyStereo.data(), 100, 48000, 3));
+
+    auto sBuf = SoundBuffer::create(leftOnlyStereo.data(), leftOnlyStereo.size(), 48000, 2);
+    CHECK(sBuf && sBuf->valid() && sBuf->channels == 2 && sBuf->frameCount() == kFrames);
+
+    Engine eng;
+    AudioConfig cfg;
+    cfg.useOsBackend = false;
+    cfg.outputSampleRate = 48000;
+    cfg.airAbsorption = false;
+    CHECK(eng.initialize(cfg));
+
+    // 2D stereo playback preserves channel separation.
+    VoiceHandle h2 = eng.play2D(sBuf, 1.0f, 1.0f, false);
+    CHECK(static_cast<bool>(h2));
+    std::vector<float> out(1024 * 2, 0.0f);
+    eng.renderFramesFloat(out.data(), 1024);
+    const double l2d = rmsChannel(out, 256, 768, 0);
+    const double r2d = rmsChannel(out, 256, 768, 1);
+    CHECK(l2d > 0.1);
+    CHECK(r2d < 1e-6);
+
+    eng.stopAll(true);
+    eng.renderFramesFloat(out.data(), 256);
+
+    // 3D playback downmixes stereo to mono before spatial panning.
+    VoiceHandle h3 = eng.play3D(sBuf, {0.0f, 0.0f, 1000.0f}, 1.0f, 1.0f, false);
+    CHECK(static_cast<bool>(h3));
+    eng.renderFramesFloat(out.data(), 1024);
+    const double l3d = rmsChannel(out, 256, 768, 0);
+    const double r3d = rmsChannel(out, 256, 768, 1);
+    CHECK(l3d > 0.05 && r3d > 0.05);
+    CHECK_NEAR(l3d, r3d, 1e-5);
+
+    eng.shutdown();
+}
+
+void testListenerPitchAndSpatialParams() {
+    // Looking straight UP (+pi/2): +Y is in front, -Y is behind.
+    ListenerState l;
+    l.position = {0.0f, 0.0f, 0.0f};
+    l.cosYaw = 1.0f; l.sinYaw = 0.0f;
+    l.pitchRadians = kPi * 0.5f;
+    l.cosPitch = std::cos(l.pitchRadians);
+    l.sinPitch = std::sin(l.pitchRadians);
+
+    float upL = 0, upR = 0, dnL = 0, dnR = 0;
+    computeSpatialGains(l, {0.0f, 1000.0f, 0.0f}, 1.0f, true, upL, upR, SpatialMode::TrueForwardBack);
+    computeSpatialGains(l, {0.0f, -1000.0f, 0.0f}, 1.0f, true, dnL, dnR, SpatialMode::TrueForwardBack);
+    CHECK(dnL < upL && dnR < upR);
+
+    // Invalid spatial config must be rejected cleanly.
+    Engine eng;
+    AudioConfig badCfg;
+    badCfg.useOsBackend = false;
+    badCfg.fadeRange = 0.0f;
+    CHECK(!eng.initialize(badCfg));
+    CHECK(eng.getBackendError().stage == BackendStage::Configuration);
+
+    // Custom small world scale (e.g. meters).
+    AudioConfig meterCfg;
+    meterCfg.useOsBackend = false;
+    meterCfg.outputSampleRate = 48000;
+    meterCfg.minRadius = 2.0f;
+    meterCfg.fadeStartDistance = 20.0f;
+    meterCfg.fadeRange = 10.0f;
+    meterCfg.attenuationRef = 5.0f;
+    CHECK(eng.initialize(meterCfg));
+
+    eng.setListener(0.0f, 0.0f, 0.0f, 0.0f, kPi * 0.5f);
+    auto tone = makeSine(440.0, 48000, 4800, 0.5);
+    auto buf = SoundBuffer::create(tone.data(), tone.size(), 48000, 1);
+
+    // Beyond minRadius + fadeStartDistance + fadeRange = 32 units -> silent.
+    eng.play3D(buf, {0.0f, 40.0f, 0.0f}, 1.0f, 1.0f, false);
+    std::vector<float> out(512 * 2, 0.0f);
+    eng.renderFramesFloat(out.data(), 512);
+    CHECK(rmsChannel(out, 0, 512, 0) < 1e-6);
+    CHECK(rmsChannel(out, 0, 512, 1) < 1e-6);
+
+    eng.shutdown();
+}
+
+void testAirAbsorptionAndEnvironmentLowPass() {
+    Engine eng;
+    AudioConfig cfg;
+    cfg.useOsBackend = false;
+    cfg.outputSampleRate = 48000;
+    cfg.airAbsorption = false;
+    CHECK(eng.initialize(cfg));
+
+    auto hiData = makeSine(6000.0, 48000, 9600, 0.6);
+    auto loData = makeSine(200.0, 48000, 9600, 0.6);
+    auto hiBuf = SoundBuffer::create(hiData.data(), hiData.size(), 48000, 1);
+    auto loBuf = SoundBuffer::create(loData.data(), loData.size(), 48000, 1);
+
+    // Environment low-pass (underwater effect) strongly attenuates 6 kHz tone.
+    VoiceHandle h2 = eng.play2D(hiBuf, 1.0f, 1.0f, true);
+    CHECK(static_cast<bool>(h2));
+    std::vector<float> dry(1024 * 2, 0.0f);
+    eng.renderFramesFloat(dry.data(), 1024);
+    const double rmsDry = rmsChannel(dry, 256, 768, 0);
+eng.setEnvironmentLowPass(500.0f);
+    std::vector<float> wet(4800 * 2, 0.0f);
+    eng.renderFramesFloat(wet.data(), 4800);
+    const double rmsWet = rmsChannel(wet, 3840, 960, 0);
+    CHECK(rmsDry > 0.1);
+    CHECK(rmsWet < rmsDry * 0.25);
+
+    eng.setEnvironmentLowPass(0.0f);
+    eng.stopAll(true);
+    eng.renderFramesFloat(wet.data(), 4800);
+
+    // Distance air absorption attenuates 6 kHz far more than 200 Hz.
+    auto measureFar = [&](const SoundBufferPtr& b, bool air) -> double {
+        eng.setAirAbsorption(air);
+        VoiceHandle vh = eng.play3D(b, {0.0f, 0.0f, 7000.0f}, 1.0f, 1.0f, true);
+        CHECK(static_cast<bool>(vh));
+        std::vector<float> tmp(2048 * 2, 0.0f);
+        eng.renderFramesFloat(tmp.data(), 2048);
+        const double r = rmsChannel(tmp, 1024, 1024, 0);
+        CHECK(eng.tryStopVoice(vh, true));
+        eng.renderFramesFloat(tmp.data(), 256);
+        return r;
+    };
+
+    const double rms200Off = measureFar(loBuf, false);
+    const double rms200On  = measureFar(loBuf, true);
+    const double rms6kOff  = measureFar(hiBuf, false);
+    const double rms6kOn   = measureFar(hiBuf, true);
+
+    const double ratio200 = rms200On / rms200Off;
+    const double ratio6k  = rms6kOn / rms6kOff;
+    CHECK(ratio200 > 0.90);
+    CHECK(ratio6k < 0.70);
+    CHECK(ratio6k < ratio200 * 0.75);
+
+    eng.shutdown();
+}
+
+void testSoftLimit() {
+    CHECK(softLimitSample(0.0f) == 0.0f);
+    CHECK(softLimitSample(0.5f) == 0.5f);
+    CHECK(softLimitSample(0.8f) == 0.8f);
+    CHECK(softLimitSample(-0.8f) == -0.8f);
+    CHECK(softLimitSample(0.9f) > 0.8f && softLimitSample(0.9f) < 1.0f);
+    CHECK(softLimitSample(-0.9f) < -0.8f && softLimitSample(-0.9f) > -1.0f);
+    CHECK(softLimitSample(10.0f) <= 1.0f && softLimitSample(10.0f) > 0.99f);
+    CHECK(softLimitSample(-10.0f) >= -1.0f && softLimitSample(-10.0f) < -0.99f);
+
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    CHECK(softLimitSample(nan) == 0.0f);
+    CHECK(softLimitSample(inf) <= 1.0f && softLimitSample(inf) >= 0.0f);
+    CHECK(softLimitSample(-inf) >= -1.0f && softLimitSample(-inf) <= 0.0f);
+}
+
+
+void testRecoveryFlushWithoutQueuedCommands() {
+    /* Regression: a recovery flush must not be stranded by drain()'s idle fast path. */
+    Engine::Impl impl;
+    impl.initialized.store(true, std::memory_order_release);
+    impl.voices.resize(2);
+    impl.voices[0].active = true;
+    impl.voices[0].loop = false;
+    impl.voices[0].target = 1.0f;
+    impl.voices[1].active = true;
+    impl.voices[1].loop = true;
+    impl.voices[1].target = 1.0f;
+
+    impl.markRecoveryFlush();
+    impl.drain();
+
+    CHECK(impl.voices[0].target == 0.0f);
+    CHECK(impl.voices[1].target == 1.0f);
+    CHECK(!impl.flushOneShotsPending.load(std::memory_order_acquire));
+}
+
+void testAmbientNullOwnerClearsSafely() {
+    Engine::Impl impl;
+    std::int16_t pcm[] = {1000, 2000, 3000, 4000};
+    auto owner = SoundBuffer::create(pcm, 4, 22050, 1);
+    CHECK(static_cast<bool>(owner));
+
+    auto& voice = impl.ambient2[0];
+    voice.owner = owner;
+    voice.active = true;
+    voice.identity = reinterpret_cast<std::uintptr_t>(pcm);
+    voice.target = 1.0f;
+
+    Command clear;
+    clear.type = Type::Ambient2;
+    clear.identity = reinterpret_cast<std::uintptr_t>(pcm);
+    impl.setAmbient(impl.ambient2, clear, false);
+
+    CHECK(voice.active);
+    CHECK(voice.target == 0.0f);
+    CHECK(voice.owner == owner);
+}
+
+void testEngineLifecycleAndPlayback() {
+    Engine eng;
+    AudioConfig cfg;
+    cfg.useOsBackend = false;
+    cfg.outputSampleRate = 48000;
+    cfg.maxVoices = 4;
+    CHECK(eng.initialize(cfg));
+    CHECK(eng.isInitialized());
+
+    std::vector<std::int16_t> tone(4800, 12000);
+    auto buf = SoundBuffer::create(tone.data(), tone.size(), 48000, 1);
+    CHECK(buf && buf->valid());
+
+    VoiceHandle h = eng.play2D(buf, 1.0f, 1.0f, false);
+    CHECK(static_cast<bool>(h));
+    std::vector<float> out(512 * 2, 0.0f);
+    eng.renderFramesFloat(out.data(), 512);
+    float peak = 0.0f;
+    for (float s : out) peak = std::max(peak, std::fabs(s));
+    CHECK(peak > 0.05f);
+
+    CHECK(eng.updateVoice(h, {100.0f, 0.0f, 0.0f}, 0.5f, 1.2f));
+    CHECK(eng.tryStopVoice(h, true));
+    eng.renderFramesFloat(out.data(), 256);
+    CHECK(eng.getStats().activeVoices == 0);
+
+    for (int i = 0; i < 6; ++i) {
+        CHECK(static_cast<bool>(eng.play2D(buf, 0.5f, 1.0f, true)));
+    }
+    eng.renderFramesFloat(out.data(), 256);
+    CHECK(eng.getStats().stolenVoices >= 2);
+
+    eng.setEnvironmentLowPass(650.0f);
+    eng.setAmbient2D(buf, 0.8f);
+    eng.setAmbient3D(buf, {500.0f, 0.0f, 500.0f}, 0.8f);
+    eng.renderFramesFloat(out.data(), 512);
+    eng.clearAmbient2D();
+    eng.clearAmbient3D();
+
+    eng.stopAll(true);
+    eng.renderFramesFloat(out.data(), 128);
+    CHECK(eng.getStats().activeVoices == 0);
+    CHECK(eng.collectGarbage() > 0);
+    CHECK(eng.getStats().droppedCommands == 0);
+
+    eng.shutdown();
+    CHECK(!eng.isInitialized());
+}
+
+void testLegacyApi() {
+    CHECK(InitDirectSound(nullptr) == 1);
+    std::vector<short> pcm(1024, 8000);
+    std::vector<short> ambA(512, 4000);
+    std::vector<short> ambB(512, 5000);
+    CHECK(AddVoice(int(pcm.size() * sizeof(short)), pcm.data()) == 1);
+    SetAmbient(int(pcm.size() * sizeof(short)), pcm.data(), 200);
+    SetAmbient3d(int(ambA.size() * sizeof(short)), ambA.data(), 400.0f, 0.0f, 400.0f, 180);
+    SetAmbient3d(int(ambB.size() * sizeof(short)), ambB.data(), -400.0f, 0.0f, 400.0f, 180);
+    std::vector<short> out(256 * 2, 0);
+    Audio_RenderFrames(out.data(), 256);
+    int maxAbs = 0;
+    for (short s : out) maxAbs = std::max(maxAbs, std::abs(int(s)));
+    CHECK(maxAbs > 100);
+    AudioStop();
+    ShutdownAudioSystem();
+}
+
+} // namespace
+
+int main() {
+    std::printf("Running full audio engine tests...\n");
+    testBounded();
+    testFinite();
+    testConversions();
+    testSoundBufferValidation();
+    testSincTable();
+    testResampling();
+    testSpatialGains();
+    testStereoBuffers();
+    testListenerPitchAndSpatialParams();
+    testAirAbsorptionAndEnvironmentLowPass();
+    testSoftLimit();
+    testRecoveryFlushWithoutQueuedCommands();
+    testAmbientNullOwnerClearsSafely();
+    testEngineLifecycleAndPlayback();
+    testLegacyApi();
+
+    std::printf("Tests: %d, Failures: %d\n", g_tests, g_failures);
+    return g_failures ? 1 : 0;
+}

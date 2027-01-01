@@ -1,0 +1,278 @@
+--- a/audio_dsp.cpp
++++ b/audio_dsp.cpp
+@@ -2,6 +2,8 @@
+ #include <algorithm>
+ #include <cmath>
+ #include <limits>
++#include <new>
++#include <stdexcept>
+ 
+ namespace audio {
+ namespace detail {
+@@ -121,11 +123,19 @@
+                                    std::uint32_t rate, std::uint8_t channels) {
+     if (!data || !count || (channels != 1 && channels != 2) || (count % channels != 0) ||
+         !rate || rate > kMaxSourceSampleRate || count > static_cast<std::size_t>(PTRDIFF_MAX - 32)) return {};
+-    auto b = std::make_shared<SoundBuffer>();
+-    b->samples.assign(data, data + count);
+-    b->sampleRate = rate;
+-    b->channels = channels;
+-    return b;
++    if (count > std::vector<std::int16_t>().max_size()) return {};
++
++    try {
++        auto b = std::make_shared<SoundBuffer>();
++        b->samples.assign(data, data + count);
++        b->sampleRate = rate;
++        b->channels = channels;
++        return b;
++    } catch (const std::bad_alloc&) {
++        return {};
++    } catch (const std::length_error&) {
++        return {};
++    }
+ }
+ 
+ float softLimitSample(float x) noexcept {
+--- a/audio_engine.cpp
++++ b/audio_engine.cpp
+@@ -6,6 +6,7 @@
+ #include <exception>
+ #include <limits>
+ #include <new>
++#include <stdexcept>
+ #include <utility>
+ 
+ namespace audio {
+@@ -157,9 +158,15 @@
+ 
+ template<std::size_t N>
+ void Engine::Impl::setAmbient(std::array<Voice, N>& slots, Command& c, bool spatial) noexcept {
++    /* A null owner is a clear request. Do not inspect identity metadata without both owners. */
++    if (!c.owner) {
++        for (auto& v : slots) if (v.active) v.target = 0;
++        return;
++    }
++
+     for (auto& v : slots) {
+-        const bool sameOwner = v.owner && c.owner && v.owner == c.owner;
+-        const bool sameIdentity = v.identity && v.identity == c.identity &&
++        const bool sameOwner = v.owner && v.owner == c.owner;
++        const bool sameIdentity = v.owner && v.identity && v.identity == c.identity &&
+                                   v.owner->samples.size() == c.owner->samples.size() &&
+                                   v.owner->sampleRate == c.owner->sampleRate &&
+                                   v.owner->channels == c.owner->channels;
+@@ -263,7 +270,8 @@
+             listenerPitch = pendingListenerPitch;
+             listenerPending = false;
+         }
+-        if (!commandCount && !stop && !clear && !hasListener && !updates[writeBank].count) return;
++        if (!commandCount && !stop && !clear && !hasListener && !updates[writeBank].count &&
++            !flushOneShotsPending.load(std::memory_order_acquire)) return;
+         bank = writeBank; count = commandCount;
+         writeBank = 1 - writeBank; commandCount = 0;
+     }
+@@ -545,9 +553,16 @@
+     if (!v.valid()) return false;
+     auto b = SoundBuffer::create(v.samples, v.sampleCount, v.sampleRate, v.channels);
+     if (!b) return false;
+-    std::lock_guard<std::mutex> lock(impl_->assetMutex);
+-    impl_->assets[keyOf(v)] = std::move(b);
+-    return true;
++
++    try {
++        std::lock_guard<std::mutex> lock(impl_->assetMutex);
++        impl_->assets[keyOf(v)] = std::move(b);
++        return true;
++    } catch (const std::bad_alloc&) {
++        return false;
++    } catch (const std::length_error&) {
++        return false;
++    }
+ }
+ void Engine::unregisterLegacySound(const SoundBufferView& v) {
+     std::lock_guard<std::mutex> lock(impl_->assetMutex);
+@@ -559,7 +574,9 @@
+ }
+ void Engine::setAmbient2D(const SoundBufferView& b, float v) {
+     if (!b.valid()) { clearAmbient2D(); return; }
+-    impl_->ambient(Type::Ambient2, impl_->resolve(b), {}, v, b.samples);
++    auto owner = impl_->resolve(b);
++    if (!owner) return;
++    impl_->ambient(Type::Ambient2, owner, {}, v, b.samples);
+ }
+ void Engine::setAmbient2D(const SoundBufferPtr& b, float v) {
+     if (!b) { clearAmbient2D(); return; }
+@@ -570,7 +587,9 @@
+ }
+ void Engine::setAmbient3D(const SoundBufferView& b, const Vec3& pos, float v) {
+     if (!b.valid()) { clearAmbient3D(); return; }
+-    impl_->ambient(Type::Ambient3, impl_->resolve(b), pos, v, b.samples);
++    auto owner = impl_->resolve(b);
++    if (!owner) return;
++    impl_->ambient(Type::Ambient3, owner, pos, v, b.samples);
+ }
+ void Engine::setAmbient3D(const SoundBufferPtr& b, const Vec3& pos, float v) {
+     if (!b) { clearAmbient3D(); return; }
+--- a/audio_tests.cpp
++++ b/audio_tests.cpp
+@@ -97,6 +97,22 @@
+ 
+     for (int v : {-32768, -16384, -1, 0, 1, 16384, 32766})
+         CHECK(toInt16(toFloat(static_cast<std::int16_t>(v))) == v);
++}
++
++
++void testSoundBufferValidation() {
++    const std::int16_t sample = 1234;
++    CHECK(!SoundBuffer::create(nullptr, 1, 22050, 1));
++    CHECK(!SoundBuffer::create(&sample, 0, 22050, 1));
++    CHECK(!SoundBuffer::create(&sample, 1, 0, 1));
++    CHECK(!SoundBuffer::create(&sample, 1, kMaxSourceSampleRate + 1, 1));
++    CHECK(!SoundBuffer::create(&sample, 1, 22050, 3));
++    CHECK(!SoundBuffer::create(&sample, 1, 22050, 2));
++    CHECK(!SoundBuffer::create(&sample, SIZE_MAX, 22050, 1));
++
++    CHECK((!SoundBufferView{nullptr, 1, 22050, 1}.valid()));
++    CHECK((!SoundBufferView{&sample, 1, 22050, 2}.valid()));
++    CHECK((SoundBufferView{&sample, 1, 22050, 1}.valid()));
+ }
+ 
+ void testSincTable() {
+@@ -332,6 +348,49 @@
+     CHECK(softLimitSample(nan) == 0.0f);
+     CHECK(softLimitSample(inf) <= 1.0f && softLimitSample(inf) >= 0.0f);
+     CHECK(softLimitSample(-inf) >= -1.0f && softLimitSample(-inf) <= 0.0f);
++}
++
++
++void testRecoveryFlushWithoutQueuedCommands() {
++    /* Regression: a recovery flush must not be stranded by drain()'s idle fast path. */
++    Engine::Impl impl;
++    impl.initialized.store(true, std::memory_order_release);
++    impl.voices.resize(2);
++    impl.voices[0].active = true;
++    impl.voices[0].loop = false;
++    impl.voices[0].target = 1.0f;
++    impl.voices[1].active = true;
++    impl.voices[1].loop = true;
++    impl.voices[1].target = 1.0f;
++
++    impl.markRecoveryFlush();
++    impl.drain();
++
++    CHECK(impl.voices[0].target == 0.0f);
++    CHECK(impl.voices[1].target == 1.0f);
++    CHECK(!impl.flushOneShotsPending.load(std::memory_order_acquire));
++}
++
++void testAmbientNullOwnerClearsSafely() {
++    Engine::Impl impl;
++    std::int16_t pcm[] = {1000, 2000, 3000, 4000};
++    auto owner = SoundBuffer::create(pcm, 4, 22050, 1);
++    CHECK(static_cast<bool>(owner));
++
++    auto& voice = impl.ambient2[0];
++    voice.owner = owner;
++    voice.active = true;
++    voice.identity = reinterpret_cast<std::uintptr_t>(pcm);
++    voice.target = 1.0f;
++
++    Command clear;
++    clear.type = Type::Ambient2;
++    clear.identity = reinterpret_cast<std::uintptr_t>(pcm);
++    impl.setAmbient(impl.ambient2, clear, false);
++
++    CHECK(voice.active);
++    CHECK(voice.target == 0.0f);
++    CHECK(voice.owner == owner);
+ }
+ 
+ void testEngineLifecycleAndPlayback() {
+@@ -408,6 +467,7 @@
+     testBounded();
+     testFinite();
+     testConversions();
++    testSoundBufferValidation();
+     testSincTable();
+     testResampling();
+     testSpatialGains();
+@@ -415,6 +475,8 @@
+     testListenerPitchAndSpatialParams();
+     testAirAbsorptionAndEnvironmentLowPass();
+     testSoftLimit();
++    testRecoveryFlushWithoutQueuedCommands();
++    testAmbientNullOwnerClearsSafely();
+     testEngineLifecycleAndPlayback();
+     testLegacyApi();
+ 
+--- a/wasapi_smoke_test.cpp
++++ b/wasapi_smoke_test.cpp
+@@ -14,6 +14,7 @@
+ namespace {
+ 
+ audio::SoundBufferPtr makeStereoPingPong(std::uint32_t rate, std::size_t frames) {
++    if (rate == 0 || frames < 2 || frames > SIZE_MAX / 2) return {};
+     constexpr double kPi = 3.14159265358979323846;
+     std::vector<std::int16_t> data(frames * 2, 0);
+     const std::size_t half = frames / 2;
+@@ -32,6 +33,7 @@
+ }
+ 
+ audio::SoundBufferPtr makeMonoPulse(std::uint32_t rate, std::size_t frames) {
++    if (rate == 0 || frames == 0) return {};
+     constexpr double kPi = 3.14159265358979323846;
+     std::vector<std::int16_t> data(frames, 0);
+     for (std::size_t i = 0; i < frames; ++i) {
+@@ -69,7 +71,17 @@
+     // 1. Stereo 2D check: 440 Hz on Left (0.75s), then 660 Hz on Right (0.75s).
+     std::printf("[1/3] Playing 2D stereo test (Left then Right)...\n");
+     auto stereo = makeStereoPingPong(48000, 72000);
+-    eng.play2D(stereo, 1.0f, 1.0f, false);
++    if (!stereo) {
++        std::printf("FAIL: could not construct stereo test buffer.\n");
++        eng.shutdown();
++        return 1;
++    }
++    const auto stereoHandle = eng.play2D(stereo, 1.0f, 1.0f, false);
++    if (!stereoHandle) {
++        std::printf("FAIL: could not queue stereo test voice.\n");
++        eng.shutdown();
++        return 1;
++    }
+     for (int i = 0; i < 80; ++i) {
+         eng.collectGarbage();
+         std::this_thread::sleep_for(std::chrono::milliseconds(20));
+@@ -78,8 +90,18 @@
+     // 2. 3D orbit + Underwater low-pass filter toggle.
+     std::printf("[2/3] Playing 3D orbiting voice + underwater low-pass toggle...\n");
+     auto pulse = makeMonoPulse(22050, 22050);
++    if (!pulse) {
++        std::printf("FAIL: could not construct mono test buffer.\n");
++        eng.shutdown();
++        return 1;
++    }
++    eng.setListener(0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+     auto h = eng.play3D(pulse, {0.0f, 0.0f, 1200.0f}, 1.0f, 1.0f, true);
+-    eng.setListener(0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
++    if (!h) {
++        std::printf("FAIL: could not queue 3D test voice.\n");
++        eng.shutdown();
++        return 1;
++    }
+ 
+     constexpr double kTwoPi = 6.28318530717958647692;
+     for (int step = 0; step < 150; ++step) {
+@@ -93,7 +115,11 @@
+         const double angle = kTwoPi * double(step) / 150.0;
+         const float px = static_cast<float>(std::sin(angle) * 1800.0);
+         const float pz = static_cast<float>(std::cos(angle) * 1800.0);
+-        eng.updateVoice(h, {px, 0.0f, pz}, 1.0f, 1.0f);
++        if (!eng.updateVoice(h, {px, 0.0f, pz}, 1.0f, 1.0f)) {
++            std::printf("FAIL: 3D test voice became unavailable at step %d.\n", step);
++            eng.shutdown();
++            return 1;
++        }
+         eng.collectGarbage();
+         std::this_thread::sleep_for(std::chrono::milliseconds(25));
+     }

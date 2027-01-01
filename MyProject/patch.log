@@ -1,0 +1,506 @@
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 8018.
+Hunk #2 succeeded at 22445.
+Hunk #3 succeeded at 22503.
+Hunk #4 succeeded at 22607.
+Hunk #5 succeeded at 22625.
+Hunk #6 succeeded at 22639.
+Hunk #7 succeeded at 22655.
+Hunk #8 succeeded at 22924.
+Hunk #9 succeeded at 23016.
+Hunk #10 succeeded at 23024.
+Hunk #11 succeeded at 24633.
+Hunk #12 succeeded at 24705.
+Hunk #13 succeeded at 24726.
+Hunk #14 succeeded at 24801.
+Hunk #15 succeeded at 24834.
+Hunk #16 succeeded at 25039.
+Hunk #17 succeeded at 33012.
+Hunk #18 succeeded at 33521.
+Hunk #19 succeeded at 33609.
+Hunk #20 succeeded at 39963.
+Hunk #21 succeeded at 40173.
+Hunk #22 succeeded at 62214.
+Hunk #23 succeeded at 62650.
+Hunk #24 succeeded at 62957.
+Hunk #25 succeeded at 63025.
+Hunk #26 succeeded at 66605.
+Hunk #27 succeeded at 67171.
+Hunk #28 succeeded at 67303.
+Hunk #29 succeeded at 70716.
+Hunk #30 succeeded at 70779.
+Hunk #31 succeeded at 71305.
+Hunk #32 succeeded at 71322.
+Hunk #33 succeeded at 72237.
+Hunk #34 succeeded at 73240.
+Hunk #35 succeeded at 73265.
+Hunk #36 succeeded at 73390.
+Hunk #37 succeeded at 77294.
+Hunk #38 succeeded at 78140.
+Hunk #39 succeeded at 78170.
+Hunk #40 succeeded at 81546.
+Hunk #41 succeeded at 81561.
+Hunk #42 succeeded at 81713.
+Hunk #43 succeeded at 81947.
+Hunk #44 succeeded at 81972.
+Hunk #45 succeeded at 82137.
+Hunk #46 succeeded at 82187.
+Hunk #47 succeeded at 82925.
+Hunk #48 succeeded at 84200.
+Hunk #49 succeeded at 84559.
+Hunk #50 succeeded at 84888.
+Hunk #51 succeeded at 85748.
+Hunk #52 succeeded at 85771.
+Hunk #53 succeeded at 89099.
+Hunk #54 succeeded at 93938.
+Hunk #55 succeeded at 94058.
+Hunk #56 succeeded at 94737.
+Hunk #57 succeeded at 95399.
+Hunk #58 succeeded at 95419.
+Hunk #59 succeeded at 95470.
+Hunk #60 succeeded at 95515.
+Hunk #61 succeeded at 95531.
+Hunk #62 succeeded at 95539.
+Hunk #63 succeeded at 95567.
+Hunk #64 succeeded at 95969.
+Hunk #65 succeeded at 96248.
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 86656.
+Hunk #2 succeeded at 86897.
+Hunk #3 succeeded at 87205.
+Hunk #4 succeeded at 87231.
+Hunk #5 succeeded at 87247.
+Hunk #6 succeeded at 87439.
+Hunk #7 succeeded at 87588.
+Hunk #8 succeeded at 87806.
+Hunk #9 succeeded at 87938.
+Hunk #10 succeeded at 88007.
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 11609.
+Hunk #2 succeeded at 17874.
+Hunk #3 succeeded at 18008.
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 54053.
+Hunk #2 succeeded at 54529.
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 9601.
+Hunk #2 succeeded at 20391.
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 20880.
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 46787.
+Hunk #2 succeeded at 46851.
+Hunk #3 succeeded at 46902.
+Hunk #4 succeeded at 46924.
+Hunk #5 succeeded at 47005.
+Hunk #6 succeeded at 47028.
+Hunk #7 succeeded at 47136.
+Hunk #8 succeeded at 47175.
+Hunk #9 succeeded at 47243.
+Hunk #10 succeeded at 96612.
+Hunk #11 succeeded at 96628.
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 3851.
+Hunk #2 succeeded at 13482 with fuzz 1.
+Hunk #3 succeeded at 13502.
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 58696 (offset 225 lines).
+Hunk #2 succeeded at 58779 (offset 225 lines).
+Hunk #3 succeeded at 58854 (offset 225 lines).
+Hunk #4 succeeded at 59074 (offset 225 lines).
+Hunk #5 succeeded at 59171 (offset 225 lines).
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 50795 (offset 215 lines).
+Hunk #2 succeeded at 50852 (offset 215 lines).
+Hunk #3 succeeded at 59125 (offset 257 lines).
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 6180 (offset 9 lines).
+Hunk #2 succeeded at 45030 (offset 205 lines).
+Hunk #3 succeeded at 45045 (offset 205 lines).
+Hunk #4 succeeded at 45066 (offset 205 lines).
+Hunk #5 succeeded at 45075 (offset 205 lines).
+Hunk #6 succeeded at 50916 (offset 233 lines).
+Hunk #7 succeeded at 51729 (offset 233 lines).
+Hunk #8 succeeded at 51841 (offset 233 lines).
+Hunk #9 succeeded at 56384 (offset 243 lines).
+Hunk #10 succeeded at 57467 (offset 243 lines).
+Hunk #11 succeeded at 59212 (offset 245 lines).
+Hunk #12 succeeded at 59334 (offset 296 lines).
+Hunk #13 succeeded at 59380 (offset 313 lines).
+Hunk #14 succeeded at 59460 (offset 346 lines).
+Hunk #15 succeeded at 59476 (offset 346 lines).
+Hunk #16 succeeded at 59492 (offset 346 lines).
+Hunk #17 succeeded at 59508 (offset 346 lines).
+Hunk #18 succeeded at 59524 (offset 346 lines).
+Hunk #19 succeeded at 59540 (offset 346 lines).
+Hunk #20 succeeded at 69093 (offset 349 lines).
+Hunk #21 succeeded at 69135 (offset 349 lines).
+Hunk #22 succeeded at 69177 (offset 349 lines).
+Hunk #23 succeeded at 69219 (offset 349 lines).
+Hunk #24 succeeded at 69256 (offset 349 lines).
+Hunk #25 succeeded at 69373 (offset 349 lines).
+Hunk #26 succeeded at 69794 (offset 349 lines).
+Hunk #27 succeeded at 69913 (offset 349 lines).
+Hunk #28 succeeded at 69995 (offset 349 lines).
+Hunk #29 succeeded at 70017 (offset 349 lines).
+Hmm...  Ignoring the trailing garbage.
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 26431 (offset 221 lines).
+Hunk #2 succeeded at 26491 (offset 221 lines).
+Hunk #3 succeeded at 26522 (offset 221 lines).
+Hunk #4 succeeded at 26565 (offset 221 lines).
+Hunk #5 succeeded at 26597 (offset 221 lines).
+Hunk #6 succeeded at 26723 (offset 221 lines).
+Hunk #7 succeeded at 26748 (offset 221 lines).
+Hunk #8 succeeded at 26769 (offset 221 lines).
+Hunk #9 succeeded at 26833 (offset 221 lines).
+Hunk #10 succeeded at 26861 (offset 221 lines).
+Hunk #11 succeeded at 26902 (offset 221 lines).
+Hunk #12 succeeded at 26942 (offset 221 lines).
+Hunk #13 succeeded at 26960 (offset 221 lines).
+Hunk #14 succeeded at 27009 (offset 221 lines).
+Hunk #15 succeeded at 27066 (offset 221 lines).
+Hunk #16 succeeded at 27101 (offset 221 lines).
+Hunk #17 succeeded at 27141 (offset 221 lines).
+Hunk #18 succeeded at 27179 (offset 221 lines).
+Hunk #19 succeeded at 27203 (offset 221 lines).
+Hunk #20 succeeded at 27261 (offset 221 lines).
+Hunk #21 succeeded at 27275 (offset 221 lines).
+Hunk #22 succeeded at 27507 (offset 221 lines).
+Hunk #23 succeeded at 27931 (offset 221 lines).
+Hunk #24 succeeded at 28048 (offset 221 lines).
+Hunk #25 succeeded at 28127 (offset 221 lines).
+Hunk #26 succeeded at 28275 (offset 221 lines).
+Hunk #27 succeeded at 28286 (offset 221 lines).
+Hunk #28 succeeded at 28305 (offset 221 lines).
+Hunk #29 succeeded at 28376 (offset 221 lines).
+Hunk #30 succeeded at 28387 (offset 221 lines).
+Hunk #31 succeeded at 28403 (offset 221 lines).
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 32160 (offset 354 lines).
+Hunk #2 succeeded at 32218 (offset 354 lines).
+Hunk #3 succeeded at 32235 (offset 354 lines).
+Hunk #4 succeeded at 32280 (offset 354 lines).
+Hunk #5 succeeded at 32340 (offset 354 lines).
+Hunk #6 succeeded at 32358 (offset 354 lines).
+Hunk #7 succeeded at 33517 (offset 357 lines).
+Hunk #8 succeeded at 33565 (offset 357 lines).
+Hunk #9 succeeded at 33587 (offset 357 lines).
+Hunk #10 succeeded at 33712 (offset 357 lines).
+Hunk #11 succeeded at 33730 (offset 357 lines).
+Hunk #12 succeeded at 33761 (offset 357 lines).
+Hunk #13 succeeded at 33779 (offset 357 lines).
+Hunk #14 succeeded at 33797 (offset 357 lines).
+Hunk #15 succeeded at 33829 (offset 357 lines).
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 6220.
+Hunk #2 succeeded at 35694 (offset 489 lines).
+Hunk #3 succeeded at 38123 (offset 489 lines).
+Hunk #4 succeeded at 38153 (offset 489 lines).
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 6275 (offset -5 lines).
+Hunk #2 succeeded at 38327 (offset 562 lines).
+Hunk #3 succeeded at 38920 (offset 562 lines).
+Hunk #4 succeeded at 38970 (offset 562 lines).
+Hunk #5 succeeded at 38993 (offset 562 lines).
+Hunk #6 succeeded at 39198 (offset 562 lines).
+Hunk #7 succeeded at 39239 (offset 562 lines).
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 13701 (offset 193 lines).
+Hunk #2 succeeded at 39385 (offset 726 lines).
+Hunk #3 succeeded at 39719 with fuzz 1 (offset 726 lines).
+Hunk #4 succeeded at 39958 (offset 726 lines).
+Hunk #5 succeeded at 40006 (offset 726 lines).
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 6318 (offset -28 lines).
+Hunk #2 succeeded at 41844 (offset 897 lines).
+Hunk #3 succeeded at 42105 (offset 897 lines).
+Hunk #4 succeeded at 42409 (offset 897 lines).
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 6436.
+Hunk #2 succeeded at 30311.
+Hunk #3 succeeded at 43194.
+Hunk #4 succeeded at 43244.
+Hunk #5 succeeded at 43475.
+Hunk #6 succeeded at 43503.
+Hunk #7 succeeded at 44034.
+Hunk #8 succeeded at 45270.
+Hunk #9 succeeded at 45278.
+Hunk #10 succeeded at 45312.
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 44845.
+Hunk #2 succeeded at 44953.
+Hunk #3 succeeded at 44962.
+Hunk #4 succeeded at 44996.
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 6460.
+Hunk #2 succeeded at 36551.
+Hunk #3 succeeded at 36595.
+Hunk #4 succeeded at 37357.
+Hunk #5 succeeded at 37392.
+Hunk #6 succeeded at 37423.
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 71217 (offset 1688 lines).
+Hunk #2 succeeded at 74103 (offset 1723 lines).
+Hunk #3 succeeded at 75304 (offset 1737 lines).
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 69579 (offset 1671 lines).
+Hunk #2 succeeded at 69625 (offset 1671 lines).
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 62457 (offset 1668 lines).
+Hunk #2 succeeded at 62496 (offset 1668 lines).
+Hunk #3 succeeded at 72356 (offset 1863 lines).
+Hunk #4 succeeded at 72669 (offset 1888 lines).
+Hunk #5 succeeded at 72745 (offset 1888 lines).
+Hunk #6 succeeded at 73149 (offset 1888 lines).
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 75816 (offset 2125 lines).
+Hunk #2 succeeded at 75849 (offset 2125 lines).
+Hunk #3 succeeded at 75876 (offset 2125 lines).
+Hunk #4 succeeded at 75902 (offset 2125 lines).
+Hunk #5 succeeded at 75927 (offset 2125 lines).
+Hunk #6 succeeded at 76058 (offset 2125 lines).
+Hunk #7 succeeded at 76156 (offset 2125 lines).
+Hunk #8 succeeded at 76873 (offset 2125 lines).
+Hunk #9 succeeded at 76946 (offset 2125 lines).
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 79983 (offset 2243 lines).
+Hunk #2 succeeded at 80315 (offset 2243 lines).
+Hunk #3 succeeded at 80570 (offset 2252 lines).
+Hunk #4 succeeded at 80579 (offset 2252 lines).
+Hunk #5 succeeded at 80594 (offset 2252 lines).
+Hunk #6 succeeded at 80603 (offset 2252 lines).
+Hunk #7 succeeded at 81437 (offset 2252 lines).
+Hunk #8 succeeded at 81455 (offset 2252 lines).
+Hunk #9 succeeded at 81901 (offset 2252 lines).
+Hunk #10 succeeded at 81933 (offset 2252 lines).
+Hunk #11 succeeded at 81970 (offset 2252 lines).
+Hunk #12 succeeded at 81994 (offset 2252 lines).
+Hunk #13 succeeded at 82026 (offset 2252 lines).
+Hunk #14 succeeded at 82063 (offset 2252 lines).
+Hunk #15 succeeded at 82144 (offset 2252 lines).
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 75929 (offset 2167 lines).
+Hunk #2 succeeded at 77619 (offset 2238 lines).
+Hunk #3 succeeded at 77966 (offset 2238 lines).
+done
+Hmm...  Looks like a unified diff to me...
+The text leading up to this was:
+--------------------------
+|--- a/miniaudio.h
+|+++ b/miniaudio.h
+--------------------------
+patching file miniaudio.h
+Using Plan A...
+Hunk #1 succeeded at 52994 (offset 1473 lines).
+Hunk #2 succeeded at 53116 (offset 1473 lines).
+Hunk #3 succeeded at 79219 (offset 2281 lines).
+Hunk #4 succeeded at 79274 (offset 2281 lines).
+done

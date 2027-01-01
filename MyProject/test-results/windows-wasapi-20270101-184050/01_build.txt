@@ -1,0 +1,18 @@
+[1/18] Building CXX object CMakeFiles/audio_engine.dir/audio_legacy.cpp.obj
+[2/18] Building CXX object CMakeFiles/audio_engine.dir/audio_dsp.cpp.obj
+[3/18] Building CXX object CMakeFiles/audio_engine_headless.dir/audio_dsp.cpp.obj
+[4/18] Building CXX object CMakeFiles/audio_engine_headless.dir/audio_legacy.cpp.obj
+[5/18] Building CXX object CMakeFiles/audio_engine_headless.dir/audio_engine.cpp.obj
+[6/18] Building CXX object CMakeFiles/audio_engine.dir/audio_engine.cpp.obj
+[7/18] Building CXX object CMakeFiles/audio_engine_headless.dir/audio_wasapi.cpp.obj
+[8/18] Building CXX object CMakeFiles/wasapi_smoke_test.dir/wasapi_smoke_test.cpp.obj
+[9/18] Linking CXX static library libaudio_engine_headless.a
+[10/18] Building CXX object CMakeFiles/audio_engine.dir/audio_wasapi.cpp.obj
+[11/18] Building CXX object CMakeFiles/audio_tests.dir/audio_tests.cpp.obj
+[12/18] Linking CXX static library libaudio_engine.a
+[13/18] Linking CXX executable audio_tests.exe
+[14/18] Linking CXX executable wasapi_smoke_test.exe
+[15/18] Building CXX object CMakeFiles/wasapi_diagnostic_test.dir/wasapi_diagnostic_test.cpp.obj
+[16/18] Linking CXX executable wasapi_diagnostic_test.exe
+[17/18] Building C object CMakeFiles/miniaudio_fader_tests.dir/miniaudio_fader_tests.c.obj
+[18/18] Linking C executable miniaudio_fader_tests.exe

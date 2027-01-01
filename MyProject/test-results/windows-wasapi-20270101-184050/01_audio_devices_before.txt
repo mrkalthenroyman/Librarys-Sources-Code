@@ -1,0 +1,37 @@
+CapturedAt=2027-01-01T18:40:52.3849267+02:00
+--- Windows ---
+
+
+Caption        : Microsoft Windows 10 Pro
+Version        : 10.0.19045
+BuildNumber    : 19045
+OSArchitecture : 64-bit
+
+
+
+--- Sound devices (Win32_SoundDevice) ---
+
+
+Name                   : Realtek High Definition Audio
+Manufacturer           : Realtek
+Status                 : OK
+PNPDeviceID            : HDAUDIO\FUNC_01&VEN_10EC&DEV_0221&SUBSYS_103C2B34&REV_1000\4&2D11740D&0&0001
+ConfigManagerErrorCode : 0
+
+Name                   : NVIDIA High Definition Audio
+Manufacturer           : NVIDIA
+Status                 : OK
+PNPDeviceID            : HDAUDIO\FUNC_01&VEN_10DE&DEV_0060&SUBSYS_38423753&REV_1001\5&6A51A32&0&0001
+ConfigManagerErrorCode : 0
+
+
+
+--- Audio endpoints (Get-PnpDevice) ---
+
+
+Status       : OK
+FriendlyName : Speakers (Realtek High Definition Audio)
+InstanceId   : SWD\MMDEVAPI\{0.0.0.00000000}.{642FD700-1527-4DA5-9CA6-20DAEADFBE7F}
+
+
+
