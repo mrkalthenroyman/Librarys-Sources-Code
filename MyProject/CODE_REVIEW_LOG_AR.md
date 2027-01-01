@@ -511,7 +511,7 @@
 
 **الملف:** `MyProject/audio_dsp.cpp`  
 **Blob SHA:** `b188e90c85dc19832b90d0580a5b7df3dcc40963`  
-**النطاق:** الأسطر 1–151 كاملة.  
+**النطاق:** الأسطر 1–155 كاملة.  
 **المراجع المرتبطة:** `audio.h` و`audio_internal.h` و`audio_engine.cpp` و`audio_tests.cpp`.  
 **نوع الفحص:** مراجعة ساكنة كاملة، تتبع حسابات الفهرسة وإعادة أخذ العينات والمكان والصوت، ومقارنة اختبارات DSP الحالية. لم يتم تعديل كود التنفيذ أو تشغيل اختبارات جديدة.
 
@@ -605,7 +605,7 @@
 | 2027-01-01 | MyProject/audio.h | مراجعة الأسطر 1–177 وربط SoundBuffer/VoiceHandle/Engine/ambient/stats بدوال التنفيذ في audio_dsp.cpp وaudio_engine.cpp وaudio_legacy.cpp وaudio_internal.h. | اكتمل 100% ساكناً؛ 20 ملاحظة فنية مسجلة، ولم يُعدّل الكود. |
 | 2027-01-01 | MyProject/audio_internal.h | مراجعة الأسطر 1–175 وربط الذرات والطوابير والملكية ومخزن retirement وBackendHost بملفات engine/DSP/WASAPI/tests. | اكتمل 100% ساكناً؛ 8 ملاحظات فنية مسجلة، ولم يُعدّل الكود. |
 | 2027-01-01 | MyProject/audio_engine.cpp | مراجعة الأسطر 1–636، وتتبع submit/drain/handles/retirement/voice stealing/ambient/mix/initialize/shutdown، وربط مسارات DSP وWASAPI والواجهة العامة. | اكتمل 100% ساكناً؛ 3 ملاحظات جديدة مسجلة، ولم يُعدّل الكود أو تُشغّل اختبارات تنفيذية. |
-| 2027-01-01 | MyProject/audio_dsp.cpp | مراجعة الأسطر 1–151، والتحقق من sinc table والتطبيع والنطاقات والطور وفهرسة mono/stereo وPCM والـ spatial gains والـ limiter، ومقارنة اختبارات DSP الحالية. | اكتمل 100% ساكناً؛ 3 ملاحظات مسجلة، وفحص عددي لجميع صفوف sinc، دون تعديل الكود أو تشغيل اختبارات جديدة. |
+| 2027-01-01 | MyProject/audio_dsp.cpp | مراجعة الأسطر 1–155، والتحقق من sinc table والتطبيع والنطاقات والطور وفهرسة mono/stereo وPCM والـ spatial gains والـ limiter، ومقارنة اختبارات DSP الحالية. | اكتمل 100% ساكناً؛ 3 ملاحظات مسجلة، وفحص عددي لجميع صفوف sinc، دون تعديل الكود أو تشغيل اختبارات جديدة. |
 
 ## 15. قواعد الحفاظ على السجل
 
