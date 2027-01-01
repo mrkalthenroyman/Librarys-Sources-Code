@@ -56,7 +56,7 @@ bash tools/run-windows-wasapi-diagnostic.sh
 ستُحفظ سجلات البيئة وأجهزة الصوت والبناء والاختبارات وWASAPI تحت `test-results/windows-wasapi-<timestamp>/`. تعليمات المراحل والملفات المطلوب إرسالها موضحة في `tools/README_WINDOWS_TEST_AR.md`.
 
 
-## اختبار WASAPI الآلي (الإصدار الثاني)
+## اختبار WASAPI الآلي (الإصدار الثالث)
 
 أضيف الهدف `wasapi_auto_diagnostic_test` لتشغيل مراقبة WASAPI لمدة 120 ثانية دون أسئلة تفاعلية. يسجل البرنامج:
 
@@ -64,7 +64,7 @@ bash tools/run-windows-wasapi-diagnostic.sh
 - جهاز الإخراج الافتراضي لأدوار Console وMultimedia وCommunications.
 - إشعارات `IMMNotificationClient`: إضافة الجهاز وإزالته وتغير حالته وتغير الجهاز الافتراضي وتغير الخصائص.
 - قراءة `IAudioMeterInformation::GetPeakValue` لجهاز الإخراج الافتراضي مرة كل ثانية.
-- محاولة قراءة وجود القابس الفعلي عبر `IDeviceTopology` و`IKsJackDescription::GetJackDescription` وتسجيل `IsConnected` إذا كان تعريف الصوت يدعم ذلك.
+- قراءة وصف الجاك عبر `IKsJackDescription`، ثم قراءة `IKsJackDescription2::GetJackDescription2` وبتّ `JACKDESC2_PRESENCE_DETECT_CAPABILITY` لتحديد ما إذا كان `IsConnected` صالحاً للاستدلال على وجود القابس.
 - حالة Audio Engine وعداد الإطارات والأصوات النشطة ومحاولات الاستعادة وأخطاء WASAPI.
 - صوتاً دورياً منخفض المستوى 440 Hz، وصوتاً غير متكرر 60 ثانية يبدأ بعد 20 ثانية.
 
@@ -76,4 +76,4 @@ bash tools/run-windows-wasapi-diagnostic.sh
 
 تُكتب النتائج في مجلد زمني داخل `test-results/windows-wasapi-*`. يجمع `07_upload_this.txt` السجلات الأساسية كلها في ملف TXT واحد لإرساله للمراجعة، بينما يبقى `03_wasapi_auto_runtime.txt` السجل التفصيلي لأحداث WASAPI.
 
-**حدود الاختبار:** البرنامج مراقب آلي ولا يطلب إدخالاً، لكنه لا يغيّر جهاز Windows الافتراضي تلقائياً ولا يعطّل الأجهزة أو تعريفاتها؛ هذه عمليات على مستوى النظام قد تقطع الصوت وتحتاج صلاحيات أو واجهات غير موثقة. فصل مقبس سماعة Realtek التناظرية 3.5mm قد لا يغيّر حالة Windows Audio Endpoint إطلاقاً، لأن تعريف Realtek قد يُبقي Endpoint نشطاً. كما أن Peak Meter يقيس الإشارة داخل Windows قبل المحول/المقبس، ولا يثبت وحده أن الصوت مسموع فعلياً. تقرأ الأداة أيضاً `KSJACK_DESCRIPTION::IsConnected` عبر `IKsJackDescription`؛ إذا كان تعريف Realtek يدعم كشف وجود القابس فسنسجل حالة موصل 3.5mm، أما إذا لم يدعمها فقد تبقى القيمة TRUE دائماً. لإثبات hot-unplug يلزم توصيل/فصل القابس فعلياً أثناء فترة المراقبة؛ كل إشعارات Windows وتغيرات jack التي يبلغ عنها التعريف ستُسجل تلقائياً دون ضغط D أو S.
+**حدود الاختبار:** البرنامج مراقب آلي ولا يطلب إدخالاً، لكنه لا يغيّر جهاز Windows الافتراضي تلقائياً ولا يعطّل الأجهزة أو تعريفاتها؛ هذه عمليات على مستوى النظام قد تقطع الصوت وتحتاج صلاحيات أو واجهات غير موثقة. فصل مقبس سماعة Realtek التناظرية 3.5mm قد لا يغيّر حالة Windows Audio Endpoint إطلاقاً، لأن تعريف Realtek قد يُبقي Endpoint نشطاً. كما أن Peak Meter يقيس الإشارة داخل Windows قبل المحول/المقبس، ولا يثبت وحده أن الصوت مسموع فعلياً. تقرأ الأداة `KSJACK_DESCRIPTION2::JackCapabilities` عبر `IKsJackDescription2`. لا نعتبر `IsConnected` دليلاً على وجود القابس إلا إذا كان بت `JACKDESC2_PRESENCE_DETECT_CAPABILITY` مفعلاً. عند غياب هذا البت تسجل الأداة `UNRELIABLE_NO_PRESENCE_DETECTION`، وعند تعذر قراءة واجهة القدرات تسجل الحالة `UNKNOWN` بدلاً من التخمين. لإثبات hot-unplug يلزم توصيل/فصل القابس فعلياً أثناء فترة المراقبة؛ كل إشعارات Windows وتغيرات jack التي يبلغ عنها التعريف ستُسجل تلقائياً دون ضغط D أو S.
