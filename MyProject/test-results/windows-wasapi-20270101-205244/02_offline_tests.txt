@@ -1,0 +1,9 @@
+Test project C:/Users/Mr Kalthen Roy Man/Desktop/Librarys-Sources-Code-V3/MyProject/build/windows-wasapi-diagnostic
+    Start 1: audio_engine_tests
+1/2 Test #1: audio_engine_tests ...............   Passed    0.17 sec
+    Start 2: miniaudio_fader_tests
+2/2 Test #2: miniaudio_fader_tests ............   Passed    0.01 sec
+
+100% tests passed out of 2
+
+Total Test time (real) =   0.19 sec

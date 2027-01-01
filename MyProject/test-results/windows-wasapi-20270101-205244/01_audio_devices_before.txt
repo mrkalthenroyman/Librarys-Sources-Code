@@ -1,0 +1,103 @@
+CapturedAt=2027-01-01T20:52:45.7916812+02:00
+--- Windows ---
+
+
+Caption        : Microsoft Windows 10 Pro
+Version        : 10.0.19045
+BuildNumber    : 19045
+OSArchitecture : 64-bit
+
+
+
+--- Sound devices (Win32_SoundDevice) ---
+
+
+Name                   : Realtek High Definition Audio
+Manufacturer           : Realtek
+Status                 : OK
+PNPDeviceID            : HDAUDIO\FUNC_01&VEN_10EC&DEV_0221&SUBSYS_103C2B34&REV_1000\4&2D11740D&0&0001
+ConfigManagerErrorCode : 0
+
+Name                   : NVIDIA High Definition Audio
+Manufacturer           : NVIDIA
+Status                 : OK
+PNPDeviceID            : HDAUDIO\FUNC_01&VEN_10DE&DEV_0060&SUBSYS_38423753&REV_1001\5&6A51A32&0&0001
+ConfigManagerErrorCode : 0
+
+
+
+--- Audio endpoints (Get-PnpDevice) ---
+
+
+Status       : Unknown
+FriendlyName : Microphone (Realtek High Definition Audio)
+InstanceId   : SWD\MMDEVAPI\{0.0.1.00000000}.{1851BB7A-FE92-47C2-AE9A-EE7C16293F51}
+Class        : AudioEndpoint
+Problem      : CM_PROB_PHANTOM
+
+Status       : OK
+FriendlyName : Speakers (Realtek High Definition Audio)
+InstanceId   : SWD\MMDEVAPI\{0.0.0.00000000}.{642FD700-1527-4DA5-9CA6-20DAEADFBE7F}
+Class        : AudioEndpoint
+Problem      : CM_PROB_NONE
+
+
+
+--- Audio device PnP nodes ---
+
+
+Status       : Unknown
+FriendlyName : Microsoft Streaming Service Proxy
+InstanceId   : SW\{96E080C7-143C-11D1-B40F-00A0C9223196}\{3C0D501A-140B-11D1-B40F-00A0C9223196}
+Problem      : CM_PROB_PHANTOM
+
+Status       : OK
+FriendlyName : Realtek High Definition Audio
+InstanceId   : HDAUDIO\FUNC_01&VEN_10EC&DEV_0221&SUBSYS_103C2B34&REV_1000\4&2D11740D&0&0001
+Problem      : CM_PROB_NONE
+
+Status       : Unknown
+FriendlyName : Microsoft Streaming Tee/Sink-to-Sink Converter
+InstanceId   : SW\{CFD669F1-9BC2-11D0-8299-0000F822FE8A}\{0A4252A0-7E70-11D0-A5D6-28DB04C10000}
+Problem      : CM_PROB_PHANTOM
+
+Status       : Unknown
+FriendlyName : Microsoft Trusted Audio Drivers
+InstanceId   : SW\{EEC12DB6-AD9C-4168-8658-B03DAEF417FE}\{ABD61E00-9350-47E2-A632-4438B90C6641}
+Problem      : CM_PROB_PHANTOM
+
+Status       : Unknown
+FriendlyName : Microsoft Streaming Quality Manager Proxy
+InstanceId   : SW\{DDF4358E-BB2C-11D0-A42F-00A0C9223196}\{97EBAACB-95BD-11D0-A3EA-00A0C9223196}
+Problem      : CM_PROB_PHANTOM
+
+Status       : OK
+FriendlyName : NVIDIA High Definition Audio
+InstanceId   : HDAUDIO\FUNC_01&VEN_10DE&DEV_0060&SUBSYS_38423753&REV_1001\5&6A51A32&0&0001
+Problem      : CM_PROB_NONE
+
+Status       : Unknown
+FriendlyName : Microsoft Streaming Clock Proxy
+InstanceId   : SW\{97EBAACC-95BD-11D0-A3EA-00A0C9223196}\{53172480-4791-11D0-A5D6-28DB04C10000}
+Problem      : CM_PROB_PHANTOM
+
+Status       : Unknown
+FriendlyName : Microsoft Streaming Tee/Sink-to-Sink Converter
+InstanceId   : SW\{CFD669F1-9BC2-11D0-8299-0000F822FE8A}\{CF1DDA2C-9743-11D0-A3EE-00A0C9223196}
+Problem      : CM_PROB_PHANTOM
+
+
+
+--- Windows audio services ---
+
+
+Name      : AudioEndpointBuilder
+Status    : Running
+StartType : Automatic
+
+Name      : Audiosrv
+Status    : Running
+StartType : Automatic
+
+
+
