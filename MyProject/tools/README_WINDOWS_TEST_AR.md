@@ -95,7 +95,7 @@ test-results/windows-wasapi-YYYYMMDD-HHMMSS/
 - هذا اختبار يدوي وليس قياساً مخبرياً. سجلات Windows وقائمة الأجهزة ضرورية لتفسير الحالات غير الحاسمة.
 
 
-## الإصدار الآلي V2 — بدون مطالبات إدخال
+## الإصدار الآلي V3 — بدون مطالبات إدخال
 
 شغّل `bash tools/run-windows-wasapi-diagnostic.sh` من MSYS2 UCRT64. سيبني السكربت `wasapi_auto_diagnostic_test.exe` ثم يشغله 120 ثانية دون أن يطلب منك كتابة D أو S. أثناء هذه الفترة يسجل البرنامج تلقائياً:
 
@@ -105,8 +105,9 @@ test-results/windows-wasapi-YYYYMMDD-HHMMSS/
 4. Peak Meter الافتراضي مرة كل ثانية.
 5. حالة محرك الصوت والأخطاء وعدّاد التعافي والإطارات.
 6. نغمة دورية 440 Hz وصوتاً غير متكرر مدته 60 ثانية يبدأ عند الثانية 20.
+7. قدرات الجاك عبر `IKsJackDescription2`، وبخاصة دعم كشف وجود القابس، حتى لا نفسر `IsConnected=TRUE` على أنه توصيل فعلي من دون دليل من التعريف.
 
-الملف الأساسي الجديد هو `03_wasapi_auto_runtime.txt`. لا يلزم فتح Settings أو تأكيد الإجراءات داخل البرنامج. إذا أردت اختبار فصل فعلي، افصل جهاز USB/Bluetooth خارجياً وأعده أثناء مدة الـ120 ثانية؛ لا يستطيع التطبيق فصل قابس فعلي أو تعطيل تعريف تلقائياً بأمان. توصيل سماعة Realtek 3.5mm قد لا يولد Device State Notification، وقراءة Peak Meter لا تثبت وصول الصوت إلى الأذن لأنها تقاس قبل المخرج المادي.
+الملف الأساسي الجديد هو `03_wasapi_auto_runtime.txt`. لا يلزم فتح Settings أو تأكيد الإجراءات داخل البرنامج. إذا أردت اختبار فصل فعلي، افصل جهاز USB/Bluetooth خارجياً وأعده أثناء مدة الـ120 ثانية؛ لا يستطيع التطبيق فصل قابس فعلي أو تعطيل تعريف تلقائياً بأمان. توصيل سماعة Realtek 3.5mm قد لا يولد Device State Notification. كما أن `IsConnected` لا يثبت وجود القابس إلا عند تفعيل `JACKDESC2_PRESENCE_DETECT_CAPABILITY` في `KSJACK_DESCRIPTION2::JackCapabilities`. إذا كان البت غير موجود، يسجل V3 الحالة `UNRELIABLE_NO_PRESENCE_DETECTION`؛ وإذا تعذرت قراءة `IKsJackDescription2` فالحالة `UNKNOWN`. وقراءة Peak Meter لا تثبت وصول الصوت إلى الأذن لأنها تقاس قبل المخرج المادي.
 
 البرنامج لا يغير Default Device ولا يعطل أي جهاز. إذا لم يجد أكثر من Render Endpoint نشط واحد، يكتب `AUTO_DEFAULT_SWITCH=SKIPPED_NO_SECOND_ACTIVE_RENDER_ENDPOINT` بدلاً من تنفيذ تبديل زائف.
 
