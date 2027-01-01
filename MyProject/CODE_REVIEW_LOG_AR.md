@@ -985,7 +985,37 @@
 
 ---
 
-### 20.12 أجزاء أولية تمت مراجعتها ولم يظهر فيها خلل مؤكد حتى الآن
+### 20.12 مجموعة JACK — client lifecycle وport arrays وbuffer-size changes
+
+| المعرّف | الأسطر المحلية | التصنيف / الأولوية | الدليل والأثر | المعالجة والتحقق المقترح | المنشأ / الحالة |
+|---|---|---|---|---|---|
+| CR-ORIG-0023 | 33,771–33,773؛ 34,446–34,460؛ `ma_context_uninit__jack()` عند 34,461–34,474 | تغيير process-global JACK error callback إلى silent callback دون استرجاعه / متوسطة إلى عالية | التعديل المحلي يضيف dynamic symbol `jack_set_error_function` ويستدعيه مع `ma_silence_error__jack()` قبل تجربة فتح dummy client، بهدف إسكات رسائل فشل الاتصال بالخادم. هذه الدالة تضبط `jack_error_callback` العام في مكتبة JACK، وليس callback محلياً لـ `ma_context` أو `ma_jack_client`. لا يتم حفظ القيمة السابقة أو إعادتها بعد نجاح/فشل probe، كما أن `ma_context_uninit__jack()` يغلق مكتبة JACK فقط ولا يعيد callback. إذا كان التطبيق أو مكتبة أخرى قد سجلت handler خاصاً لرسائل JACK، فسيتم استبداله بصمت miniaudio وقد تختفي رسائل أخطاء فعلية لكل clients داخل العملية. هذا تعديل محلي غير موجود في upstream 0.11.26. | تجنب تغيير callback العام لمجرد إسكات probe. الأفضل توفير خيار تهيئة صريح أو استخدام إعداد server/autostart مناسب. إذا لزم التغيير، احفظ الـ callback السابق من export موثوق وأعده فور انتهاء probe في كل مسارات النجاح والفشل؛ لا تترك global callback معتمداً على lifetime سياق miniaudio. اختبر handler مخصص قبل `ma_context_init()` وتأكد من استدعائه بعد نجاح وفشل التهيئة وبعد uninit. | تعديل محلي؛ مفتوحة. |
+| CR-ORIG-0024 | 34,109–34,121؛ 34,130–34,139؛ 34,153–34,158؛ 34,207–34,228 | مسارات فشل JACK init لا تنظف client/port list/الجانب الأول / عالية | بعد نجاح `ma_context_open_client__jack()` توجد عدة exits لا تستدعي `ma_device_uninit__jack()`: فشل تسجيل process callback أو buffer-size callback؛ فشل استعلام capture ports؛ فشل تخصيص `ppPortsCapture` بعد جلب قائمة JACK؛ فشل استعلام playback ports بعد أن تكون capture قد أنشأت client ports/buffer؛ وفشل تخصيص `ppPortsPlayback`. في مسار capture array allocation failure لا يستدعي `jack_free(ppPorts)` ولا يغلق pClient. وفي مسار playback array allocation failure يحرر `pDevice->jack.ppPortsCapture` فقط، لكنه لا يصفر المؤشر، ولا يحرر قائمة playback التي أعادها `jack_get_ports()`، ولا يغلق client أو يحرر intermediary capture buffer/المنافذ المسجلة. generic `ma_device_init()` لا يستدعي `onDeviceUninit()` عند فشل `onDeviceInit()`؛ وقد سبق أن سجلنا هذا العقد مع ALSA في CR-ORIG-0018. هذه الفروع موروثة من upstream 0.11.26؛ بعض فروع التسجيل المتأخرة تستدعي uninit بشكل صحيح، لكن التنظيف ليس موحداً. | اجعل `ma_device_init__jack()` transactional: كل failure بعد فتح client يمر عبر cleanup واحد يعرف بالضبط أي قوائم جاك/مصفوفات/منافذ/مخازن/client تم إنشاؤها. صفّر pointers بعد free، وحرر أي `jack_get_ports()` result عبر `jack_free` قبل الخروج. اختبر fault injection لكل مرحلة من callback registration حتى playback allocation وتحقق من عدم تسرب client أو JACK-owned port lists وعدم بقاء dangling pointers. | موروث من upstream 0.11.26؛ مفتوحة — partial-init cleanup. |
+| CR-ORIG-0025 | 34,284–34,329؛ arrays allocated عند 34,153–34,158 و34,207–34,212 | عدد server ports غير محدود بحجم client port arrays عند start / عالية | عند init يحدد الكود `pDescriptorCapture->channels` و`pDescriptorPlayback->channels` من قائمة physical ports الحالية، ويخصص `ppPortsCapture/Playback` وفق هذا العدد. لكن عند كل `ma_device_start__jack()` يجلب قائمة physical ports جديدة ثم يكرر `for (i=0; ppServerPorts[i] != NULL; ++i)` دون مقارنة `i` بعدد عناصر client arrays المخصصة عند init. إذا أضيفت منافذ فعلية بين init وstart، أو تغيرت topology قبل restart، فقد تصبح القائمة الجديدة أطول من المصفوفة القديمة، وعند قراءة `pDevice->jack.ppPortsCapture[i]` أو `ppPortsPlayback[i]` يحدث out-of-bounds read ثم استدعاء `jack_port_name()` على قيمة غير صالحة. هذا المسار مطابق في upstream 0.11.26. | خزّن صراحةً عدد منافذ client المسجلة لكل اتجاه، واستخدم `min(serverCount, clientPortCount)` مع سياسة واضحة عند اختلاف العدد، أو أعد بناء client ports/descriptor بصورة كاملة قبل الربط. لا تعتمد على null-termination لقائمة جديدة كحد للمصفوفة القديمة. اختبر زيادة ونقصان عدد physical ports بين init وstart ثم restart. | موروث من upstream؛ مفتوحة — خطر قراءة خارج الحدود عند تغير topology. |
+| CR-ORIG-0026 | 33,979–34,024؛ `ma_duplex_rb_init()` عند 33,268 و45,535–45,540؛ capture callback عند 34,050–34,051 | تغيير JACK buffer size لا يعيد تهيئة duplex ring buffer / متوسطة إلى عالية | `ma_device__jack_buffer_size_callback()` يعيد تخصيص intermediary capture/playback buffers عند تغير `frameCount`، لكنه لا يعيد بناء `pDevice->duplexRB`. في duplex، الـ ring buffer ينشأ قبل start بسعة محسوبة من `capture.internalPeriodSizeInFrames * 5` داخل `ma_duplex_rb_init()`. إذا زاد JACK block size بعد init إلى قيمة تتجاوز السعة المتاحة (أو ظل ring buffer صغيراً نسبةً إلى block size الجديد)، فإن `ma_device__handle_duplex_callback_capture()` يكتب ما يمكنه فقط ثم يخرج عند امتلاء ring buffer، ويسجل التعليق الداخلي أن الإطارات الزائدة تُسقط. وبذلك تضيع إطارات capture رغم أن intermediary buffer أصبح بالحجم الجديد. كما أن فرع capture في buffer-size callback يحدّث `pDevice->playback.internalPeriodSizeInFrames` بدلاً من `capture.internalPeriodSizeInFrames` (السطر 34,000)، وهو خطأ copy/paste موروث من upstream يجعل بيانات capture period stale؛ وفرع playback يحدّث playback field مرة أخرى. | عند تغيير JACK block size في duplex، أعد تهيئة/توسعة duplexRB بصورة آمنة مع المحافظة على البيانات/الحالة، أو صمم ring buffer بسعة قصوى كافية مسبقاً مع overflow policy موثقة. حدّث capture period field الصحيح. اختبر تغيير block size من صغير إلى كبير يتجاوز 5×الفترة الأصلية، وتحقيق أن capture frames المضافة تساوي frames المقبولة دون إسقاط أو overrun. | عيب موروث من upstream 0.11.26؛ مفتوحة. |
+| CR-ORIG-0027 | 33,979–34,024 | buffer-size callback يغيّر capture buffer قبل ضمان تجهيز playback في duplex / متوسطة | في duplex، ينشئ callback مخزن capture الجديد ثم يحرر القديم ويثبت المؤشر الجديد مباشرةً؛ بعد ذلك فقط يحاول إنشاء playback buffer. إذا فشل تخصيص playback، يرجع `MA_OUT_OF_MEMORY` بعد أن أصبح جانب capture committed بينما بقي playback على مخزنه القديم. JACK يستدعي callback قبل تغيير حجم process buffers، والـ callback يعيد non-zero عند الفشل؛ لذلك لا توجد معاملة تضمن أن كل مخازن الجهاز إما انتقلت إلى الحجم الجديد معاً أو بقيت على الحجم القديم. إذا فشل callback ولم يعتمد الخادم حجم block الجديد، قد يكون مخزن capture قد صغر بالفعل، بينما يمكن أن يستمر process callback بالحجم السابق؛ وإذا اعتمد الحجم الجديد على الرغم من failure، يبقى playback buffer القديم دون ضمان سعة كافية. هذا الترتيب موجود upstream أيضاً. | احسب أحجام الطرفين أولاً، وخصص مخازن capture وplayback الجديدة في مؤشرات مؤقتة دون تحرير القديمة؛ لا تبدّل أي pointer إلا بعد نجاح جميع تخصيصات duplex، ثم نفّذ commit موحداً. عند الفشل حرر المؤقتات واحتفظ بالاثنين السابقين. اختبر فشل تخصيص الطرف الثاني عند زيادة ونقصان block size، وتحقق أن العملية إما كلها تنجح أو لا تغير أي buffer. | موروث من upstream 0.11.26؛ مفتوحة. |
+
+**التحسينات المحلية التي فُحصت وبدت سليمة ضمن النطاق:**
+
+- `ma_jack_get_pcm_buffer_size()` يستخدم `ma_get_pcm_frame_range_size()` مع فحص `frameCount` وformat وchannels وحد `MA_SIZE_MAX` قبل تخصيص intermediary buffer.
+- `ma_jack_get_port_array_size()` يتحقق من `portCount` و`elementSize` وmultiply overflow وحد `MA_SIZE_MAX` قبل تخصيص pointer arrays. ومسار فشل حساب الحجم نفسه يحرر `ppPorts` ويستدعي `ma_device_uninit__jack()` بصورة صحيحة.
+- تحديثات `jack_get_ports()` تُحرر عبر `jack_free()` في مسارات النجاح والفشل المتأخرة التي فُحصت؛ لا ينبغي استخدام `free()` القياسية مع هذه القوائم.
+- `ma_device__jack_process_callback()` لا يستخدم mutex أو malloc/stdio؛ وهو متوافق مع قاعدة JACK بأن process callback يجب أن يكون real-time safe. نقل interleave/deinterleave إلى loops على buffers وسيطة ثابتة خلال دورة المعالجة، ولا يظهر تخصيص أو حظر داخل process callback.
+- فحص واجهة `ma_device_descriptor_is_valid()` يؤكد رفض `channels==0` أو `channels>MA_MAX_CHANNELS` بعد رجوع backend init؛ لذلك لا تتحول قائمة JACK ذات عدد قنوات أكبر من الحد إلى descriptor صالح، وإن كان backend قد يكون أنشأ ports/arrays زائدة قبل رفضها.
+
+### 20.13 ملاحظات JACK مرتبطة بملاحظات سابقة
+
+- `CR-ORIG-0024` امتداد backend-specific لمشكلة partial initialization التي سجلنا لها حالة ALSA في `CR-ORIG-0018`، لكنه يبقى مستقلاً لأن JACK يملك موارد مختلفة: client، قوائم `jack_get_ports()`، registered ports ومصفوفات pointers.
+- `CR-ORIG-0025` و`CR-ORIG-0026` و`CR-ORIG-0027` كلها موروثة من upstream؛ أما global error callback في `CR-ORIG-0023` فهو تغيير محلي جديد.
+- لا نسجل خطأ في restart بسبب `jack_connect()` بإرجاع `EEXIST` بعد stop طبيعي؛ توثيق JACK يقول إن `jack_deactivate()` يفصل جميع ports التابعة للعميل، ولذلك لا يفترض بقاء الاتصال السابق عند start التالي.
+
+### 20.14 قرار هذه المجموعة
+
+**اكتملت المراجعة الساكنة الأولية لمسارات JACK التي فُحصت هنا، لا مراجعة الملف `.orig` كاملاً.** سُجلت 5 ملاحظات جديدة (CR-ORIG-0023..0027): واحدة محلية تخص global error callback، وأربع موروثة من upstream تخص partial init cleanup، وحدود port arrays، وتغيير buffer size في duplex. التحسينات المحلية للحسابات checked-size بدت سليمة. لا تزال CoreAudio وsndio/audio4 وOSS وبقية الأنظمة والصوت والـ decoders وResource Manager بحاجة إلى المراجعة.
+
+---
+
+### 20.15 أجزاء أولية تمت مراجعتها ولم يظهر فيها خلل مؤكد حتى الآن
 
 - `MA_SIZE_MAX` و`MA_SIZE_MAX_IS_64BIT` و`ma_copy_memory_64/ma_zero_memory_64` تمت معاينة منطقها الأولي؛ استخدام `MA_SIZEOF_PTR` يفترض تطابق عرض المؤشر و`size_t`، وهو صحيح على أهداف Windows/Linux/Android/Apple المعتادة التي يستهدفها المشروع، لكنه يبقى افتراض منصة ينبغي توثيقه إذا أضيفت ABI غير معتادة.
 - helper `ma_uint64_mul_checked()` يتحقق من الضرب قبل التنفيذ ويحافظ على output كما هو عند الفشل. `ma_get_pcm_frame_range_size()` و`ma_get_array_size_in_bytes()` تتحقق من NULL/format/channels والضرب وحد `MA_SIZE_MAX` قبل commit للنتائج.
@@ -996,7 +1026,13 @@
 - إضافة `ma_device__handle_duplex_callback_playback()` تملأ بقية output frames بالصمت إذا لم تستطع إنتاجها، لمنع تسريب محتوى سابق/غير مهيأ إلى خرج الجهاز؛ في المقطع الذي فُحص يتحرك مؤشر الإخراج مع عدد الإطارات المنتجة، ثم يبدأ ملء الصمت من موضع الإطار التالي.
 - يجب مواصلة فحص بقية تنفيذ كل مجموعة؛ هذه الملاحظات لا تعني إغلاق أقسام WASAPI أو DirectSound أو WinMM أو PulseAudio أو JACK أو CoreAudio أو decoders أو resource manager.
 
-### 20.13 مراجع فنية للتحقق من العقود
+### 20.16 مراجع فنية للتحقق من العقود
+
+- [JACK Client Functions — `jack_deactivate()`](https://jackaudio.org/api/group__ClientFunctions.html): deactivation removes client from process graph and disconnects all ports belonging to it.
+- [JACK Port Functions — `jack_connect()`](https://jackaudio.org/api/group__PortFunctions.html): returns `EEXIST` if the connection is already made; see deactivation note above for restart analysis.
+- [JACK Client Callbacks — `jack_set_buffer_size_callback()` / process callback](https://jackaudio.org/api/group__ClientCallbacks.html): buffer-size callback is invoked before size changes; process callback must be real-time safe.
+- [JACK Error Output — `jack_set_error_function()`](https://jackaudio.org/api/group__TimeFunctions.html): sets the library's global `jack_error_callback`; [header declaration](https://github.com/jackaudio/headers/blob/master/jack.h) exposes the callback variable.
+
 
 - [PulseAudio `pa_stream_peek()`](https://www.freedesktop.org/software/pulseaudio/doxygen/stream_8h.html): يميز بين empty buffer (`NULL` و0 bytes) وhole (`NULL` مع nbytes > 0)، ويشترط `pa_stream_drop()` للـ hole.
 - [PulseAudio `pa_stream_begin_write()` / `pa_stream_cancel_write()`](https://www.freedesktop.org/software/pulseaudio/doxygen/stream_8h.html): يوضح حدود الذاكرة وصلاحية `cancel_write()` قبل استدعاء write/cancel فقط.
@@ -1025,9 +1061,9 @@
 - POSIX semaphore object/value contract: [sem_init(3p)](https://man.archlinux.org/man/sem_init.3p.en) و[Linux sem_init(3)](https://man7.org/linux/man-pages/man3/sem_init.3.html).
 - Windows format descriptor: [WAVEFORMATEX](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/ns-mmeapi-waveformatex) و[IAudioClient::IsFormatSupported](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-isformatsupported).
 
-### 20.14 قرار المرحلة الحالية
+### 20.17 قرار المرحلة الحالية
 
-**مراجعة `miniaudio.h.orig` لا تزال قيد التنفيذ.** أُنجز التحقق من منشأ الملف ومقارنته بالـ upstream، ومراجعة أولية لحدود الحساب العامة وواجهات notification وsemaphore/OpenSL/CoreAudio وWindows WASAPI وDirectSound وWinMM وALSA وPulseAudio. أصبحت 22 ملاحظة أولية مسجلة؛ بينها regression محلي في native semaphore، وبقية الملاحظات الحالية موروثة/تتعلق بعقد baseline. لا تزال JACK وCoreAudio وsndio/audio4 وOSS وبقية الأنظمة وطبقات الصوت والـ decoders وResource Manager بحاجة إلى مراجعة. لم تُشغّل اختبارات ولم يتغير أي كود.
+**مراجعة `miniaudio.h.orig` لا تزال قيد التنفيذ.** أُنجز التحقق من منشأ الملف ومقارنته بالـ upstream، ومراجعة أولية لحدود الحساب العامة وواجهات notification وsemaphore/OpenSL/CoreAudio وWindows WASAPI وDirectSound وWinMM وALSA وPulseAudio وJACK. أصبحت 27 ملاحظة أولية مسجلة؛ بينها regression محلي في native semaphore وتغيير محلي لـ JACK global error callback، وبقية الملاحظات الحالية موروثة/تتعلق بعقد baseline. لا تزال CoreAudio وsndio/audio4 وOSS وبقية الأنظمة وطبقات الصوت والـ decoders وResource Manager بحاجة إلى مراجعة. لم تُشغّل اختبارات ولم يتغير أي كود.
 
 ---
 ## 21. سجل الملاحظات والعيوب والقرارات
@@ -1060,7 +1096,7 @@
 | `audio_tests.cpp` | `CR-TEST-0001` إلى `CR-TEST-0003` | 3 |
 | `audio_wasapi.cpp` | `CR-WASAPI-0001` إلى `CR-WASAPI-0004` | 4 |
 | `miniaudio.h` | `CR-MINIAUDIO-0001` إلى `CR-MINIAUDIO-0006` | 6 |
-| `miniaudio.h.orig` | `CR-ORIG-0001` إلى `CR-ORIG-0022` (أولي) | 22 |
+| `miniaudio.h.orig` | `CR-ORIG-0001` إلى `CR-ORIG-0027` (أولي) | 27 |
 | `miniaudio_fader_tests.c` | `CR-FADETEST-0001` إلى `CR-FADETEST-0003` | 3 |
 | `wasapi_auto_diagnostic_test.cpp` | `CR-AUTODIAG-0001` إلى `CR-AUTODIAG-0010` | 10 |
 | `wasapi_diagnostic_test.cpp` | `CR-DIAG-0001` إلى `CR-DIAG-0004` | 4 |
@@ -1090,7 +1126,7 @@
 - ملاحظات التدقيق الفني في audio_tests.cpp: **3**.
 - ملاحظات التدقيق الفني في audio_wasapi.cpp: **4**.
 - ملاحظات التدقيق التفاضلي في miniaudio.h: **6**.
-- ملاحظات التدقيق الأولية في miniaudio.h.orig: **22** (الملف قيد الفحص).
+- ملاحظات التدقيق الأولية في miniaudio.h.orig: **27** (الملف قيد الفحص).
 - ملاحظات التدقيق الفني في miniaudio_fader_tests.c: **3**.
 - ملاحظات التدقيق الفني في wasapi_auto_diagnostic_test.cpp: **10**.
 - ملاحظات التدقيق الفني في wasapi_diagnostic_test.cpp: **4**.
@@ -1119,6 +1155,7 @@
 | 2027-01-01 | MyProject/miniaudio.h.orig (DirectSound + WinMM tranche) | مراجعة DirectSound buffer-size helpers وcapture/playback initialization وdata loop Lock/Unlock، ثم WinMM heap layout/headers/Prepare/Start/Stop/Read/Write/Uninit؛ مقارنة الفروق المحلية مع upstream `0.11.26`، وتتبع generic start-state rollback. | أضيفت 7 ملاحظات أولية (CR-ORIG-0009..0015)، كلها موروثة في المقاطع المتطابقة مع upstream؛ تحقّق سلامة hardening المحلي لحدود DWORD/size_t في المقاطع المفحوصة. الملف ما زال قيد الفحص ولم تُشغّل اختبارات. |
 | 2027-01-01 | MyProject/miniaudio.h.orig (ALSA tranche) | مراجعة حساب poll descriptors + eventfd وترتيب الفهارس، poll/revents/wakeup/read/write، start/stop، والتهيئة المزدوجة مع تتبع generic device init failure؛ مقارنة start/stop/init/poll مع upstream `0.11.26` وتحقق عقود ALSA الرسمية. | أضيفت 4 ملاحظات أولية (CR-ORIG-0016..0019)، وتوسيع CR-ORIG-0008 ليشمل partial start في ALSA. كل العيوب المسجلة موروثة من upstream؛ حساب حجم poll descriptors المحلي سليم في الجزء المفحوص. الملف ما زال قيد الفحص ولم تُشغّل اختبارات. |
 | 2027-01-01 | MyProject/miniaudio.h.orig (PulseAudio tranche) | مراجعة buffer attr size calculations، PCM byte/frame conversion، read/write callbacks، holes/peek/drop، begin_write/write contract، stream init error labels، cork/start/stop وmainloop data loop؛ مقارنة الفروق المحلية مع upstream `0.11.26` وتحقق وثائق PulseAudio. | أضيفت 3 ملاحظات أولية (CR-ORIG-0020..0022)، وتوسيع CR-ORIG-0008 ليشمل partial start في PulseAudio. local buffer attr/bpf hardening سليم؛ الملف ما زال قيد الفحص ولم تُشغّل اختبارات. |
+| 2027-01-01 | MyProject/miniaudio.h.orig (JACK tranche) | مراجعة dynamic error callback global، helpers checked-size لـ PCM/port arrays، buffer-size callback، process callback، device init/start/stop وport enumeration/connection، ومقارنة مع upstream `0.11.26` وعقود JACK الرسمية. | أضيفت 5 ملاحظات أولية (CR-ORIG-0023..0027)، وفُصل التغيير المحلي global callback عن عيوب upstream. الملف ما زال قيد الفحص ولم تُشغّل اختبارات. |
 
 ## 24. قواعد الحفاظ على السجل
 
