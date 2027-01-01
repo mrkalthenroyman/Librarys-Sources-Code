@@ -907,7 +907,33 @@
 - `OnDeviceStateChanged()` في النسخة المحلية يحافظ على detached flag إذا فشل `ma_device_reroute__wasapi()`، على خلاف upstream الذي يمسح العلم قبل محاولة reroute؛ هذا تحسين محلي صحيح من حيث قابلية إعادة المحاولة.
 - `OnDefaultDeviceChanged()` لا يستخدم `pDefaultDeviceID` للتحقق من الهوية، ويهمل role؛ لذلك يجب متابعة ما إذا كانت إعادة التوجيه إلى eConsole على كل إشعار role مقصودة. النتيجة الحالية موثقة في `CR-ORIG-0006`.
 
-### 20.4 أجزاء أولية تمت مراجعتها ولم يظهر فيها خلل مؤكد حتى الآن
+### 20.4 مجموعة DirectSound وWinMM — مراجعة أولية
+
+| المعرّف | الأسطر المحلية | التصنيف / الأولوية | الدليل والأثر | المعالجة والتحقق المقترح | المنشأ / الحالة |
+|---|---|---|---|---|---|
+| CR-ORIG-0009 | 27,480–27,500 | فشل DirectSound capture Lock يتبعه استعمال مؤشرات/أحجام غير صالحة / عالية | في فرع `ma_device_type_capture`، إذا فشل `ma_IDirectSoundCaptureBuffer_Lock()` يسجل الكود الخطأ ويعين `result` فقط، لكنه لا يخرج من المسار ولا ينفذ `continue`. يتابع فوراً قراءة `mappedSizeInBytesCapture` و`pMappedDeviceBufferCapture` اللذين لم يضمن API تهيئتهما عند الفشل، ثم يمررهما إلى `ma_device__send_frames_to_client()` ويستدعي `Unlock()` رغم عدم نجاح `Lock()`. هذا يمكن أن يؤدي إلى قراءة ذاكرة غير صالحة أو استخدام مؤشر قديم من iteration سابقة، وقد يسبب crash أو فساد بيانات بدلاً من إرجاع خطأ backend. المقطع نفسه موجود في upstream `0.11.26`؛ عيب موروث. | عند فشل Lock، أعد `ma_result_from_HRESULT(hr)` فوراً أو انتقل إلى مسار خروج لا يلمس mapped pointer/size ولا يستدعي Unlock. أضف fault injection يجعل DirectSound Lock يعيد HRESULT فاشلاً، وتأكد من عدم استدعاء send_frames/Unlock بعده. | موروث من upstream 0.11.26؛ مفتوحة — مسار خطأ غير آمن. |
+| CR-ORIG-0010 | 27,511–27,520؛ حلقة worker عند 27,205–27,207 | DirectSound playback يتحول إلى busy-spin عند فشل GetCurrentPosition / متوسطة | في فرع playback-only، عند فشل `ma_IDirectSoundBuffer_GetCurrentPosition()` ينفذ الكود `break` من `switch` فقط. لا يعيّن `result` إلى خطأ ولا ينام؛ وبعد `switch` لا يخرج شرط `if (result != MA_SUCCESS)` لأن result ما زال `MA_SUCCESS`، فيعود مباشرة إلى `while (ma_device_get_state(...) == started)`. إذا استمر فشل API، يبقى خيط backend يدور بلا حد وباستهلاك CPU مرتفع، بينما لا يظهر failure في نتيجة الحلقة. المسار مطابق في upstream. | عيّن نتيجة الخطأ وسجل HRESULT ثم أعدها للخارج، أو استخدم retry محدوداً مع `ma_sleep()` وعداد/سياسة إنهاء واضحة. اختبر GetCurrentPosition يفشل بصورة مستمرة وبصورة عابرة، وتحقق من عدم وجود spin غير محدود أو نجاح زائف. | موروث من upstream؛ مفتوحة. |
+| CR-ORIG-0011 | 27,480–27,483 | مقارنة bytes بعدد frames في شرط DirectSound capture / منخفضة إلى متوسطة | `lockSizeInBytesCapture` قيمة بوحدة البايت، بينما `pDevice->capture.internalPeriodSizeInFrames` بوحدة الإطارات؛ تتم المقارنة مباشرةً دون الضرب في `bpfDeviceCapture`. لذلك يختلف حد الانتظار حسب صيغة الصوت وعدد القنوات: في PCM16 mono يصبح الحد نصف حجم فترة كاملة تقريباً، وفي stereo أقل من ربع حجمها، فتُرسل أجزاء أصغر من الفترة التي يبدو أن الشرط يقصد انتظارها. هذا قد يغير حجم callbacks وموعدها بين التنسيقات، ويجعل معيار الفترة غير متسق. السطر مطابق في upstream. | قارن بوحدات متطابقة: `lockSizeInBytesCapture < periodSizeInFrames * bpfDeviceCapture` مع checked arithmetic، أو حوّل bytes إلى frames بعد التحقق من المحاذاة. اختبر mono/stereo/صيَغاً مختلفة وقياس عدد frames في كل callback. | موروث من upstream؛ مفتوحة — خطأ وحدات مؤكد، والأثر timing/fragmentation. |
+| CR-ORIG-0012 | 28,509–28,522؛ 28,536–28,549 | تجاهل فشل إعداد WAVEHDR في WinMM / متوسطة | يستدعي التهيئة `waveInPrepareHeader()` و`waveOutPrepareHeader()` لكل header، لكنها تتجاهل قيمة `MMRESULT` تماماً، ثم تهيئ `dwUser` وتعيد `MA_SUCCESS` بعد الحلقة. توثيق Microsoft يوضح أن الدالتين تعيدان `MMSYSERR_NOERROR` عند النجاح أو رمز خطأ عند الفشل، وأن `WHDR_PREPARED` لا يثبت إلا عند نجاح الإعداد. لذلك يمكن أن يعلن backend التهيئة ناجحة رغم أن بعض headers لم تُجهز؛ ثم يظهر الفشل لاحقاً عند `waveInAddBuffer()`/`waveOutWrite()`، بعيداً عن سبب الإعداد الأصلي، ولا توجد قائمة بعدد الـ headers التي نجحت كي تنظف بدقة. | افحص كل نتيجة Prepare، وسجل عدد headers التي تم تجهيزها فعلاً، وأوقف init عند أول فشل مع unprepare للناجح فقط ثم reset/close/free بترتيب صحيح. اختبر فشل Prepare للـ header الأول والوسطي والأخير في capture وplayback وduplex. | موروث من upstream 0.11.26؛ مفتوحة. |
+| CR-ORIG-0013 | 28,293–28,312 | تحرير heap الخاص بـ WinMM دون Unprepare للـ headers ودون ضمان نجاح Close / عالية | `ma_device_uninit__winmm()` يغلق capture عبر `waveInClose()` مباشرةً، ويعمل `waveOutReset()` ثم `waveOutClose()` للـ playback، لكنه لا يستدعي `waveInUnprepareHeader()` أو `waveOutUnprepareHeader()` لأي header في مسار uninit الطبيعي. بعد ذلك يغلق الأحداث ويحرر `_pHeapData` الذي يحتوي WAVEHDR structures والـ PCM buffers. توثيق Microsoft ينص على أن Unprepare ينظف Prepare ويجب استدعاؤه قبل تحرير buffer. كذلك يتجاهل uninit نتائج `waveInClose/waveOutReset/waveOutClose`؛ إذا فشل reset/close (مثلاً `WAVERR_STILLPLAYING` أو بقاء buffer في queue) يحرر الكود الذاكرة رغم أن driver قد لا يكون قد تخلى عنها. مسار cleanup لا يضمن سلامة عمر WAVEHDR/PCM تحت كل فشل driver. هذا التنفيذ موجود في upstream 0.11.26. | أوقف/صفّر الجهاز أولاً مع فحص النتيجة، انتظر رجوع كل header من driver، نفّذ Unprepare لكل header نجح Prepare له، ثم تحقق من نجاح Close قبل تحرير ذاكرة headers/PCM؛ لا تحرر heap إذا بقي handle/driver ownership. أضف fault injection لفشل reset/close وWAVERR_STILLPLAYING وتحقق من عدم تحرير الذاكرة قبل زوال ملكية driver. | موروث من upstream؛ مفتوحة — دورة حياة headers غير مكتملة. |
+| CR-ORIG-0014 | 28,586–28,616؛ generic `ma_device_start()` عند 45,918–45,920 | فشل بدء WinMM بعد إدراج بعض capture buffers لا ينفذ rollback / متوسطة إلى عالية | `ma_device_start__winmm()` يضيف headers واحداً تلو الآخر عبر `waveInAddBuffer()`. إذا فشل إضافة header لاحق، يعيد الخطأ مباشرةً تاركاً headers سابقة في queue. وإذا فشل `waveInStart()` بعد إدراج جميعها، يعيد خطأً دون `waveInReset()` لإرجاع buffers. generic `ma_device_start()` عند الفشل يعيد حالة miniaudio إلى `stopped` فقط؛ لا يستدعي `onDeviceStop` تلقائياً للتراجع عن جزئية backend start. نتيجة ذلك قد تبقى WAVEHDRs تحت ملكية WinMM رغم أن الجهاز ظاهرياً stopped، وقد يفشل إغلاق الجهاز لاحقاً أو يصبح تحرير `_pHeapData` غير آمن. المقطع نفسه موجود في upstream. | نفّذ rollback داخل backend عند كل فشل بعد أول AddBuffer: استدعِ `waveInReset()` وتحقق من رجوع كل header، وصفّر `dwUser/flags` وحالة start قبل إعادة الخطأ. اختبر فشل AddBuffer عند index 1/وسط/آخر وفشل waveInStart بعد نجاح جميع الإضافات، ثم تحقق من إمكانية إعادة start/uninit. | موروث من upstream؛ مفتوحة. |
+| CR-ORIG-0015 | 28,627–28,670 | WinMM stop يخفي فشل reset ويعيد نجاحاً / متوسطة | `ma_device_stop__winmm()` يسجل تحذيراً فقط إذا فشل `waveInReset()` أو `waveOutReset()` ثم يعيد `MA_SUCCESS` في كل الأحوال. في capture قد تبقى headers داخل queue إن فشل reset؛ وفي playback قد لا ترجع buffers queued. مع ذلك يعتقد المستدعي أن backend stop اكتمل، فتتغير state إلى stopped ويمكن أن يتبع ذلك uninit/تحرير الذاكرة. هذا يضاعف مخاطر `CR-ORIG-0013` لأن عدم نجاح عملية إعادة buffers لا ينتقل إلى caller. المسار مطابق في upstream. | أعد الخطأ عند فشل reset، واحتفظ بحالة backend التي تمنع uninit/free حتى يتم reset أو close بنجاح. إن كانت هناك سياسة best-effort، فيجب ألا تدّعي نجاح stop أو تسمح بتحرير heap مع ownership غير محسومة. اختبر reset failure في capture وplayback وduplex وتحقق من state وclose behavior. | موروث من upstream؛ مفتوحة. |
+
+**ما تأكد أنه سليم ضمن هذه المجموعة:**
+
+- DirectSound أضاف `ma_dsound_calculate_buffer_size_in_bytes()` و`ma_dsound_is_two_period_size_valid()` مع تحقق من المؤشرات والقيم غير الصفرية، وضرب 64-bit checked، وحد `DWORD` (`0xFFFFFFFF`) قبل التحويل؛ هذا hardening محلي مفيد.
+- WinMM أضاف `ma_winmm_add_heap_size()` الذي يتحقق من الإضافة وحد `MA_SIZE_MAX` قبل بناء layout، كما تتحقق حقول buffer period bytes من عدم الصفر و`DWORD` ومن عمليات الضرب لعدد الفترات. ومؤشرات capture/playback data offsets متسقة مع layout المعلن `[Capture Headers][Playback Headers][Capture Buffer][Playback Buffer]` في الحالات capture/playback/duplex.
+- السطران `pDescriptorCapture->periodCount = pDescriptorCapture->periodCount` و`pDescriptorPlayback->periodCount = pDescriptorPlayback->periodCount` no-op، لكن لا نعدّهما bug وظيفياً في الاستعمال العام الذي فُحص: `ma_device_init()` يضع `MA_DEFAULT_PERIODS` في descriptors قبل استدعاء backend (التهيئة العامة عند الأسطر 45,321 و45,337).
+- في DirectSound، مسار duplex يتعامل مع فشل capture Lock بإرجاع الخطأ فوراً، ومسارات Lock/Unlock الأخرى المرئية تخرج بالخطأ أو تتحقق من نتيجة Unlock. العيب المسجل أعلاه خاص بمسار capture-only، ولا نعممه على كل الحالات.
+- `totalPCMBytes` في WinMM يُستخدم كحارس overflow للضرب frameCount × bytesPerFrame وحد `MA_SIZE_MAX` قبل pointer arithmetic؛ عدم استخدام القيمة لاحقاً في حساب النسخ لا يلغي فائدته كتحقق مسبق.
+
+### 20.5 قرار هذه المجموعة
+
+**اكتملت المراجعة الساكنة الأولية لمقاطع DirectSound وWinMM التي فُحصت هنا، لا مراجعة الملف `.orig` كاملاً.** سُجلت 7 ملاحظات إضافية، كلها موروثة من upstream `0.11.26` في المقاطع المقابلة؛ أما hardening المحلي لحساب buffer sizes/heap offsets فقد بدا سليماً في النطاق المفحوص. ما زالت بقية الأنظمة والأجزاء المشتركة بحاجة إلى مراجعة.
+
+---
+
+### 20.5 أجزاء أولية تمت مراجعتها ولم يظهر فيها خلل مؤكد حتى الآن
 
 - `MA_SIZE_MAX` و`MA_SIZE_MAX_IS_64BIT` و`ma_copy_memory_64/ma_zero_memory_64` تمت معاينة منطقها الأولي؛ استخدام `MA_SIZEOF_PTR` يفترض تطابق عرض المؤشر و`size_t`، وهو صحيح على أهداف Windows/Linux/Android/Apple المعتادة التي يستهدفها المشروع، لكنه يبقى افتراض منصة ينبغي توثيقه إذا أضيفت ABI غير معتادة.
 - helper `ma_uint64_mul_checked()` يتحقق من الضرب قبل التنفيذ ويحافظ على output كما هو عند الفشل. `ma_get_pcm_frame_range_size()` و`ma_get_array_size_in_bytes()` تتحقق من NULL/format/channels والضرب وحد `MA_SIZE_MAX` قبل commit للنتائج.
@@ -918,15 +944,21 @@
 - إضافة `ma_device__handle_duplex_callback_playback()` تملأ بقية output frames بالصمت إذا لم تستطع إنتاجها، لمنع تسريب محتوى سابق/غير مهيأ إلى خرج الجهاز؛ في المقطع الذي فُحص يتحرك مؤشر الإخراج مع عدد الإطارات المنتجة، ثم يبدأ ملء الصمت من موضع الإطار التالي.
 - يجب مواصلة فحص بقية تنفيذ كل مجموعة؛ هذه الملاحظات لا تعني إغلاق أقسام WASAPI أو DirectSound أو WinMM أو PulseAudio أو JACK أو CoreAudio أو decoders أو resource manager.
 
-### 20.5 مراجع فنية للتحقق من العقود
+### 20.6 مراجع فنية للتحقق من العقود
+
+- [Microsoft Learn — waveInPrepareHeader](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveinprepareheader) و[waveOutPrepareHeader](https://learn.microsoft.com/en-us/previous-versions/dd743868%28v%3Dvs.85%29): تعيدان `MMRESULT` يحدد نجاح prepare أو فشله، ويُضبط `WHDR_PREPARED` عند النجاح.
+- [Microsoft Learn — waveInUnprepareHeader](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveinunprepareheader): يجب استدعاؤها قبل تحرير buffer.
+- [Microsoft Learn — waveInClose](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveinclose) و[waveOutClose](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveoutclose): قد يفشل الإغلاق إذا بقيت buffers في queue/playing.
+- [Microsoft Learn — waveOutReset](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveoutreset) و[Waveform Audio devices and data types](https://learn.microsoft.com/en-us/windows/win32/multimedia/devices-and-data-types): reset يعيد buffers المعلقة، ويجب unprepare لكل data block قبل تحريره.
+
 
 - C effective type / incompatible-lvalue rule: [WG14 N1609](https://www.open-std.org/JTC1/SC22/wg14/www/docs/n1609.pdf).
 - POSIX semaphore object/value contract: [sem_init(3p)](https://man.archlinux.org/man/sem_init.3p.en) و[Linux sem_init(3)](https://man7.org/linux/man-pages/man3/sem_init.3.html).
 - Windows format descriptor: [WAVEFORMATEX](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/ns-mmeapi-waveformatex) و[IAudioClient::IsFormatSupported](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-isformatsupported).
 
-### 20.4 قرار المرحلة الحالية
+### 20.7 قرار المرحلة الحالية
 
-**مراجعة `miniaudio.h.orig` لا تزال قيد التنفيذ.** أُنجز التحقق من منشأ الملف ومقارنته بالـ upstream، ومراجعة أولية لحدود الحساب العامة وواجهات notification وsemaphore/OpenSL/CoreAudio ومجموعة Windows WASAPI. أصبحت 8 ملاحظات أولية مسجلة؛ بينها regression محلي في native semaphore، وبقية الملاحظات الحالية موروثة/تتعلق بعقد baseline. لا تزال مجموعات DirectSound وWinMM وPOSIX/Apple والصوت والـ decoders وResource Manager بحاجة إلى مراجعة. لم تُشغّل اختبارات ولم يتغير أي كود.
+**مراجعة `miniaudio.h.orig` لا تزال قيد التنفيذ.** أُنجز التحقق من منشأ الملف ومقارنته بالـ upstream، ومراجعة أولية لحدود الحساب العامة وواجهات notification وsemaphore/OpenSL/CoreAudio وWindows WASAPI وDirectSound وWinMM. أصبحت 15 ملاحظة أولية مسجلة؛ بينها regression محلي في native semaphore، وبقية الملاحظات الحالية موروثة/تتعلق بعقد baseline. لا تزال مجموعات POSIX/Apple والصوت والـ decoders وResource Manager وبقية المناطق المشتركة بحاجة إلى مراجعة. لم تُشغّل اختبارات ولم يتغير أي كود.
 
 ---
 ## 21. سجل الملاحظات والعيوب والقرارات
@@ -959,7 +991,7 @@
 | `audio_tests.cpp` | `CR-TEST-0001` إلى `CR-TEST-0003` | 3 |
 | `audio_wasapi.cpp` | `CR-WASAPI-0001` إلى `CR-WASAPI-0004` | 4 |
 | `miniaudio.h` | `CR-MINIAUDIO-0001` إلى `CR-MINIAUDIO-0006` | 6 |
-| `miniaudio.h.orig` | `CR-ORIG-0001` إلى `CR-ORIG-0008` (أولي) | 8 |
+| `miniaudio.h.orig` | `CR-ORIG-0001` إلى `CR-ORIG-0015` (أولي) | 15 |
 | `miniaudio_fader_tests.c` | `CR-FADETEST-0001` إلى `CR-FADETEST-0003` | 3 |
 | `wasapi_auto_diagnostic_test.cpp` | `CR-AUTODIAG-0001` إلى `CR-AUTODIAG-0010` | 10 |
 | `wasapi_diagnostic_test.cpp` | `CR-DIAG-0001` إلى `CR-DIAG-0004` | 4 |
@@ -989,7 +1021,7 @@
 - ملاحظات التدقيق الفني في audio_tests.cpp: **3**.
 - ملاحظات التدقيق الفني في audio_wasapi.cpp: **4**.
 - ملاحظات التدقيق التفاضلي في miniaudio.h: **6**.
-- ملاحظات التدقيق الأولية في miniaudio.h.orig: **8** (الملف قيد الفحص).
+- ملاحظات التدقيق الأولية في miniaudio.h.orig: **15** (الملف قيد الفحص).
 - ملاحظات التدقيق الفني في miniaudio_fader_tests.c: **3**.
 - ملاحظات التدقيق الفني في wasapi_auto_diagnostic_test.cpp: **10**.
 - ملاحظات التدقيق الفني في wasapi_diagnostic_test.cpp: **4**.
@@ -1015,6 +1047,7 @@
 | 2027-01-01 | MyProject/wasapi_smoke_test.cpp | مراجعة الأسطر 1–154، والتحقق من توليد PCM stereo/mono والحسابات والعينة، initialize، 2D/3D playback وupdateVoice وlow-pass، نافذة hot-swap وشروط final stats/exit code. | اكتمل 100% ساكناً؛ 3 ملاحظات جديدة، وتوسيع CR-DIAG-0004، دون تشغيل على Windows أو تعديل كود. |
 | 2027-01-01 | MyProject/miniaudio.h.orig (مرحلة أولية) | التحقق من ترويسة الإصدار/الترخيص، مقارنة الملف مع upstream `mackron/miniaudio` ref `0.11.26`، وتصنيف مناطق الاختلاف؛ مراجعة MA_SIZE_MAX/checked-size helpers وOpenSL/notification helpers وCoreAudio tracking وحساب OSS، ثم تتبع native POSIX semaphore وjob queue في local/upstream. | اكتُشف أن `.orig` ليست نسخة pristine رغم banner v0.11.26؛ بدأت المراجعة التفصيلية لمجموعات التغييرات. 3 ملاحظات أولية مسجلة؛ الملف ما زال قيد الفحص. |
 | 2027-01-01 | MyProject/miniaudio.h.orig (Windows WASAPI tranche) | مراجعة callbacks الخاصة بتغيير حالة الجهاز/default endpoint، وحماية rerouteLock، وWAVEFORMATEXTENSIBLE probing، ودورة start/stop/Reset/cleanup، ومقارنة النقاط الحساسة مع upstream 0.11.26 وعقود Microsoft. | أضيفت 5 ملاحظات أولية أخرى (CR-ORIG-0004..0008)، وفُصلت الحمايات المحلية السليمة عن العيوب الموروثة. الملف ما زال قيد الفحص ولم تُشغّل اختبارات. |
+| 2027-01-01 | MyProject/miniaudio.h.orig (DirectSound + WinMM tranche) | مراجعة DirectSound buffer-size helpers وcapture/playback initialization وdata loop Lock/Unlock، ثم WinMM heap layout/headers/Prepare/Start/Stop/Read/Write/Uninit؛ مقارنة الفروق المحلية مع upstream `0.11.26`، وتتبع generic start-state rollback. | أضيفت 7 ملاحظات أولية (CR-ORIG-0009..0015)، كلها موروثة في المقاطع المتطابقة مع upstream؛ تحقّق سلامة hardening المحلي لحدود DWORD/size_t في المقاطع المفحوصة. الملف ما زال قيد الفحص ولم تُشغّل اختبارات. |
 
 ## 24. قواعد الحفاظ على السجل
 
