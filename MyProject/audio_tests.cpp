@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <mutex>
 #include <vector>
 
 using namespace audio;
@@ -164,7 +165,7 @@ void testResampling() {
 void testSpatialGains() {
     ListenerState l;
     l.position = {0, 0, 0};
-    l.cosYaw = 1; l.sinYaw = 0;
+    l.yawRadians = 0;
     float left, right;
 
     computeSpatialGains(l, {0, 0, 0}, 1.0f, false, left, right);
@@ -196,7 +197,7 @@ void testStereoBuffers() {
     CHECK(!SoundBuffer::create(leftOnlyStereo.data(), 100, 48000, 3));
 
     auto sBuf = SoundBuffer::create(leftOnlyStereo.data(), leftOnlyStereo.size(), 48000, 2);
-    CHECK(sBuf && sBuf->valid() && sBuf->channels == 2 && sBuf->frameCount() == kFrames);
+    CHECK(sBuf && sBuf->valid() && sBuf->channels() == 2 && sBuf->frameCount() == kFrames);
 
     Engine eng;
     AudioConfig cfg;
@@ -234,10 +235,8 @@ void testListenerPitchAndSpatialParams() {
     // Looking straight UP (+pi/2): +Y is in front, -Y is behind.
     ListenerState l;
     l.position = {0.0f, 0.0f, 0.0f};
-    l.cosYaw = 1.0f; l.sinYaw = 0.0f;
+    l.yawRadians = 0.0f;
     l.pitchRadians = kPi * 0.5f;
-    l.cosPitch = std::cos(l.pitchRadians);
-    l.sinPitch = std::sin(l.pitchRadians);
 
     float upL = 0, upR = 0, dnL = 0, dnR = 0;
     computeSpatialGains(l, {0.0f, 1000.0f, 0.0f}, 1.0f, true, upL, upR, SpatialMode::TrueForwardBack);
@@ -377,8 +376,17 @@ void testAmbientNullOwnerClearsSafely() {
     auto owner = SoundBuffer::create(pcm, 4, 22050, 1);
     CHECK(static_cast<bool>(owner));
 
+    auto ownerCopy = owner;
+    OwnerToken token{};
+    {
+        std::lock_guard<std::mutex> lock(impl.commandMutex);
+        token = impl.allocateOwner(ownerCopy);
+    }
+    CHECK(static_cast<bool>(token));
+    CHECK(!ownerCopy);
+
     auto& voice = impl.ambient2[0];
-    voice.owner = owner;
+    voice.owner = token;
     voice.active = true;
     voice.identity = reinterpret_cast<std::uintptr_t>(pcm);
     voice.target = 1.0f;
@@ -390,7 +398,80 @@ void testAmbientNullOwnerClearsSafely() {
 
     CHECK(voice.active);
     CHECK(voice.target == 0.0f);
-    CHECK(voice.owner == owner);
+    CHECK(voice.owner == token);
+    CHECK(impl.ownerData(voice.owner) == owner.get());
+
+    impl.reset(voice);
+    CHECK(impl.pendingReclaims.load(std::memory_order_relaxed) == 1);
+    CHECK(impl.collect() == 1);
+    CHECK(impl.pendingReclaims.load(std::memory_order_relaxed) == 0);
+}
+
+void testOwnerGenerationReuse() {
+    Engine::Impl impl;
+    std::int16_t pcm[] = {111, 222, 333, 444};
+    auto owner = SoundBuffer::create(pcm, 4, 22050, 1);
+    CHECK(static_cast<bool>(owner));
+
+    auto firstOwner = owner;
+    OwnerToken first{};
+    {
+        std::lock_guard<std::mutex> lock(impl.commandMutex);
+        first = impl.allocateOwner(firstOwner);
+    }
+    CHECK(static_cast<bool>(first));
+    CHECK(!firstOwner);
+    const OwnerToken stale = first;
+
+    impl.retire(first);
+    CHECK(!first);
+    CHECK(impl.pendingReclaims.load(std::memory_order_relaxed) == 1);
+    CHECK(impl.collect() == 1);
+    CHECK(impl.ownerData(stale) == nullptr);
+
+    auto secondOwner = owner;
+    OwnerToken second{};
+    {
+        std::lock_guard<std::mutex> lock(impl.commandMutex);
+        second = impl.allocateOwner(secondOwner);
+    }
+    CHECK(static_cast<bool>(second));
+    CHECK(second.slot == stale.slot);
+    CHECK(second.generation == stale.generation + 1);
+    CHECK(impl.ownerData(second) == owner.get());
+
+    impl.retire(second);
+    CHECK(impl.collect() == 1);
+    CHECK(impl.pendingReclaims.load(std::memory_order_relaxed) == 0);
+}
+
+void testHandleGenerationReuse() {
+    Engine::Impl impl;
+    HandleToken first{};
+    {
+        std::lock_guard<std::mutex> lock(impl.commandMutex);
+        first = impl.allocateHandle();
+    }
+    CHECK(static_cast<bool>(first));
+    const HandleToken stale = first;
+    impl.releaseHandle(first);
+    CHECK(impl.handleStatus(stale) == static_cast<std::uint32_t>(HandleSlotStatus::Free));
+
+    HandleToken second{};
+    {
+        std::lock_guard<std::mutex> lock(impl.commandMutex);
+        impl.nextHandleHint = stale.slot;
+        second = impl.allocateHandle();
+    }
+    CHECK(static_cast<bool>(second));
+    CHECK(second.slot == stale.slot);
+    CHECK(second.generation == stale.generation + 1);
+    CHECK(!impl.requestStop(stale, true));
+    CHECK(impl.requestStop(second, true));
+    CHECK(impl.handleStatus(second) == static_cast<std::uint32_t>(HandleSlotStatus::ImmediateStop));
+
+    impl.releaseHandle(second);
+    CHECK(impl.handleStatus(second) == static_cast<std::uint32_t>(HandleSlotStatus::Free));
 }
 
 void testEngineLifecycleAndPlayback() {
@@ -408,6 +489,13 @@ void testEngineLifecycleAndPlayback() {
 
     VoiceHandle h = eng.play2D(buf, 1.0f, 1.0f, false);
     CHECK(static_cast<bool>(h));
+
+    Engine otherEngine;
+    CHECK(otherEngine.initialize(cfg));
+    CHECK(!otherEngine.tryStopVoice(h, true));
+    CHECK(!otherEngine.updateVoice(h, {1.0f, 2.0f, 3.0f}, 0.5f, 1.0f));
+    otherEngine.shutdown();
+
     std::vector<float> out(512 * 2, 0.0f);
     eng.renderFramesFloat(out.data(), 512);
     float peak = 0.0f;
@@ -440,6 +528,11 @@ void testEngineLifecycleAndPlayback() {
 
     eng.shutdown();
     CHECK(!eng.isInitialized());
+    CHECK(!eng.tryStopVoice(h, true));
+    CHECK(eng.initialize(cfg));
+    CHECK(!eng.tryStopVoice(h, true));
+    CHECK(!eng.updateVoice(h, {0.0f, 0.0f, 0.0f}, 1.0f, 1.0f));
+    eng.shutdown();
 }
 
 void testLegacyApi() {
@@ -477,6 +570,8 @@ int main() {
     testSoftLimit();
     testRecoveryFlushWithoutQueuedCommands();
     testAmbientNullOwnerClearsSafely();
+    testOwnerGenerationReuse();
+    testHandleGenerationReuse();
     testEngineLifecycleAndPlayback();
     testLegacyApi();
 

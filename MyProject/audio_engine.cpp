@@ -22,20 +22,140 @@ SoundBufferPtr Engine::Impl::resolve(const SoundBufferView& v) {
     return SoundBuffer::create(v.samples, v.sampleCount, v.sampleRate, v.channels);
 }
 
-std::uint64_t Engine::Impl::handleState(std::uint32_t id) const noexcept {
-    return id ? handles[id % kOwners].load(std::memory_order_acquire) : 0;
+namespace {
+std::atomic<std::uint64_t> gNextEngineCookie{1};
+
+std::uint64_t allocateEngineCookie() noexcept {
+    auto current = gNextEngineCookie.load(std::memory_order_relaxed);
+    while (current != 0) {
+        const auto next = current == std::numeric_limits<std::uint64_t>::max() ? 0 : current + 1;
+        if (gNextEngineCookie.compare_exchange_weak(
+                current, next, std::memory_order_relaxed, std::memory_order_relaxed)) {
+            return current;
+        }
+    }
+    return 0;
+}
+} // namespace
+
+Engine::Impl::Impl() : engineCookie(allocateEngineCookie()) {
+    for (std::size_t i = 0; i < kOwners; ++i) {
+        ownerFreeStack[i] = static_cast<std::uint16_t>(i);
+        handles[i].store(makeSlotWord(0, static_cast<std::uint32_t>(HandleSlotStatus::Free)),
+                         std::memory_order_relaxed);
+    }
 }
 
-bool Engine::Impl::publishUpdate(std::uint32_t id, const Vec3& pos, float volume, float pitch) {
-    std::lock_guard<std::mutex> lock(commandMutex);
-    if (!initialized.load(std::memory_order_acquire) ||
-        handleState(id) != ((std::uint64_t(id) << 2) | 1u)) return false;
-    auto& bank = updates[writeBank];
-    const auto slot = id % kOwners;
-    auto& value = bank.values[slot];
-    if (!value.id) bank.dirty[bank.count++] = static_cast<std::uint16_t>(slot);
-    value = VoiceUpdate{id, pos, volume, pitch};
+detail::OwnerToken Engine::Impl::allocateOwner(SoundBufferPtr& owner) noexcept {
+    if (!owner) return {};
+    while (ownerFreeCount != 0) {
+        const auto index = ownerFreeStack[--ownerFreeCount];
+        auto& slot = ownerSlots[index];
+        const auto word = slot.state.load(std::memory_order_relaxed);
+        const auto generation = slotGeneration(word);
+        if (slotStatus(word) != static_cast<std::uint32_t>(OwnerSlotStatus::Free)) {
+            ownerInvariantFailures.fetch_add(1, std::memory_order_relaxed);
+            continue;
+        }
+        if (slot.owner || slot.data || generation == kMaxSlotGeneration) {
+            slot.state.store(makeSlotWord(generation, static_cast<std::uint32_t>(OwnerSlotStatus::Exhausted)),
+                             std::memory_order_release);
+            ownerInvariantFailures.fetch_add(1, std::memory_order_relaxed);
+            continue;
+        }
+
+        const auto nextGeneration = generation + 1;
+        slot.owner = std::move(owner);
+        slot.data = slot.owner.get();
+        slot.state.store(makeSlotWord(nextGeneration, static_cast<std::uint32_t>(OwnerSlotStatus::Live)),
+                         std::memory_order_release);
+        return {index, nextGeneration};
+    }
+    return {};
+}
+
+const SoundBuffer* Engine::Impl::ownerData(detail::OwnerToken token) const noexcept {
+    if (!token) return nullptr;
+    if (token.slot >= kOwners) {
+        ownerInvariantFailures.fetch_add(1, std::memory_order_relaxed);
+        return nullptr;
+    }
+    const auto& slot = ownerSlots[token.slot];
+    const auto word = slot.state.load(std::memory_order_acquire);
+    if (slotGeneration(word) != token.generation ||
+        slotStatus(word) != static_cast<std::uint32_t>(OwnerSlotStatus::Live) || !slot.data) {
+        ownerInvariantFailures.fetch_add(1, std::memory_order_relaxed);
+        return nullptr;
+    }
+    return slot.data;
+}
+
+bool Engine::Impl::reclaimOwner(detail::OwnerToken token, SoundBufferPtr& out) noexcept {
+    if (!token || token.slot >= kOwners) {
+        ownerInvariantFailures.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+    auto& slot = ownerSlots[token.slot];
+    const auto word = slot.state.load(std::memory_order_acquire);
+    const auto status = slotStatus(word);
+    if (slotGeneration(word) != token.generation ||
+        (status != static_cast<std::uint32_t>(OwnerSlotStatus::RetiredQueued) &&
+         status != static_cast<std::uint32_t>(OwnerSlotStatus::RetiredScan)) || out) {
+        ownerInvariantFailures.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+    if (!slot.owner || slot.data != slot.owner.get()) {
+        ownerInvariantFailures.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    out = std::move(slot.owner);
+    slot.data = nullptr;
+    if (slotGeneration(word) == kMaxSlotGeneration || ownerFreeCount >= kOwners) {
+        slot.state.store(makeSlotWord(token.generation, static_cast<std::uint32_t>(OwnerSlotStatus::Exhausted)),
+                         std::memory_order_release);
+        if (ownerFreeCount >= kOwners && slotGeneration(word) != kMaxSlotGeneration) {
+            ownerInvariantFailures.fetch_add(1, std::memory_order_relaxed);
+        }
+    } else {
+        slot.state.store(makeSlotWord(token.generation, static_cast<std::uint32_t>(OwnerSlotStatus::Free)),
+                         std::memory_order_release);
+        ownerFreeStack[ownerFreeCount++] = token.slot;
+    }
+    pendingReclaims.fetch_sub(1, std::memory_order_relaxed);
     return true;
+}
+
+detail::HandleToken Engine::Impl::allocateHandle() noexcept {
+    for (std::size_t i = 0; i < kOwners; ++i) {
+        const auto index = (nextHandleHint + i) % kOwners;
+        auto& slot = handles[index];
+        auto current = slot.load(std::memory_order_acquire);
+        if (slotStatus(current) != static_cast<std::uint32_t>(HandleSlotStatus::Free)) continue;
+
+        const auto generation = slotGeneration(current);
+        if (generation == kMaxSlotGeneration) {
+            const auto exhausted = makeSlotWord(generation, static_cast<std::uint32_t>(HandleSlotStatus::Exhausted));
+            slot.compare_exchange_strong(current, exhausted,
+                                         std::memory_order_acq_rel, std::memory_order_acquire);
+            continue;
+        }
+
+        const auto nextGeneration = generation + 1;
+        const auto desired = makeSlotWord(nextGeneration, static_cast<std::uint32_t>(HandleSlotStatus::Live));
+        if (slot.compare_exchange_strong(current, desired,
+                                         std::memory_order_acq_rel, std::memory_order_acquire)) {
+            nextHandleHint = (index + 1) % kOwners;
+            return {static_cast<std::uint16_t>(index), nextGeneration};
+        }
+    }
+    return {};
+}
+
+std::uint32_t Engine::Impl::handleStatus(detail::HandleToken token) const noexcept {
+    if (!token || token.slot >= kOwners) return static_cast<std::uint32_t>(HandleSlotStatus::Free);
+    const auto word = handles[token.slot].load(std::memory_order_acquire);
+    if (slotGeneration(word) != token.generation) return static_cast<std::uint32_t>(HandleSlotStatus::Free);
+    return slotStatus(word);
 }
 
 void Engine::Impl::publishListener(const Vec3& pos, float yaw, float pitch) {
@@ -45,109 +165,219 @@ void Engine::Impl::publishListener(const Vec3& pos, float yaw, float pitch) {
     pendingListenerPos = pos;
     pendingListenerYaw = yaw;
     pendingListenerPitch = pitch;
+    pendingListenerBasis.cosYaw = std::cos(yaw);
+    pendingListenerBasis.sinYaw = std::sin(yaw);
+    pendingListenerBasis.cosPitch = std::cos(pitch);
+    pendingListenerBasis.sinPitch = std::sin(pitch);
     listenerPending = true;
 }
 
-void Engine::Impl::releaseHandle(std::uint32_t id) noexcept {
-    if (!id) return;
-    auto& slot = handles[id % kOwners];
+void Engine::Impl::releaseHandle(detail::HandleToken token) noexcept {
+    if (!token || token.slot >= kOwners) return;
+    auto& slot = handles[token.slot];
     auto state = slot.load(std::memory_order_acquire);
-    while ((state >> 2) == id &&
-           !slot.compare_exchange_weak(state, 0, std::memory_order_acq_rel)) {}
+    while (slotGeneration(state) == token.generation) {
+        const auto status = slotStatus(state);
+        if (status == static_cast<std::uint32_t>(HandleSlotStatus::Free) ||
+            status == static_cast<std::uint32_t>(HandleSlotStatus::Exhausted)) return;
+        if (status > static_cast<std::uint32_t>(HandleSlotStatus::Exhausted)) return;
+        const auto nextStatus = token.generation == kMaxSlotGeneration
+            ? static_cast<std::uint32_t>(HandleSlotStatus::Exhausted)
+            : static_cast<std::uint32_t>(HandleSlotStatus::Free);
+        const auto desired = makeSlotWord(token.generation, nextStatus);
+        if (slot.compare_exchange_weak(state, desired,
+                                        std::memory_order_acq_rel, std::memory_order_acquire)) return;
+    }
 }
 
-bool Engine::Impl::requestStop(std::uint32_t id, bool immediate) noexcept {
-    if (!id) return false;
-    auto& slot = handles[id % kOwners];
+bool Engine::Impl::requestStop(detail::HandleToken token, bool immediate) noexcept {
+    if (!token || token.slot >= kOwners) return false;
+    auto& slot = handles[token.slot];
     auto state = slot.load(std::memory_order_acquire);
-    while ((state >> 2) == id) {
-        const auto desired = (std::uint64_t(id) << 2) | (immediate ? 3u : 2u);
-        if ((state & 3u) >= (desired & 3u) ||
-            slot.compare_exchange_weak(state, desired, std::memory_order_acq_rel)) return true;
+    for (;;) {
+        if (slotGeneration(state) != token.generation) return false;
+        const auto status = slotStatus(state);
+        if (status == static_cast<std::uint32_t>(HandleSlotStatus::Free) ||
+            status == static_cast<std::uint32_t>(HandleSlotStatus::Exhausted)) return false;
+        if (status == static_cast<std::uint32_t>(HandleSlotStatus::ImmediateStop) ||
+            (status == static_cast<std::uint32_t>(HandleSlotStatus::StopRequested) && !immediate)) return true;
+        if (status != static_cast<std::uint32_t>(HandleSlotStatus::Live) &&
+            status != static_cast<std::uint32_t>(HandleSlotStatus::StopRequested)) return false;
+
+        const auto nextStatus = immediate
+            ? static_cast<std::uint32_t>(HandleSlotStatus::ImmediateStop)
+            : static_cast<std::uint32_t>(HandleSlotStatus::StopRequested);
+        const auto desired = makeSlotWord(token.generation, nextStatus);
+        if (slot.compare_exchange_weak(state, desired,
+                                        std::memory_order_acq_rel, std::memory_order_acquire)) return true;
+    }
+}
+
+bool Engine::Impl::requestStop(VoiceHandle handle, bool immediate) noexcept {
+    if (!handle || handle.engineCookie != engineCookie) return false;
+    return requestStop(detail::HandleToken{handle.slot, handle.generation}, immediate);
+}
+
+bool Engine::Impl::publishUpdate(VoiceHandle handle, const Vec3& pos, float volume, float pitch) {
+    if (!handle || handle.engineCookie != engineCookie) return false;
+    const detail::HandleToken token{handle.slot, handle.generation};
+    std::lock_guard<std::mutex> lock(commandMutex);
+    if (!initialized.load(std::memory_order_acquire) ||
+        handleStatus(token) != static_cast<std::uint32_t>(HandleSlotStatus::Live)) return false;
+    auto& bank = updates[writeBank];
+    auto& value = bank.values[token.slot];
+    if (!value.handle) bank.dirty[bank.count++] = token.slot;
+    value = VoiceUpdate{token, pos, volume, pitch};
+    return true;
+}
+
+bool Engine::Impl::submit(Command c, const SoundBufferPtr& owner, VoiceHandle* assigned) {
+    if (assigned) *assigned = {};
+    const bool needsOwner = c.type == Type::Play || c.type == Type::Ambient2 || c.type == Type::Ambient3;
+    if (needsOwner && !owner) return false;
+
+    SoundBufferPtr ownerCopy = owner;
+    for (unsigned attempt = 0; attempt < 2; ++attempt) {
+        std::unique_lock<std::mutex> lock(commandMutex);
+        if (!initialized.load(std::memory_order_acquire)) return false;
+        if (commandCount == kCommands) {
+            if (c.type == Type::StopAll) {
+                emergencyStop = std::max(emergencyStop, c.immediate ? 2 : 1);
+                return true;
+            }
+            if (c.type == Type::Clear2 || c.type == Type::Clear3) {
+                emergencyClear |= c.type == Type::Clear2 ? 1u : 2u;
+                return true;
+            }
+            dropped.fetch_add(1, std::memory_order_relaxed);
+            return false;
+        }
+
+        detail::HandleToken handle{};
+        if (c.type == Type::Play) {
+            handle = allocateHandle();
+            if (!handle) {
+                dropped.fetch_add(1, std::memory_order_relaxed);
+                return false;
+            }
+        }
+
+        detail::OwnerToken ownerToken{};
+        if (ownerCopy) {
+            ownerToken = allocateOwner(ownerCopy);
+            if (!ownerToken) {
+                releaseHandle(handle);
+                lock.unlock();
+                if (attempt == 0) {
+                    collect();
+                    continue;
+                }
+                dropped.fetch_add(1, std::memory_order_relaxed);
+                return false;
+            }
+        }
+
+        c.handle = handle;
+        c.owner = ownerToken;
+        commands[writeBank][commandCount++] = std::move(c);
+        if (assigned && handle) {
+            *assigned = VoiceHandle{engineCookie, handle.slot, handle.generation};
+        }
+        return true;
     }
     return false;
 }
 
-bool Engine::Impl::submit(Command c, std::uint32_t* assigned) {
-    if (outstanding.load(std::memory_order_acquire) >= 64 &&
-        readIndex.load(std::memory_order_acquire) != writeIndex.load(std::memory_order_acquire)) collect();
-    std::lock_guard<std::mutex> lock(commandMutex);
-    if (!initialized.load(std::memory_order_acquire)) return false;
-    if (commandCount == kCommands || (c.owner && outstanding.load(std::memory_order_acquire) >= kOwners)) {
-        if (c.type == Type::StopAll) { emergencyStop = std::max(emergencyStop, c.immediate ? 2 : 1); return true; }
-        if (c.type == Type::Clear2 || c.type == Type::Clear3) {
-            emergencyClear |= c.type == Type::Clear2 ? 1u : 2u;
-            return true;
-        }
-        dropped.fetch_add(1, std::memory_order_relaxed);
-        return false;
-    }
-    if (c.type == Type::Play) {
-        bool found = false;
-        for (std::size_t i = 0; i < kOwners; ++i) {
-            auto id = nextId.fetch_add(1, std::memory_order_relaxed);
-            if (!id) continue;
-            std::uint64_t empty = 0;
-            if (handles[id % kOwners].compare_exchange_strong(empty, (std::uint64_t(id) << 2) | 1u,
-                    std::memory_order_acq_rel)) {
-                c.id = id;
-                if (assigned) *assigned = id;
-                found = true;
-                break;
-            }
-        }
-        if (!found) { dropped.fetch_add(1, std::memory_order_relaxed); return false; }
-    }
-    if (c.owner) outstanding.fetch_add(1, std::memory_order_relaxed);
-    commands[writeBank][commandCount++] = std::move(c);
-    return true;
-}
-
-void Engine::Impl::retire(SoundBufferPtr& p) noexcept {
-    if (!p) return;
-    const auto w = writeIndex.load(std::memory_order_relaxed);
-    if ((w + 1) % kRingSize == readIndex.load(std::memory_order_acquire)) {
-        // Fallback when ring is unexpectedly full to avoid terminating the process.
-        dropped.fetch_add(1, std::memory_order_relaxed);
-        p.reset();
+void Engine::Impl::retire(detail::OwnerToken& token) noexcept {
+    if (!token) return;
+    if (token.slot >= kOwners) {
+        ownerInvariantFailures.fetch_add(1, std::memory_order_relaxed);
+        token = {};
         return;
     }
-    retired[w] = std::move(p);
-    writeIndex.store((w + 1) % kRingSize, std::memory_order_release);
+
+    const auto retiring = token;
+    token = {};
+    const auto write = writeIndex.load(std::memory_order_relaxed);
+    const auto read = readIndex.load(std::memory_order_acquire);
+    const auto ringSize = static_cast<std::uint32_t>(kRingSize);
+    const auto nextWrite = (write + 1u) % ringSize;
+    const bool useScan = nextWrite == read;
+
+    pendingReclaims.fetch_add(1, std::memory_order_relaxed);
+    auto& slot = ownerSlots[retiring.slot];
+    auto expected = makeSlotWord(retiring.generation, static_cast<std::uint32_t>(OwnerSlotStatus::Live));
+    const auto desiredStatus = useScan
+        ? static_cast<std::uint32_t>(OwnerSlotStatus::RetiredScan)
+        : static_cast<std::uint32_t>(OwnerSlotStatus::RetiredQueued);
+    const auto desired = makeSlotWord(retiring.generation, desiredStatus);
+    if (!slot.state.compare_exchange_strong(expected, desired,
+                                            std::memory_order_acq_rel, std::memory_order_acquire)) {
+        pendingReclaims.fetch_sub(1, std::memory_order_relaxed);
+        ownerInvariantFailures.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+
+    if (useScan) {
+        scanPending.store(1, std::memory_order_release);
+    } else {
+        retired[write] = retiring;
+        writeIndex.store(nextWrite, std::memory_order_release);
+    }
 }
 
 void Engine::Impl::reset(Voice& v) noexcept {
-    releaseHandle(v.id);
+    releaseHandle(v.handle);
     retire(v.owner);
     v = Voice{};
 }
 
 std::size_t Engine::Impl::collect() {
-    std::size_t count = 0;
-    while (count < kOwners) {
+    std::size_t total = 0;
+    std::lock_guard<std::mutex> collectorLock(collectMutex);
+    while (total < kOwners) {
         std::array<SoundBufferPtr, 64> batch{};
-        std::size_t n = 0;
+        std::size_t count = 0;
         {
-            std::lock_guard<std::mutex> lock(collectMutex);
-            auto r = readIndex.load(std::memory_order_relaxed);
-            const auto w = writeIndex.load(std::memory_order_acquire);
-            while (r != w && n < batch.size() && count + n < kOwners) {
-                batch[n++] = std::move(retired[r]);
-                r = (r + 1) % kRingSize;
+            std::lock_guard<std::mutex> lock(commandMutex);
+            auto read = readIndex.load(std::memory_order_relaxed);
+            const auto write = writeIndex.load(std::memory_order_acquire);
+            const auto ringSize = static_cast<std::uint32_t>(kRingSize);
+            while (read != write && count < batch.size()) {
+                const auto token = retired[read];
+                retired[read] = {};
+                read = (read + 1u) % ringSize;
+                if (reclaimOwner(token, batch[count])) ++count;
             }
-            readIndex.store(r, std::memory_order_release);
-            if (n) outstanding.fetch_sub(n, std::memory_order_release);
+            readIndex.store(read, std::memory_order_release);
+
+            if (count < batch.size() && scanPending.exchange(0, std::memory_order_acq_rel) != 0) {
+                for (std::size_t i = 0; i < kOwners; ++i) {
+                    const auto word = ownerSlots[i].state.load(std::memory_order_acquire);
+                    if (slotStatus(word) != static_cast<std::uint32_t>(OwnerSlotStatus::RetiredScan)) continue;
+                    const detail::OwnerToken token{static_cast<std::uint16_t>(i), slotGeneration(word)};
+                    if (reclaimOwner(token, batch[count])) ++count;
+                    if (count == batch.size()) {
+                        scanPending.store(1, std::memory_order_release);
+                        break;
+                    }
+                }
+            }
         }
-        for (std::size_t i = 0; i < n; ++i) batch[i].reset();
-        count += n;
-        if (!n) break;
+
+        for (std::size_t i = 0; i < count; ++i) batch[i].reset();
+        total += count;
+        if (count == 0) break;
     }
-    return count;
+    return total;
 }
 
 void Engine::Impl::beginVoice(Voice& v, Command& c, bool loop, bool spatial) noexcept {
-    v.owner = std::move(c.owner);
-    v.pos = c.pos; v.id = c.id; v.volume = c.volume; v.pitch = c.pitch;
+    v.owner = c.owner;
+    c.owner = {};
+    v.handle = c.handle;
+    c.handle = {};
+    v.pos = c.pos; v.volume = c.volume; v.pitch = c.pitch;
     v.loop = loop; v.spatial = spatial; v.active = true;
     v.panInitialized = false;
     v.lpState = 0;
@@ -158,46 +388,55 @@ void Engine::Impl::beginVoice(Voice& v, Command& c, bool loop, bool spatial) noe
 
 template<std::size_t N>
 void Engine::Impl::setAmbient(std::array<Voice, N>& slots, Command& c, bool spatial) noexcept {
-    /* A null owner is a clear request. Do not inspect identity metadata without both owners. */
     if (!c.owner) {
         for (auto& v : slots) if (v.active) v.target = 0;
         return;
     }
+    const auto* incoming = ownerData(c.owner);
+    if (!incoming) {
+        retire(c.owner);
+        return;
+    }
 
     for (auto& v : slots) {
-        const bool sameOwner = v.owner && v.owner == c.owner;
-        const bool sameIdentity = v.owner && v.identity && v.identity == c.identity &&
-                                  v.owner->samples.size() == c.owner->samples.size() &&
-                                  v.owner->sampleRate == c.owner->sampleRate &&
-                                  v.owner->channels == c.owner->channels;
-        if (v.active && c.owner && (sameOwner || sameIdentity)) {
+        const auto* existing = ownerData(v.owner);
+        const bool sameOwner = existing && v.owner == c.owner;
+        const bool sameIdentity = existing && v.identity && v.identity == c.identity &&
+                                  existing->sampleCount() == incoming->sampleCount() &&
+                                  existing->sampleRate() == incoming->sampleRate() &&
+                                  existing->channels() == incoming->channels();
+        if (v.active && (sameOwner || sameIdentity)) {
             v.pos = c.pos; v.volume = c.volume; v.target = 1;
             for (auto& other : slots) if (&other != &v && other.active) other.target = 0;
             retire(c.owner);
             return;
         }
     }
+
     std::size_t chosen = N;
     for (std::size_t i = 0; i < N; ++i) {
         if (!slots[i].active) { chosen = i; break; }
     }
     if (chosen == N) {
         chosen = 0;
-        for (std::size_t i = 1; i < N; ++i)
+        for (std::size_t i = 1; i < N; ++i) {
             if (slots[i].envelope < slots[chosen].envelope) chosen = i;
+        }
     }
     for (auto& v : slots) if (v.active) v.target = 0;
     reset(slots[chosen]);
-    if (c.owner) {
-        beginVoice(slots[chosen], c, true, spatial);
-        slots[chosen].fadeSeconds = 1.49f;
-    }
+    beginVoice(slots[chosen], c, true, spatial);
+    slots[chosen].fadeSeconds = 1.49f;
 }
 
 void Engine::Impl::apply(Command& c) noexcept {
     switch (c.type) {
     case Type::Play: {
-        if (handleState(c.id) != ((std::uint64_t(c.id) << 2) | 1u)) { releaseHandle(c.id); break; }
+        if (handleStatus(c.handle) != static_cast<std::uint32_t>(HandleSlotStatus::Live) ||
+            !ownerData(c.owner)) {
+            releaseHandle(c.handle);
+            break;
+        }
         const std::size_t n = config.maxVoices;
         std::size_t i = 0;
         while (i < n && voices[i].active) ++i;
@@ -234,11 +473,8 @@ void Engine::Impl::apply(Command& c) noexcept {
         if (finite(c.pos) && std::isfinite(c.yaw) && std::isfinite(c.viewPitch)) {
             listener.position = c.pos;
             listener.yawRadians = c.yaw;
-            listener.cosYaw = std::cos(c.yaw);
-            listener.sinYaw = std::sin(c.yaw);
             listener.pitchRadians = c.viewPitch;
-            listener.cosPitch = std::cos(c.viewPitch);
-            listener.sinPitch = std::sin(c.viewPitch);
+            listenerBasis = c.listenerBasis;
         }
         break;
     case Type::Quality: config.resampleQuality = c.quality; break;
@@ -258,6 +494,7 @@ void Engine::Impl::drain() noexcept {
     bool hasListener;
     Vec3 listenerPos{};
     float listenerYaw = 0, listenerPitch = 0;
+    ListenerBasis listenerBasis{};
     {
         std::unique_lock<std::mutex> lock(commandMutex, std::try_to_lock);
         if (!lock.owns_lock()) return;
@@ -268,6 +505,7 @@ void Engine::Impl::drain() noexcept {
             listenerPos = pendingListenerPos;
             listenerYaw = pendingListenerYaw;
             listenerPitch = pendingListenerPitch;
+            listenerBasis = pendingListenerBasis;
             listenerPending = false;
         }
         if (!commandCount && !stop && !clear && !hasListener && !updates[writeBank].count &&
@@ -282,7 +520,7 @@ void Engine::Impl::drain() noexcept {
     for (std::size_t i = 0; i < count; ++i) {
         auto& c = commands[bank][i];
         if (flushOneShots && c.type == Type::Play && !c.loop) {
-            releaseHandle(c.id);
+            releaseHandle(c.handle);
         } else {
             apply(c);
         }
@@ -298,31 +536,47 @@ void Engine::Impl::drain() noexcept {
     if (hasListener) {
         Command c; c.type = Type::Listener; c.pos = listenerPos;
         c.yaw = listenerYaw; c.viewPitch = listenerPitch;
+        c.listenerBasis = listenerBasis;
         apply(c);
     }
     auto& pending = updates[bank];
     if (pending.count) {
-        for (auto& v : voices) if (v.active && v.id && v.target != 0) {
-            const auto& u = pending.values[v.id % kOwners];
-            if (u.id == v.id && handleState(v.id) == ((std::uint64_t(v.id) << 2) | 1u)) {
-                v.pos = u.pos; v.volume = u.volume; v.pitch = u.pitch;
+        for (auto& v : voices) if (v.active && v.handle && v.target != 0) {
+            const auto& update = pending.values[v.handle.slot];
+            if (update.handle == v.handle &&
+                handleStatus(v.handle) == static_cast<std::uint32_t>(HandleSlotStatus::Live)) {
+                v.pos = update.pos;
+                v.volume = update.volume;
+                v.pitch = update.pitch;
             }
         }
-        for (std::size_t i = 0; i < pending.count; ++i) pending.values[pending.dirty[i]].id = 0;
+        for (std::size_t i = 0; i < pending.count; ++i) {
+            pending.values[pending.dirty[i]].handle = {};
+        }
         pending.count = 0;
     }
 }
 
 void Engine::Impl::mixVoice(Voice& v, float* out, std::size_t count, double hz) noexcept {
     if (!v.active) return;
-    if (v.id) {
-        const auto status = handleState(v.id) & 3u;
-        if (status == 3u || !status) { reset(v); return; }
-        if (status == 2u) v.target = 0;
+    if (v.handle) {
+        const auto status = handleStatus(v.handle);
+        if (status == static_cast<std::uint32_t>(HandleSlotStatus::ImmediateStop) ||
+            status == static_cast<std::uint32_t>(HandleSlotStatus::Free) ||
+            status == static_cast<std::uint32_t>(HandleSlotStatus::Exhausted)) {
+            reset(v);
+            return;
+        }
+        if (status == static_cast<std::uint32_t>(HandleSlotStatus::StopRequested)) v.target = 0;
     }
-    const auto& b = *v.owner;
+    const auto* owner = ownerData(v.owner);
+    if (!owner) {
+        reset(v);
+        return;
+    }
+    const auto& b = *owner;
     float l, r, distance = 0;
-    computeSpatialInternal(listener, v.pos, v.volume, v.spatial, l, r, distance, config);
+    computeSpatialInternal(listener, listenerBasis, v.pos, v.volume, v.spatial, l, r, distance, config);
     if (!v.panInitialized) {
         v.left = l; v.right = r; v.panInitialized = true;
     }
@@ -333,7 +587,7 @@ void Engine::Impl::mixVoice(Voice& v, float* out, std::size_t count, double hz) 
         const float fc = 18000.0f * std::pow(1200.0f / 18000.0f, distNorm);
         lpAlpha = std::clamp(1.0f - std::exp(-2.0f * kPi * fc / static_cast<float>(hz)), 0.01f, 1.0f);
     }
-    const double step = double(b.sampleRate) * double(v.pitch) / hz;
+    const double step = double(b.sampleRate()) * double(v.pitch) / hz;
     const double length = static_cast<double>(b.frameCount());
     const float* sincBand = nullptr;
     if (config.resampleQuality == ResampleQuality::Bandlimited) {
@@ -342,7 +596,7 @@ void Engine::Impl::mixVoice(Voice& v, float* out, std::size_t count, double hz) 
     }
     const float ramp = static_cast<float>(std::min(1.0, 1.0 / (hz * 0.005)));
     const float fade = static_cast<float>(std::min(1.0, 1.0 / (hz * double(v.fadeSeconds))));
-    const bool stereoSource = (b.channels == 2);
+    const bool stereoSource = (b.channels() == 2);
     for (std::size_t i = 0; i < count; ++i) {
         if (v.cursor >= length) {
             if (!v.loop) { reset(v); break; }
@@ -421,17 +675,17 @@ void Engine::Impl::mix(float* out, std::size_t count) noexcept {
 VoiceHandle Engine::Impl::play(const SoundBufferPtr& b, Vec3 pos, float volume, float pitch, bool spatial, bool loop) {
     if (!b || !b->valid() || !finite(pos) || !std::isfinite(volume) ||
         !std::isfinite(pitch) || pitch < 0.01f || pitch > 16 || (volume <= 0 && !loop)) return {};
-    Command c; c.type = Type::Play; c.owner = b; c.pos = pos;
+    Command c; c.type = Type::Play; c.pos = pos;
     c.volume = bounded(volume, 0, 4); c.pitch = pitch; c.spatial = spatial; c.loop = loop;
-    std::uint32_t id = 0;
-    return submit(std::move(c), &id) ? VoiceHandle{id} : VoiceHandle{};
+    VoiceHandle handle{};
+    return submit(std::move(c), b, &handle) ? handle : VoiceHandle{};
 }
 
 void Engine::Impl::ambient(Type type, const SoundBufferPtr& b, Vec3 pos, float volume, const void* identity) {
-    if (b && (!b->valid() || !finite(pos))) return;
-    Command c; c.type = type; c.owner = b; c.pos = pos; c.volume = bounded(volume, 0, 4);
+    if (!b || !b->valid() || !finite(pos) || !std::isfinite(volume)) return;
+    Command c; c.type = type; c.pos = pos; c.volume = bounded(volume, 0, 4);
     c.identity = reinterpret_cast<std::uintptr_t>(identity);
-    submit(std::move(c));
+    submit(std::move(c), b);
 }
 
 Engine::Engine() : impl_(std::make_unique<Impl>()) {}
@@ -440,6 +694,10 @@ Engine::~Engine() { shutdown(); }
 bool Engine::initialize(const AudioConfig& config) {
     shutdown();
     impl_->errorInfo.store(0); impl_->errorCount.store(0);
+    if (!impl_->engineCookie) {
+        impl_->recordError(BackendStage::Resource);
+        return false;
+    }
     if (config.outputSampleRate < 8000 || config.outputSampleRate > 192000 ||
         config.maxVoices < 1 || config.maxVoices > 256 ||
         !std::isfinite(config.minRadius) || config.minRadius < 0.0f ||
@@ -461,6 +719,8 @@ bool Engine::initialize(const AudioConfig& config) {
         return false;
     }
     impl_->listener = {};
+    impl_->listenerBasis = {};
+    impl_->pendingListenerBasis = {};
     impl_->sequence = 0;
     impl_->envCutoffHz.store(0);
     impl_->envAlpha = 1.0f; impl_->envStateL = 0.0f; impl_->envStateR = 0.0f;
@@ -487,11 +747,11 @@ void Engine::shutdown() {
         impl_->osBackend.reset();
     }
     for (auto& bank : impl_->commands)
-        for (auto& c : bank) { impl_->releaseHandle(c.id); impl_->retire(c.owner); c = Command{}; }
+        for (auto& c : bank) { impl_->releaseHandle(c.handle); impl_->retire(c.owner); c = Command{}; }
     impl_->commandCount = 0; impl_->writeBank = 0; impl_->emergencyStop = 0; impl_->emergencyClear = 0;
     impl_->listenerPending = false;
     for (auto& bank : impl_->updates) {
-        for (std::size_t i = 0; i < bank.count; ++i) bank.values[bank.dirty[i]].id = 0;
+        for (std::size_t i = 0; i < bank.count; ++i) bank.values[bank.dirty[i]].handle = {};
         bank.count = 0;
     }
     for (auto& v : impl_->voices) impl_->reset(v);
@@ -543,11 +803,11 @@ VoiceHandle Engine::play2D(const SoundBufferPtr& b, float v, float p, bool loop)
 VoiceHandle Engine::play3D(const SoundBufferPtr& b, const Vec3& pos, float v, float p, bool loop) {
     return impl_->play(b, pos, v, p, true, loop);
 }
-void Engine::stopVoice(VoiceHandle h, bool immediate) { impl_->requestStop(h.id, immediate); }
-bool Engine::tryStopVoice(VoiceHandle h, bool immediate) noexcept { return impl_->requestStop(h.id, immediate); }
+void Engine::stopVoice(VoiceHandle h, bool immediate) { impl_->requestStop(h, immediate); }
+bool Engine::tryStopVoice(VoiceHandle h, bool immediate) noexcept { return impl_->requestStop(h, immediate); }
 bool Engine::updateVoice(VoiceHandle h, const Vec3& pos, float volume, float pitch) {
     if (!h || !finite(pos) || !std::isfinite(volume) || !std::isfinite(pitch) || pitch < 0.01f || pitch > 16) return false;
-    return impl_->publishUpdate(h.id, pos, bounded(volume, 0, 4), pitch);
+    return impl_->publishUpdate(h, pos, bounded(volume, 0, 4), pitch);
 }
 bool Engine::registerLegacySound(const SoundBufferView& v) {
     if (!v.valid()) return false;
@@ -573,27 +833,27 @@ void Engine::clearLegacySounds() {
     impl_->assets.clear();
 }
 void Engine::setAmbient2D(const SoundBufferView& b, float v) {
-    if (!b.valid()) { clearAmbient2D(); return; }
+    if (!b.valid()) return;
     auto owner = impl_->resolve(b);
     if (!owner) return;
     impl_->ambient(Type::Ambient2, owner, {}, v, b.samples);
 }
 void Engine::setAmbient2D(const SoundBufferPtr& b, float v) {
     if (!b) { clearAmbient2D(); return; }
-    impl_->ambient(Type::Ambient2, b, {}, v, b->samples.data());
+    impl_->ambient(Type::Ambient2, b, {}, v, b->data());
 }
 void Engine::clearAmbient2D() {
     Command c; c.type = Type::Clear2; impl_->submit(std::move(c));
 }
 void Engine::setAmbient3D(const SoundBufferView& b, const Vec3& pos, float v) {
-    if (!b.valid()) { clearAmbient3D(); return; }
+    if (!b.valid()) return;
     auto owner = impl_->resolve(b);
     if (!owner) return;
     impl_->ambient(Type::Ambient3, owner, pos, v, b.samples);
 }
 void Engine::setAmbient3D(const SoundBufferPtr& b, const Vec3& pos, float v) {
     if (!b) { clearAmbient3D(); return; }
-    impl_->ambient(Type::Ambient3, b, pos, v, b->samples.data());
+    impl_->ambient(Type::Ambient3, b, pos, v, b->data());
 }
 void Engine::clearAmbient3D() {
     Command c; c.type = Type::Clear3; impl_->submit(std::move(c));
@@ -615,8 +875,7 @@ void Engine::renderFramesInt16(std::int16_t* out, std::size_t count) {
 EngineStats Engine::getStats() const noexcept {
     EngineStats s;
     s.activeVoices = impl_->active.load(); s.stolenVoices = impl_->stolen.load();
-    const auto r = impl_->readIndex.load(), w = impl_->writeIndex.load();
-    s.pendingReclaims = (w + kRingSize - r) % kRingSize;
+    s.pendingReclaims = impl_->pendingReclaims.load(std::memory_order_relaxed);
     s.renderedFrames = impl_->frames.load(); s.outputSampleRate = impl_->rate.load();
     s.deviceRecoveries = impl_->recoveries.load(); s.initialized = isInitialized();
     s.backendRunning = impl_->running.load(); s.droppedCommands = impl_->dropped.load();

@@ -16,7 +16,7 @@ std::int16_t sampleInt16At(const SoundBuffer& b, std::ptrdiff_t frame, int ch, b
     } else {
         frame = std::clamp(frame, std::ptrdiff_t(0), n - 1);
     }
-    return b.samples[static_cast<std::size_t>(frame) * b.channels + static_cast<std::size_t>(ch)];
+    return b.samples()[static_cast<std::size_t>(frame) * b.channels() + static_cast<std::size_t>(ch)];
 }
 float sampleAt(const SoundBuffer& b, std::ptrdiff_t frame, int ch, bool loop) noexcept {
     return toFloat(sampleInt16At(b, frame, ch, loop));
@@ -68,11 +68,11 @@ float sampleSincChannel(const SoundBuffer& b, double p, int ch, bool loop, const
     float result = 0;
     const auto frames = static_cast<std::ptrdiff_t>(b.frameCount());
     if (i >= 15 && i + 16 < frames) {
-        if (b.channels == 1) {
-            const auto* s = b.samples.data() + i - 15;
+        if (b.channels() == 1) {
+            const auto* s = b.samples().data() + i - 15;
             for (int t = 0; t < kSincTaps; ++t) result += float(s[t]) * kernel[t];
         } else {
-            const auto* s = b.samples.data() + (i - 15) * 2 + ch;
+            const auto* s = b.samples().data() + (i - 15) * 2 + ch;
             for (int t = 0; t < kSincTaps; ++t) result += float(s[t * 2]) * kernel[t];
         }
     } else {
@@ -83,19 +83,21 @@ float sampleSincChannel(const SoundBuffer& b, double p, int ch, bool loop, const
     return result / 32768.0f;
 }
 
-void computeSpatialInternal(const ListenerState& l, const Vec3& p, float volume, bool spatial,
+void computeSpatialInternal(const ListenerState& l, const ListenerBasis& basis,
+                            const Vec3& p, float volume, bool spatial,
                             float& left, float& right, float& outDistance, const AudioConfig& cfg) noexcept {
     left = right = 0;
     outDistance = 0;
     const float v = bounded(volume, 0, 4);
     if (!spatial) { left = right = v * kLegacy2DGainScale; return; }
-    if (!finite(p) || !finite(l.position) || !std::isfinite(l.cosYaw) || !std::isfinite(l.sinYaw) ||
-        !std::isfinite(l.cosPitch) || !std::isfinite(l.sinPitch)) return;
+    if (!finite(p) || !finite(l.position) || !std::isfinite(basis.cosYaw) ||
+        !std::isfinite(basis.sinYaw) || !std::isfinite(basis.cosPitch) ||
+        !std::isfinite(basis.sinPitch)) return;
     const double dx = double(p.x) - double(l.position.x);
     const double dy = double(p.y) - double(l.position.y);
     const double dz = double(p.z) - double(l.position.z);
-    const double cosYaw = double(l.cosYaw), sinYaw = double(l.sinYaw);
-    const double cosPitch = double(l.cosPitch), sinPitch = double(l.sinPitch);
+    const double cosYaw = double(basis.cosYaw), sinYaw = double(basis.sinYaw);
+    const double cosPitch = double(basis.cosPitch), sinPitch = double(basis.sinPitch);
     const double x = dx * cosYaw + dz * sinYaw;
     const double zYaw = dz * cosYaw - dx * sinYaw;
     const double y = dy * cosPitch - zYaw * sinPitch;
@@ -126,10 +128,10 @@ SoundBufferPtr SoundBuffer::create(const std::int16_t* data, std::size_t count,
     if (count > std::vector<std::int16_t>().max_size()) return {};
 
     try {
-        auto b = std::make_shared<SoundBuffer>();
-        b->samples.assign(data, data + count);
-        b->sampleRate = rate;
-        b->channels = channels;
+        auto b = std::shared_ptr<SoundBuffer>(new SoundBuffer());
+        b->samples_.assign(data, data + count);
+        b->sampleRate_ = rate;
+        b->channels_ = channels;
         return b;
     } catch (const std::bad_alloc&) {
         return {};
@@ -149,7 +151,17 @@ void computeSpatialGains(const ListenerState& l, const Vec3& p, float volume, bo
                          float& left, float& right, SpatialMode mode) noexcept {
     AudioConfig defaults{};
     defaults.spatialMode = mode;
+    detail::ListenerBasis basis;
+    if (std::isfinite(l.yawRadians) && std::isfinite(l.pitchRadians)) {
+        basis.cosYaw = std::cos(l.yawRadians);
+        basis.sinYaw = std::sin(l.yawRadians);
+        basis.cosPitch = std::cos(l.pitchRadians);
+        basis.sinPitch = std::sin(l.pitchRadians);
+    } else {
+        basis.cosYaw = basis.sinYaw = basis.cosPitch = basis.sinPitch =
+            std::numeric_limits<float>::quiet_NaN();
+    }
     float unusedDistance = 0;
-    detail::computeSpatialInternal(l, p, volume, spatial, left, right, unusedDistance, defaults);
+    detail::computeSpatialInternal(l, basis, p, volume, spatial, left, right, unusedDistance, defaults);
 }
 } // namespace audio

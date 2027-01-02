@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <limits>
 #include <vector>
 
 namespace audio {
@@ -24,41 +25,72 @@ enum class SpatialMode : std::uint8_t { LegacySymmetric, TrueForwardBack };
 struct Vec3 { float x = 0, y = 0, z = 0; };
 struct ListenerState {
     Vec3 position{};
-    float yawRadians = 0, cosYaw = 1, sinYaw = 0;
-    float pitchRadians = 0, cosPitch = 1, sinPitch = 0;
+    float yawRadians = 0;
+    float pitchRadians = 0;
 };
 struct VoiceHandle {
-    std::uint32_t id = 0;
-    explicit operator bool() const noexcept { return id != 0; }
+    std::uint64_t engineCookie = 0;
+    std::uint16_t slot = std::numeric_limits<std::uint16_t>::max();
+    std::uint32_t generation = 0;
+    explicit operator bool() const noexcept {
+        return engineCookie != 0 &&
+               slot != std::numeric_limits<std::uint16_t>::max() &&
+               generation != 0;
+    }
 };
 
 // View overloads copy PCM on the calling thread before returning.
 // sampleCount is total int16_t elements (frames * channels).
+class SoundBuffer;
+using SoundBufferPtr = std::shared_ptr<const SoundBuffer>;
+
 struct SoundBufferView {
     const std::int16_t* samples = nullptr;
     std::size_t sampleCount = 0;
     std::uint32_t sampleRate = kDefaultSourceSampleRate;
     std::uint8_t channels = 1;
-    std::size_t frameCount() const noexcept { return channels ? sampleCount / channels : 0; }
+    std::size_t frameCount() const noexcept { return valid() ? sampleCount / channels : 0; }
     bool valid() const noexcept {
         return samples && sampleCount && (channels == 1 || channels == 2) &&
-               (sampleCount % channels == 0) && sampleRate && sampleRate <= kMaxSourceSampleRate;
+               (sampleCount % channels == 0) && sampleRate && sampleRate <= kMaxSourceSampleRate &&
+               sampleCount <= static_cast<std::size_t>(
+                   std::numeric_limits<std::ptrdiff_t>::max() - 32);
     }
 };
-struct SoundBuffer {
-    std::vector<std::int16_t> samples;
-    std::uint32_t sampleRate = kDefaultSourceSampleRate;
-    std::uint8_t channels = 1;
-    std::size_t frameCount() const noexcept { return channels ? samples.size() / channels : 0; }
-    SoundBufferView view() const noexcept { return {samples.data(), samples.size(), sampleRate, channels}; }
+
+class SoundBuffer final {
+public:
+    ~SoundBuffer() = default;
+    SoundBuffer(const SoundBuffer&) = delete;
+    SoundBuffer& operator=(const SoundBuffer&) = delete;
+    SoundBuffer(SoundBuffer&&) = delete;
+    SoundBuffer& operator=(SoundBuffer&&) = delete;
+
+    const std::int16_t* data() const noexcept { return samples_.data(); }
+    std::size_t sampleCount() const noexcept { return samples_.size(); }
+    std::uint32_t sampleRate() const noexcept { return sampleRate_; }
+    std::uint8_t channels() const noexcept { return channels_; }
+    const std::vector<std::int16_t>& samples() const noexcept { return samples_; }
+    std::size_t frameCount() const noexcept { return valid() ? samples_.size() / channels_ : 0; }
+    SoundBufferView view() const noexcept {
+        return {samples_.data(), samples_.size(), sampleRate_, channels_};
+    }
     bool valid() const noexcept {
-        return !samples.empty() && (channels == 1 || channels == 2) &&
-               (samples.size() % channels == 0) && sampleRate != 0 && sampleRate <= kMaxSourceSampleRate;
+        return !samples_.empty() && (channels_ == 1 || channels_ == 2) &&
+               (samples_.size() % channels_ == 0) && sampleRate_ != 0 &&
+               sampleRate_ <= kMaxSourceSampleRate &&
+               samples_.size() <= static_cast<std::size_t>(
+                   std::numeric_limits<std::ptrdiff_t>::max() - 32);
     }
-    static std::shared_ptr<const SoundBuffer> create(const std::int16_t*, std::size_t sampleCount,
+    static SoundBufferPtr create(const std::int16_t*, std::size_t sampleCount,
         std::uint32_t rate = kDefaultSourceSampleRate, std::uint8_t channels = 1);
+
+private:
+    SoundBuffer() = default;
+    std::vector<std::int16_t> samples_;
+    std::uint32_t sampleRate_ = kDefaultSourceSampleRate;
+    std::uint8_t channels_ = 1;
 };
-using SoundBufferPtr = std::shared_ptr<const SoundBuffer>;
 struct AudioConfig {
     std::uint32_t outputSampleRate = kDefaultOutputSampleRate;
     std::size_t maxVoices = kMaxVoices;
@@ -101,6 +133,8 @@ public:
     ~Engine();
     Engine(const Engine&) = delete;
     Engine& operator=(const Engine&) = delete;
+    Engine(Engine&&) = delete;
+    Engine& operator=(Engine&&) = delete;
     bool initialize(const AudioConfig& = {});
     void shutdown();
     bool isInitialized() const noexcept;

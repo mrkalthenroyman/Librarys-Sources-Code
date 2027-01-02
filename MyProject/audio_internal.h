@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <limits>
 #include <unordered_map>
 #include <vector>
 
@@ -36,27 +37,88 @@ inline std::int16_t toInt16(float x) noexcept {
 void buildSincTable(std::vector<float>& table);
 float sampleChannel(const SoundBuffer& b, double p, int ch, bool loop, ResampleQuality quality) noexcept;
 float sampleSincChannel(const SoundBuffer& b, double p, int ch, bool loop, const float* band) noexcept;
-void computeSpatialInternal(const ListenerState& l, const Vec3& p, float volume, bool spatial,
+struct ListenerBasis {
+    float cosYaw = 1.0f, sinYaw = 0.0f;
+    float cosPitch = 1.0f, sinPitch = 0.0f;
+};
+void computeSpatialInternal(const ListenerState& l, const ListenerBasis& basis,
+                            const Vec3& p, float volume, bool spatial,
                             float& left, float& right, float& outDistance, const AudioConfig& cfg) noexcept;
 
 enum class Type { Play, StopAll, Listener, Quality, Spatial, AirAbsorption, Ambient2, Ambient3, Clear2, Clear3 };
+enum class OwnerSlotStatus : std::uint32_t {
+    Free = 0, Live = 1, RetiredQueued = 2, RetiredScan = 3, Exhausted = 4
+};
+enum class HandleSlotStatus : std::uint32_t {
+    Free = 0, Live = 1, StopRequested = 2, ImmediateStop = 3, Exhausted = 4
+};
+constexpr std::uint32_t kSlotStateBits = 3;
+constexpr std::uint32_t kSlotStateMask = (1u << kSlotStateBits) - 1u;
+constexpr std::uint32_t kMaxSlotGeneration =
+    std::numeric_limits<std::uint32_t>::max() >> kSlotStateBits;
+constexpr std::uint32_t makeSlotWord(std::uint32_t generation, std::uint32_t status) noexcept {
+    return (generation << kSlotStateBits) | status;
+}
+constexpr std::uint32_t slotGeneration(std::uint32_t word) noexcept {
+    return word >> kSlotStateBits;
+}
+constexpr std::uint32_t slotStatus(std::uint32_t word) noexcept {
+    return word & kSlotStateMask;
+}
+static_assert(std::atomic<std::uint32_t>::is_always_lock_free,
+              "RP-01 requires lock-free 32-bit atomics on supported real-time ABIs");
+static_assert(kOwners <= std::numeric_limits<std::uint16_t>::max(),
+              "Owner and handle tokens must address every configured slot");
+static_assert(kRingSize <= std::numeric_limits<std::uint32_t>::max(),
+              "The owner retirement ring must fit its 32-bit indices");
+
+struct OwnerToken {
+    std::uint16_t slot = std::numeric_limits<std::uint16_t>::max();
+    std::uint32_t generation = 0;
+    explicit operator bool() const noexcept {
+        return slot != std::numeric_limits<std::uint16_t>::max() && generation != 0;
+    }
+    friend bool operator==(OwnerToken a, OwnerToken b) noexcept {
+        return a.slot == b.slot && a.generation == b.generation;
+    }
+    friend bool operator!=(OwnerToken a, OwnerToken b) noexcept { return !(a == b); }
+};
+struct HandleToken {
+    std::uint16_t slot = std::numeric_limits<std::uint16_t>::max();
+    std::uint32_t generation = 0;
+    explicit operator bool() const noexcept {
+        return slot != std::numeric_limits<std::uint16_t>::max() && generation != 0;
+    }
+    friend bool operator==(HandleToken a, HandleToken b) noexcept {
+        return a.slot == b.slot && a.generation == b.generation;
+    }
+    friend bool operator!=(HandleToken a, HandleToken b) noexcept { return !(a == b); }
+};
+struct OwnerSlot {
+    SoundBufferPtr owner;
+    const SoundBuffer* data = nullptr;
+    std::atomic<std::uint32_t> state{
+        makeSlotWord(0, static_cast<std::uint32_t>(OwnerSlotStatus::Free))};
+};
+
 struct Command {
     Type type = Type::StopAll;
-    SoundBufferPtr owner;
+    OwnerToken owner{};
+    HandleToken handle{};
+    ListenerBasis listenerBasis{};
     Vec3 pos{};
     float volume = 1, pitch = 1, yaw = 0, viewPitch = 0;
-    std::uint32_t id = 0;
     std::uintptr_t identity = 0;
     bool spatial = false, loop = false, immediate = false, flag = true;
     ResampleQuality quality = ResampleQuality::CubicHermite;
     SpatialMode mode = SpatialMode::LegacySymmetric;
 };
 struct Voice {
-    SoundBufferPtr owner;
+    OwnerToken owner{};
+    HandleToken handle{};
     Vec3 pos{};
     double cursor = 0;
     std::uint64_t sequence = 0;
-    std::uint32_t id = 0;
     std::uintptr_t identity = 0;
     float volume = 1, pitch = 1, envelope = 0, target = 1;
     float fadeSeconds = 0.005f;
@@ -65,7 +127,7 @@ struct Voice {
     bool spatial = false, loop = false, active = false, panInitialized = false;
 };
 struct VoiceUpdate {
-    std::uint32_t id = 0;
+    HandleToken handle{};
     Vec3 pos{};
     float volume = 1, pitch = 1;
 };
@@ -113,24 +175,31 @@ struct Engine::Impl {
     float pendingListenerYaw = 0, pendingListenerPitch = 0;
     int emergencyStop = 0;
     unsigned emergencyClear = 0;
-    std::array<std::atomic<std::uint64_t>, detail::kOwners> handles;
-    Impl() {
-        for (auto& h : handles) h.store(0, std::memory_order_relaxed);
-    }
-    std::array<SoundBufferPtr, detail::kRingSize> retired{};
-    std::atomic<std::size_t> readIndex{0}, writeIndex{0}, outstanding{0};
+    const std::uint64_t engineCookie;
+    std::size_t nextHandleHint = 0;
+    detail::ListenerBasis pendingListenerBasis{};
+    std::array<std::atomic<std::uint32_t>, detail::kOwners> handles{};
+    std::array<detail::OwnerSlot, detail::kOwners> ownerSlots{};
+    std::array<std::uint16_t, detail::kOwners> ownerFreeStack{};
+    std::size_t ownerFreeCount = detail::kOwners;
+    Impl();
+    std::array<detail::OwnerToken, detail::kRingSize> retired{};
+    std::atomic<std::uint32_t> readIndex{0}, writeIndex{0};
+    std::atomic<std::uint32_t> pendingReclaims{0}, scanPending{0};
+    mutable std::atomic<std::uint32_t> ownerInvariantFailures{0};
     std::mutex collectMutex;
     std::mutex assetMutex;
     std::unordered_map<detail::SoundKey, SoundBufferPtr, detail::SoundKeyHash> assets;
     std::atomic<bool> initialized{false}, running{false}, flushOneShotsPending{false};
     std::atomic<float> master{1}, envCutoffHz{0};
-    std::atomic<std::uint32_t> nextId{1}, rate{kDefaultOutputSampleRate}, recoveries{0};
+    std::atomic<std::uint32_t> rate{kDefaultOutputSampleRate}, recoveries{0};
     std::atomic<std::size_t> active{0}, stolen{0};
     std::atomic<std::uint64_t> frames{0}, dropped{0};
     std::atomic<std::uint64_t> errorInfo{0}, errorCount{0};
 
     AudioConfig config{};
     ListenerState listener{};
+    detail::ListenerBasis listenerBasis{};
     std::vector<detail::Voice> voices;
     std::vector<float> sincTable;
     std::array<detail::Voice, detail::kAmbientSlots> ambient2{};
@@ -152,13 +221,19 @@ struct Engine::Impl {
     void abortInitialization() noexcept { initialized.store(false, std::memory_order_release); }
 
     SoundBufferPtr resolve(const SoundBufferView& v);
-    std::uint64_t handleState(std::uint32_t id) const noexcept;
-    bool publishUpdate(std::uint32_t id, const Vec3& pos, float volume, float pitch);
+    detail::OwnerToken allocateOwner(SoundBufferPtr& owner) noexcept;
+    const SoundBuffer* ownerData(detail::OwnerToken token) const noexcept;
+    bool reclaimOwner(detail::OwnerToken token, SoundBufferPtr& out) noexcept;
+    detail::HandleToken allocateHandle() noexcept;
+    std::uint32_t handleStatus(detail::HandleToken token) const noexcept;
     void publishListener(const Vec3& pos, float yaw, float pitch);
-    void releaseHandle(std::uint32_t id) noexcept;
-    bool requestStop(std::uint32_t id, bool immediate) noexcept;
-    bool submit(detail::Command c, std::uint32_t* assigned = nullptr);
-    void retire(SoundBufferPtr& p) noexcept;
+    void releaseHandle(detail::HandleToken token) noexcept;
+    bool requestStop(detail::HandleToken token, bool immediate) noexcept;
+    bool requestStop(VoiceHandle handle, bool immediate) noexcept;
+    bool publishUpdate(VoiceHandle handle, const Vec3& pos, float volume, float pitch);
+    bool submit(detail::Command c, const SoundBufferPtr& owner = SoundBufferPtr{},
+                VoiceHandle* assigned = nullptr);
+    void retire(detail::OwnerToken& token) noexcept;
     void reset(detail::Voice& v) noexcept;
     std::size_t collect();
     void beginVoice(detail::Voice& v, detail::Command& c, bool loop, bool spatial) noexcept;
