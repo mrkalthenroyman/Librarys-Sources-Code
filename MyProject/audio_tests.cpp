@@ -27,10 +27,15 @@ static_assert(MIN_RADIUS == 170, "audio.h must not override an application MIN_R
 #include <limits>
 #include <mutex>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 using namespace audio;
 using namespace audio::detail;
+
+static_assert(!std::is_copy_constructible<Engine>::value, "Engine must remain non-copyable");
+static_assert(!std::is_move_constructible<Engine>::value, "Engine must remain non-movable");
+static_assert(!std::is_move_assignable<Engine>::value, "Engine must remain non-move-assignable");
 
 namespace {
 
@@ -280,7 +285,7 @@ void testListenerPitchAndSpatialParams() {
     auto buf = SoundBuffer::create(tone.data(), tone.size(), 48000, 1);
 
     // Beyond minRadius + fadeStartDistance + fadeRange = 32 units -> silent.
-    eng.play3D(buf, {0.0f, 40.0f, 0.0f}, 1.0f, 1.0f, false);
+    CHECK(static_cast<bool>(eng.play3D(buf, {0.0f, 40.0f, 0.0f}, 1.0f, 1.0f, false)));
     std::vector<float> out(512 * 2, 0.0f);
     eng.renderFramesFloat(out.data(), 512);
     CHECK(rmsChannel(out, 0, 512, 0) < 1e-6);
@@ -366,7 +371,7 @@ void testSoftLimit() {
 
 void testRecoveryFlushWithoutQueuedCommands() {
     /* Regression: a recovery flush must not be stranded by drain()'s idle fast path. */
-    Engine::Impl impl;
+    EngineTestAccess::Impl impl;
     impl.initialized.store(1u, std::memory_order_release);
     impl.voices.resize(2);
     impl.voices[0].active = true;
@@ -385,7 +390,7 @@ void testRecoveryFlushWithoutQueuedCommands() {
 }
 
 void testAmbientNullOwnerClearsSafely() {
-    Engine::Impl impl;
+    EngineTestAccess::Impl impl;
     std::int16_t pcm[] = {1000, 2000, 3000, 4000};
     auto owner = SoundBuffer::create(pcm, 4, 22050, 1);
     CHECK(static_cast<bool>(owner));
@@ -422,7 +427,7 @@ void testAmbientNullOwnerClearsSafely() {
 }
 
 void testOwnerGenerationReuse() {
-    Engine::Impl impl;
+    EngineTestAccess::Impl impl;
     std::int16_t pcm[] = {111, 222, 333, 444};
     auto owner = SoundBuffer::create(pcm, 4, 22050, 1);
     CHECK(static_cast<bool>(owner));
@@ -460,7 +465,7 @@ void testOwnerGenerationReuse() {
 }
 
 void testHandleGenerationReuse() {
-    Engine::Impl impl;
+    EngineTestAccess::Impl impl;
     HandleToken first{};
     {
         std::lock_guard<std::mutex> lock(impl.commandMutex);
@@ -727,7 +732,7 @@ void testEmergencyCommandAcceptance() {
 
 
 void testOwnerInvariantCounterSaturates() {
-    Engine::Impl impl;
+    EngineTestAccess::Impl impl;
     impl.ownerInvariantFailures.store(std::numeric_limits<std::uint32_t>::max() - 1u,
                                       std::memory_order_relaxed);
     const OwnerToken invalid{60000u, 1u};
@@ -741,7 +746,7 @@ void testOwnerInvariantCounterSaturates() {
 
 
 void testOwnerPoolFullAndRetiredScan() {
-    Engine::Impl impl;
+    EngineTestAccess::Impl impl;
     const std::int16_t pcm[] = {100, -100, 200, -200};
     auto buffer = SoundBuffer::create(pcm, 4, 22050, 1);
     CHECK(static_cast<bool>(buffer));
@@ -793,7 +798,7 @@ void testOwnerPoolFullAndRetiredScan() {
 }
 
 void testSlotGenerationExhaustion() {
-    Engine::Impl impl;
+    EngineTestAccess::Impl impl;
 
     HandleToken handle{};
     {

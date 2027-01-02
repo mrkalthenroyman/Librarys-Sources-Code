@@ -251,7 +251,7 @@ bool openStream(Stream& s, OutputFormat& f, BackendError& e) {
 }
 
 class WasapiBackend final : public BackendHost {
-    Engine::Impl& impl_;
+    EngineTestAccess::Impl& impl_;
     std::thread backend_;
     HANDLE stopEvent_ = nullptr;
     std::mutex startMutex_;
@@ -337,7 +337,7 @@ class WasapiBackend final : public BackendHost {
     }
 
 public:
-    explicit WasapiBackend(Engine::Impl& impl) : impl_(impl) {}
+    explicit WasapiBackend(EngineTestAccess::Impl& impl) : impl_(impl) {}
     ~WasapiBackend() override { stop(); }
 
     bool start() override {
@@ -383,13 +383,13 @@ public:
 };
 } // namespace
 
-std::unique_ptr<BackendHost> createOsBackend(Engine::Impl& impl) {
+std::unique_ptr<BackendHost> createOsBackend(EngineTestAccess::Impl& impl) {
     return std::make_unique<WasapiBackend>(impl);
 }
 } // namespace audio::detail
 
 #else
 namespace audio::detail {
-std::unique_ptr<BackendHost> createOsBackend(Engine::Impl&) { return nullptr; }
+std::unique_ptr<BackendHost> createOsBackend(EngineTestAccess::Impl&) { return nullptr; }
 } // namespace audio::detail
 #endif

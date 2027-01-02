@@ -16,6 +16,7 @@
 
 namespace audio {
 namespace detail {
+struct EngineTestAccess { using Impl = Engine::Impl; };
 constexpr std::size_t kCommands = 1024, kOwners = 4096, kTails = 8;
 constexpr std::size_t kRingSize = kOwners + 1;
 constexpr std::size_t kAmbientSlots = kMaxAmbientFadeOuts + 1;
@@ -257,7 +258,7 @@ struct BackendHost {
     virtual bool start() = 0;
     virtual void stop() = 0;
 };
-std::unique_ptr<BackendHost> createOsBackend(Engine::Impl& impl);
+std::unique_ptr<BackendHost> createOsBackend(EngineTestAccess::Impl& impl);
 } // namespace detail
 
 struct Engine::Impl {

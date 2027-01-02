@@ -7,6 +7,7 @@
 #include <vector>
 
 namespace audio {
+namespace detail { struct EngineTestAccess; }
 constexpr std::uint32_t kDefaultSourceSampleRate = 22050;
 constexpr std::uint32_t kDefaultOutputSampleRate = 48000;
 constexpr std::uint32_t kMaxSourceSampleRate = 384000;
@@ -91,7 +92,7 @@ public:
                samples_.size() <= static_cast<std::size_t>(
                    std::numeric_limits<std::ptrdiff_t>::max() - 32);
     }
-    static SoundBufferPtr create(const std::int16_t*, std::size_t sampleCount,
+    [[nodiscard]] static SoundBufferPtr create(const std::int16_t*, std::size_t sampleCount,
         std::uint32_t rate = kDefaultSourceSampleRate, std::uint8_t channels = 1);
 
 private:
@@ -139,14 +140,13 @@ struct BackendError {
 // One render caller at a time. With an OS backend, do not call renderFrames*.
 class Engine {
 public:
-    struct Impl;
     Engine();
     ~Engine();
     Engine(const Engine&) = delete;
     Engine& operator=(const Engine&) = delete;
     Engine(Engine&&) = delete;
     Engine& operator=(Engine&&) = delete;
-    bool initialize(const AudioConfig& = {});
+    [[nodiscard]] bool initialize(const AudioConfig& = {});
     void shutdown();
     bool isInitialized() const noexcept;
     void stopAll(bool immediate = false);
@@ -163,23 +163,23 @@ public:
     // Pass <= 0 or >= 0.45 * the current output sample rate to bypass; e.g. 650.0f for underwater muffling.
     void setEnvironmentLowPass(float cutoffHz);
     // Call regularly on a game/control thread. Owners are released here.
-    std::size_t collectGarbage();
+    [[nodiscard]] std::size_t collectGarbage();
     // Listener and voice updates retain only the latest value per render block.
     void setListener(float x, float y, float z, float yawRadians);
     void setListener(float x, float y, float z, float yawRadians, float pitchRadians);
     [[nodiscard]] bool trySetListener(float x, float y, float z, float yawRadians);
     [[nodiscard]] bool trySetListener(float x, float y, float z, float yawRadians, float pitchRadians);
-    VoiceHandle play2D(const SoundBufferView&, float volume = 1, float pitch = 1, bool loop = false);
-    VoiceHandle play3D(const SoundBufferView&, const Vec3&, float volume = 1, float pitch = 1, bool loop = false);
-    VoiceHandle play2D(const SoundBufferPtr&, float volume = 1, float pitch = 1, bool loop = false);
-    VoiceHandle play3D(const SoundBufferPtr&, const Vec3&, float volume = 1, float pitch = 1, bool loop = false);
+    [[nodiscard]] VoiceHandle play2D(const SoundBufferView&, float volume = 1, float pitch = 1, bool loop = false);
+    [[nodiscard]] VoiceHandle play3D(const SoundBufferView&, const Vec3&, float volume = 1, float pitch = 1, bool loop = false);
+    [[nodiscard]] VoiceHandle play2D(const SoundBufferPtr&, float volume = 1, float pitch = 1, bool loop = false);
+    [[nodiscard]] VoiceHandle play3D(const SoundBufferPtr&, const Vec3&, float volume = 1, float pitch = 1, bool loop = false);
     void stopVoice(VoiceHandle, bool immediate = false);
     // true means this generation matched and the requested stop state was recorded (or already stronger).
     [[nodiscard]] bool tryStopVoice(VoiceHandle, bool immediate = false) noexcept;
     // Returns false if the handle is no longer live or the values are invalid.
     [[nodiscard]] bool updateVoice(VoiceHandle, const Vec3&, float volume, float pitch = 1);
     // Optional cache for legacy PCM. Unregister before reusing the source address.
-    bool registerLegacySound(const SoundBufferView&);
+    [[nodiscard]] bool registerLegacySound(const SoundBufferView&);
     void unregisterLegacySound(const SoundBufferView&);
     void clearLegacySounds();
     BackendError getBackendError() const noexcept;
@@ -206,6 +206,8 @@ public:
     EngineStats getStats() const noexcept;
     static Engine& instance();
 private:
+    struct Impl;
+    friend struct detail::EngineTestAccess;
     std::unique_ptr<Impl> impl_;
 };
 void computeSpatialGains(const ListenerState&, const Vec3&, float, bool,
@@ -234,6 +236,15 @@ void ShutdownAudioSystem();
 void AudioStop();
 void AudioSetCameraPos(float, float, float, float);
 void AudioSetCameraPosition(float, float, float, float);
+/*
+Legacy PCM compatibility contract:
+- lengthBytes is a positive even byte count; input is signed 16-bit mono PCM at
+  kDefaultSourceSampleRate (22050 Hz).
+- AddVoice* copies PCM during the call; the source must remain readable until return.
+- SetAmbient* caches an owned PCM copy using source address and byte count as identity.
+  Do not mutate or reuse that address for different PCM until ShutdownAudioSystem()
+  clears the legacy cache; prefer SoundBufferPtr in new code.
+*/
 void SetAmbient(int lengthBytes, const short*, int volume);
 void SetAmbient3d(int lengthBytes, const short*, float, float, float);
 void SetAmbient3d(int lengthBytes, const short*, float, float, float, int volume);
