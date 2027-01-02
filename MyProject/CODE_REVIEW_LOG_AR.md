@@ -1,6 +1,6 @@
 # السجل الرئيسي الموحد والمعتمد للمشروع — MyProject
 
-> **حالة السجل:** هذا الملف هو المرجع الرئيسي الموحد والمعتمد للمشروع، والمصدر الوحيد لحالة الملاحظات والقرارات وخطة العمل. اكتملت مراجعة 72 عنصراً من أصل 148 (48.65%)؛ يوجد 8 عناصر قيد الفحص (5.41%) و68 لم تبدأ مراجعتها (45.95%). مجموع الملاحظات الفنية 206 (94 خارج miniaudio.h.orig و112 داخله)، ولا تُعد أي ملاحظة مغلقة دون دليل إصلاح وتحقق موثق هنا. الوثائق الأخرى محفوظة كمصادر تاريخية وأدلة، وليست مراجع مستقلة للحالة الحالية.
+> **حالة السجل:** هذا الملف هو المرجع الرئيسي الموحد والمعتمد للمشروع، والمصدر الوحيد لحالة الملاحظات والقرارات وخطة العمل. اكتملت مراجعة 140 عنصراً من أصل 148 (94.59%)؛ يوجد 8 عناصر قيد الفحص (5.41%) ولا توجد عناصر لم تبدأ مراجعتها. مجموع الملاحظات الفنية 208 (96 خارج miniaudio.h.orig و112 داخله)، ولا تُعد أي ملاحظة مغلقة دون دليل إصلاح وتحقق موثق هنا. الوثائق الأخرى محفوظة كمصادر تاريخية وأدلة، وليست مراجع مستقلة للحالة الحالية.
 
 ## 1. هدف السجل وقاعدة الاكتمال
 
@@ -62,8 +62,8 @@
 | نواتج البناء المولّدة داخل build/ | 45 | 45 ملفاً تمت مراجعتها وفق نوعها (100%) |
 | الأصول المرجعية | 10 | 10 ملفات مكتملة (100%)؛ تم التحقق الحسابي من SHA-256 لجميع العناصر التسعة في reference SHA256SUMS ومن بصمة ملف القائمة في PROJECT_SHA256SUMS |
 | نتائج الاختبارات الموجودة على فرع V3 | 27 | 27 ملفاً مكتمل المراجعة (100%) — راجع القسم 36 |
-| نتائج إضافية على main | 33 | 0% — غير مفحوص |
-| **الإجمالي الفريد عبر اللقطتين** | **148** | **107 مكتملة (72.30%)؛ 8 قيد الفحص؛ 33 لم تبدأ مراجعتها** |
+| نتائج إضافية على main | 33 | 33 ملفاً مكتمل المراجعة (100%) — راجع القسم 37 |
+| **الإجمالي الفريد عبر اللقطتين** | **148** | **140 مكتملة (94.59%)؛ 8 قيد الفحص؛ 0 لم تبدأ مراجعتها** |
 
 > بعض العناصر ملفات ثنائية أو مولّدة؛ تُغلق مراجعتها وفق معيار مناسب لنوعها، ولا تُحتسب قراءة سطرية لها. الملفات الأربعة ذات المحتوى المختلف تمثل نسختين يجب مقارنتهما، لا مسارين منفصلين.
 
@@ -234,39 +234,39 @@
 
 هذه الملفات ليست ضمن لقطة فرع V3، لكنها جزء من مواد المشروع الحالية ويجب فحصها وربطها بنسخ المصدر التي أنتجتها.
 
-- [ ] `MyProject/test-results/windows-wasapi-20270101-203846/00_environment.txt` — **غير مفحوص** (0%) — main Blob: `6cfcb8fbfd7b`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-203846/01_audio_devices_before.txt` — **غير مفحوص** (0%) — main Blob: `50a56f5dd8d4`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-203846/01_cmake_configure.txt` — **غير مفحوص** (0%) — main Blob: `f918b9dcceb0`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-203948/00_environment.txt` — **غير مفحوص** (0%) — main Blob: `6a37835ece45`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-203948/01_audio_devices_before.txt` — **غير مفحوص** (0%) — main Blob: `4ed07688fbe6`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-203948/01_build.txt` — **غير مفحوص** (0%) — main Blob: `4e3039a28047`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-203948/01_cmake_configure.txt` — **غير مفحوص** (0%) — main Blob: `4fe659bdf975`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-203948/02_offline_tests.txt` — **غير مفحوص** (0%) — main Blob: `6e628ca6c0c6`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-203948/03_wasapi_auto_runtime.txt` — **غير مفحوص** (0%) — main Blob: `c6101eaee818`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-203948/04_console_transcript.txt` — **غير مفحوص** (0%) — main Blob: `c6101eaee818`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-203948/05_audio_devices_after.txt` — **غير مفحوص** (0%) — main Blob: `74ef46e3e3c0`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-203948/06_summary.txt` — **غير مفحوص** (0%) — main Blob: `003c1850d866`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-203948/07_upload_this.txt` — **غير مفحوص** (0%) — main Blob: `23ffa2cfb414`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-204714/00_environment.txt` — **غير مفحوص** (0%) — main Blob: `410bd463219c`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-204714/01_audio_devices_before.txt` — **غير مفحوص** (0%) — main Blob: `14c392f2ab26`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-204714/01_build.txt` — **غير مفحوص** (0%) — main Blob: `4e3039a28047`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-204714/01_cmake_configure.txt` — **غير مفحوص** (0%) — main Blob: `c7fc79d7a823`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-204714/02_offline_tests.txt` — **غير مفحوص** (0%) — main Blob: `850a90e0c829`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-204714/03_wasapi_auto_runtime.txt` — **غير مفحوص** (0%) — main Blob: `a842e41979c9`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-204714/04_console_transcript.txt` — **غير مفحوص** (0%) — main Blob: `a842e41979c9`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-204714/05_audio_devices_after.txt` — **غير مفحوص** (0%) — main Blob: `cc8b9b392409`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-204714/06_summary.txt` — **غير مفحوص** (0%) — main Blob: `b147f21ecfb6`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-204714/07_upload_this.txt` — **غير مفحوص** (0%) — main Blob: `462c8f7b7110`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-205244/00_environment.txt` — **غير مفحوص** (0%) — main Blob: `d8c6456a4244`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-205244/01_audio_devices_before.txt` — **غير مفحوص** (0%) — main Blob: `4a08163f97a2`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-205244/01_build.txt` — **غير مفحوص** (0%) — main Blob: `b65be4cb28bc`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-205244/01_cmake_configure.txt` — **غير مفحوص** (0%) — main Blob: `405cee0cb617`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-205244/02_offline_tests.txt` — **غير مفحوص** (0%) — main Blob: `b45f45a2d8f3`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-205244/03_wasapi_auto_runtime.txt` — **غير مفحوص** (0%) — main Blob: `202f936bf465`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-205244/04_console_transcript.txt` — **غير مفحوص** (0%) — main Blob: `202f936bf465`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-205244/05_audio_devices_after.txt` — **غير مفحوص** (0%) — main Blob: `6cd3f291ebd8`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-205244/06_summary.txt` — **غير مفحوص** (0%) — main Blob: `854f35275758`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-205244/07_upload_this.txt` — **غير مفحوص** (0%) — main Blob: `9b606f84566a`
+- [x] `MyProject/test-results/windows-wasapi-20270101-203846/00_environment.txt` — **مفحوص وفق نوعه** — main Blob: `6cfcb8fbfd7b` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-203846/01_audio_devices_before.txt` — **مفحوص وفق نوعه** — main Blob: `50a56f5dd8d4` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-203846/01_cmake_configure.txt` — **مفحوص وفق نوعه** — main Blob: `f918b9dcceb0` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-203948/00_environment.txt` — **مفحوص وفق نوعه** — main Blob: `6a37835ece45` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-203948/01_audio_devices_before.txt` — **مفحوص وفق نوعه** — main Blob: `4ed07688fbe6` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-203948/01_build.txt` — **مفحوص وفق نوعه** — main Blob: `4e3039a28047` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-203948/01_cmake_configure.txt` — **مفحوص وفق نوعه** — main Blob: `4fe659bdf975` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-203948/02_offline_tests.txt` — **مفحوص وفق نوعه** — main Blob: `6e628ca6c0c6` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-203948/03_wasapi_auto_runtime.txt` — **مفحوص وفق نوعه** — main Blob: `c6101eaee818` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-203948/04_console_transcript.txt` — **مفحوص وفق نوعه** — main Blob: `c6101eaee818` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-203948/05_audio_devices_after.txt` — **مفحوص وفق نوعه** — main Blob: `74ef46e3e3c0` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-203948/06_summary.txt` — **مفحوص وفق نوعه** — main Blob: `003c1850d866` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-203948/07_upload_this.txt` — **مفحوص وفق نوعه** — main Blob: `23ffa2cfb414` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-204714/00_environment.txt` — **مفحوص وفق نوعه** — main Blob: `410bd463219c` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-204714/01_audio_devices_before.txt` — **مفحوص وفق نوعه** — main Blob: `14c392f2ab26` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-204714/01_build.txt` — **مفحوص وفق نوعه** — main Blob: `4e3039a28047` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-204714/01_cmake_configure.txt` — **مفحوص وفق نوعه** — main Blob: `c7fc79d7a823` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-204714/02_offline_tests.txt` — **مفحوص وفق نوعه** — main Blob: `850a90e0c829` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-204714/03_wasapi_auto_runtime.txt` — **مفحوص وفق نوعه** — main Blob: `a842e41979c9` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-204714/04_console_transcript.txt` — **مفحوص وفق نوعه** — main Blob: `a842e41979c9` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-204714/05_audio_devices_after.txt` — **مفحوص وفق نوعه** — main Blob: `cc8b9b392409` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-204714/06_summary.txt` — **مفحوص وفق نوعه** — main Blob: `b147f21ecfb6` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-204714/07_upload_this.txt` — **مفحوص وفق نوعه** — main Blob: `462c8f7b7110` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-205244/00_environment.txt` — **مفحوص وفق نوعه** — main Blob: `d8c6456a4244` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-205244/01_audio_devices_before.txt` — **مفحوص وفق نوعه** — main Blob: `4a08163f97a2` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-205244/01_build.txt` — **مفحوص وفق نوعه** — main Blob: `b65be4cb28bc` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-205244/01_cmake_configure.txt` — **مفحوص وفق نوعه** — main Blob: `405cee0cb617` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-205244/02_offline_tests.txt` — **مفحوص وفق نوعه** — main Blob: `b45f45a2d8f3` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-205244/03_wasapi_auto_runtime.txt` — **مفحوص وفق نوعه** — main Blob: `202f936bf465` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-205244/04_console_transcript.txt` — **مفحوص وفق نوعه** — main Blob: `202f936bf465` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-205244/05_audio_devices_after.txt` — **مفحوص وفق نوعه** — main Blob: `6cd3f291ebd8` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-205244/06_summary.txt` — **مفحوص وفق نوعه** — main Blob: `854f35275758` — راجع القسم 37.
+- [x] `MyProject/test-results/windows-wasapi-20270101-205244/07_upload_this.txt` — **مفحوص وفق نوعه** — main Blob: `9b606f84566a` — راجع القسم 37.
 
 ## 7. التدقيق الفني التفصيلي — `MyProject/CMakeLists.txt`
 
@@ -762,13 +762,14 @@
 | CR-AUTODIAG-0001 | 65–74، 177–225 | callback حاجب يخالف عقد MMNotificationClient / متوسطة إلى عالية | جميع callbacks في `EndpointObserver` تستدعي `Logger::line()`. هذه الدالة تنتظر `std::mutex` عبر `lock_guard`، وتنفذ `std::flush` للكونسول و`file_.flush()` لكل حدث. أحداث properties قد تتكرر؛ لذلك قد تنتظر callback على تنازع القفل أو قرص بطيء/ممتلئ بدلاً من العودة سريعاً. توثيق Microsoft ينص على أن callbacks الخاصة بـ `IMMNotificationClient` يجب أن تكون nonblocking وألا تنتظر على synchronization objects. التأخير لا يخصم frames مباشرةً من خيط الصوت، لكنه يعرقل تسليم/معالجة إشعارات endpoint وقد يسبب backlog ويشوّه زمن الحدث. | اجعل callback يلتقط حقولاً صغيرة فقط في queue محدودة nonblocking، ثم ينفذ خيط logger منفصل تحويل النص والكتابة والـ flush. لا تستخدم mutex أو file/console I/O أو allocations غير محدودة داخل callback. أضف ضغط إشعارات متزامن مع logger بطيء وتحقق أن callback latency تبقى محدودة وأن queue overflow يتم عده والإبلاغ عنه. | مفتوحة — نمط callback الحالي حاجب بصورة صريحة. |
 | CR-AUTODIAG-0002 | 196–225 | استثناءات C++ قد تعبر حدود COM callback / متوسطة | callbacks تبني `std::string` عبر concatenation و`narrow()`، و`OnPropertyValueChanged()` يستخدم `std::ostringstream`؛ ويمكن أن ترمي هذه العمليات `std::bad_alloc` أو استثناءات تخصيص أخرى. لا توجد `try/catch` داخل أي callback. إذا خرج استثناء C++ من دالة COM تُستدعى عبر vtable/RPC، فقد ينهي thread أو يفسد سلوك مستدعي COM بدلاً من إرجاع HRESULT صالح. هذه المخاطرة تزيد لأن callback يستدعي logger الذي ينشئ strings ويكتب streams. | اجعل حدود callbacks لا تسمح بخروج أي استثناء: catch `std::bad_alloc` وأي استثناء آخر وأعد HRESULT مناسباً، مع تجنب إنشاء نص/ostringstream داخل callback قدر الإمكان. أضف fault injection للتخصيص داخل كل callback وتحقق من عدم عبور exception وأن العدادات/الـ queue لا تفسد. | مفتوحة — لا توجد exception barrier عند حدود COM. |
 | CR-AUTODIAG-0003 | 217–224 | تسجيل PROPERTYKEY غير كامل / منخفضة | `OnPropertyValueChanged()` يطبع `fmtid.Data1` و`Data2` و`Data3` و`pid`، لكنه يهمل `fmtid.Data4[8]`. GUID يتكون من Data1/Data2/Data3/Data4؛ لذلك السجل لا يحتوي معرف fmtid كاملاً، وقد تتطابق النصوص الناتجة لمفتاحين يختلفان في Data4، ما يصعّب تحديد أي property تغيرت ويحد من قيمة تحليل أحداث V3/V4. | أضف الثمانية bytes من `Data4` بصيغة hex ثابتة إلى السجل أو استخدم formatter موحد لـ GUID/PROPERTYKEY. اختبر GUIDين متماثلين في Data1–Data3 مختلفين في Data4 وتأكد أن التمثيل النصي يميزهما. | مفتوحة — البيانات المسجلة لا تمثل كامل GUID. |
-| CR-AUTODIAG-0004 | 593–601 | إشعارات property وCAPTURE تُحسب كأنها انتقال Endpoint خاص بمخرج الصوت / متوسطة إلى عالية | anyOsTransition يضم stateChanges وadded وremoved وdefaults وproperties في متغير واحد. لا يفصل مصدر الإشعار أو نوعه: أي property update تكفي لإعلان OS transition، كما أن أحداث IMMNotificationClient التي تخص CAPTURE أو أدواراً غير eConsole تُحسب أيضاً في defaults؛ ولا توجد مطابقة للـ flow/role مع endpoint الإخراج الذي يختبره محرك الصوت. الدليل العملي: جولة V2 رقم 204714 سجلت stateChanged=5 وdefaultChanged=15 وpropertyChanged=386، وتضمنت إشعارات صريحة flow=CAPTURE؛ ومع ذلك بقي DEFAULT_CONSOLE_ID_CHANGED=0 وFINAL_DEVICE_RECOVERIES=0. والأوضح في جولة V3 رقم 205244: stateChanged=0 وadded=0 وremoved=0 وdefaultChanged=0 وpropertyChanged=460، وDEFAULT_CONSOLE_ID_CHANGED=0 وFINAL_DEVICE_RECOVERIES=0، لكن النتيجة أصبحت OS_ENDPOINT_NOTIFICATION_OBSERVED=1 وAUTOMATIC_RESULT=OS_TRANSITION_OBSERVED_RECOVERY_NOT_CONFIRMED. هذا يثبت false positive من property-only notifications في المصدر الحالي V3، ويؤكد أن ترقية نتيجة عدم وجود إشعارات إلى INCONCLUSIVE في V3 لم تصلح تصنيف وجود الإشعار الخاطئ. | افصل anyNotification عن anyEndpointTransition. لا تحتسب property changes انتقالاً؛ وصنّفها كقناة مستقلة. اربط انتقال الإخراج بـ eRender والـ role المقصود وبمعرف endpoint ذي الصلة؛ ولا تساوِ كل CAPTURE/COMMUNICATIONS event بتغيير جهاز الإخراج. احتفظ بطوابع زمنية/معرفات endpoint، واختبر property-only وcapture-only وrender state/default منفردة. ثم اختبر event يتبعه recovery فعلياً وevent بلا recovery. | مفتوحة — خطأ تصنيف مثبت في V2/V3 وتدعمه سجلات 204714 و205244. |
+| CR-AUTODIAG-0004 | 593–601 | إشعارات property وCAPTURE تُحسب كأنها انتقال Endpoint خاص بمخرج الصوت / متوسطة إلى عالية | anyOsTransition يضم stateChanges وadded وremoved وdefaults وproperties في متغير واحد. لا يفصل مصدر الإشعار أو نوعه: أي property update تكفي لإعلان OS transition، كما أن أحداث IMMNotificationClient التي تخص CAPTURE أو أدواراً غير eConsole تُحسب أيضاً في defaults؛ ولا توجد مطابقة للـ flow/role مع endpoint الإخراج الذي يختبره محرك الصوت. الدليل العملي: جولة V2 رقم 204714 سجلت stateChanged=5 وdefaultChanged=15 وpropertyChanged=386، وتضمنت إشعارات صريحة flow=CAPTURE؛ ولقطة 204714 اللاحقة أضافت AudioEndpoint باسم Microphone (Realtek High Definition Audio) بمعرف capture `{0.0.1...1851BB7A-FE92-47C2-AE9A-EE7C16293F51}`، بينما بقي Render Speakers endpoint هو نفسه. ومع ذلك بقي DEFAULT_CONSOLE_ID_CHANGED=0 وFINAL_DEVICE_RECOVERIES=0. والأوضح في جولة V3 رقم 205244: stateChanged=0 وadded=0 وremoved=0 وdefaultChanged=0 وpropertyChanged=460، وDEFAULT_CONSOLE_ID_CHANGED=0 وFINAL_DEVICE_RECOVERIES=0، لكن النتيجة أصبحت OS_ENDPOINT_NOTIFICATION_OBSERVED=1 وAUTOMATIC_RESULT=OS_TRANSITION_OBSERVED_RECOVERY_NOT_CONFIRMED. هذا يثبت false positive من property-only notifications في المصدر الحالي V3، ويؤكد أن ترقية نتيجة عدم وجود إشعارات إلى INCONCLUSIVE في V3 لم تصلح تصنيف وجود الإشعار الخاطئ. | افصل anyNotification عن anyEndpointTransition. لا تحتسب property changes انتقالاً؛ وصنّفها كقناة مستقلة. اربط انتقال الإخراج بـ eRender والـ role المقصود وبمعرف endpoint ذي الصلة؛ ولا تساوِ كل CAPTURE/COMMUNICATIONS event بتغيير جهاز الإخراج. احتفظ بطوابع زمنية/معرفات endpoint، واختبر property-only وcapture-only وrender state/default منفردة. ثم اختبر event يتبعه recovery فعلياً وevent بلا recovery. | مفتوحة — خطأ تصنيف مثبت في V2/V3 وتدعمه سجلات 204714 و205244. |
 | CR-AUTODIAG-0005 | 547–601 | لا يوجد ربط زمني/سببي بين notification وdevice recovery / متوسطة | `recoveredAfterEvent` يُحسب فقط من `anyOsTransition` و`stats.deviceRecoveries > 0` في snapshot نهائي. العداد تراكمي ولا يُلتقط عند كل event؛ لذا recovery حصل قبل transition أو بسبب عطل مختلف في وقت سابق يكفي لتمرير شرط «transition and recovery observed». حتى مع استبعاد properties، الشرط لا يثبت أن recovery وقع بعد transition المعني. | التقط baseline recovery counter قبل فترة الملاحظة، وراقب زيادة العداد بعد transition ذي timestamp محدد، واربط recovery بالـ endpoint ID/وقت الحدث إن أمكن. استخدم monotonic timestamps أو sequence ids، واطبع `recoveryDeltaAfterTransition` بدلاً من boolean مبني على counter نهائي غير مرتبط. اختبر recovery قبل event وevent بعد recovery، وevent يتبعه recovery، وevent بلا recovery. | مفتوحة — احتمال false positive في إثبات recovery. |
 | CR-AUTODIAG-0006 | 498–510، 573–610 | نافذة جمع الأحداث لا تتطابق مع نافذة baseline/final counters / متوسطة | تؤخذ لقطة `BEFORE` عند السطر 498 قبل إنشاء/تسجيل observer عند 499–504؛ أي event يقع بين اللقطة والتسجيل لن يدخل callback counters. وفي الطرف الآخر، تُقرأ counters وتُطبع عند 576–580 ثم تُحسب النتيجة، بينما لا يتم unregister إلا عند 607 بعد `stopAll/shutdown` وانتظار 300ms؛ أي event يصل بعد قراءة العدادات وقبل unregister قد يظهر في log event line لكنه لا يدخل `OS_NOTIFICATION_COUNTS` أو `AUTOMATIC_RESULT`. polling كل 5 ثوان قد يلتقط فقط default console ID ولا يعوض جميع state/add/remove/property events المفقودة. | سجل observer قبل baseline snapshot، ثم خذ snapshot بعد registration وحدد baseline sequencing، أو أجرِ reconciliation snapshot. في النهاية أوقف مرحلة observation وألغِ التسجيل بنجاح وانتظر انتهاء callbacks قبل أخذ العدادات النهائية وإصدار النتيجة. وثق حدود نافذة القياس. اختبر event يحدث تحديداً أثناء بدء التسجيل وآخر أثناء الإغلاق. | مفتوحة — توجد نافذتا فقد محتمل للأحداث. |
 | CR-AUTODIAG-0007 | 154–160، 163–174 | تسرب موارد COM عند فشل تخصيص/تحويل / منخفضة | `getDeviceId()` يأخذ `LPWSTR raw` من `IMMDevice::GetId()` ثم ينشئ `std::wstring value(raw)` قبل `CoTaskMemFree(raw)`. إذا فشل تخصيص wstring، لن يصل التنفيذ إلى تحرير ذاكرة COM؛ وهذا تكرار لنمط `CR-WASAPI-0003` في ملف التشخيص. كذلك `getFriendlyName()` يهيئ `PROPVARIANT` ثم يستدعي `PropVariantClear()` بعد تحويل الاسم؛ إذا رمى `narrow()` أثناء إنشاء string، لن ينفذ `PropVariantClear()`، فتتسرب قيمة PROPVARIANT/ذاكرتها. لا توجد معالجة عامة للاستثناءات في main. | استخدم RAII deleter لـ LPWSTR يضمن `CoTaskMemFree`، وRAII wrapper لـ PROPVARIANT يستدعي `PropVariantClear` عند كل خروج/استثناء. اختبر fault injection بعد نجاح GetId/GetValue وقبل اكتمال النسخ، وتحقق من تحرير كل الموارد. | مفتوحة — استثناء تخصيص يترك COM-owned resources دون تحرير. |
 | CR-AUTODIAG-0008 | 532–533، 542–543، 607–608 | تجاهل فشل إلغاء تسجيل COM observer قبل تحريره / منخفضة إلى متوسطة | كل مسارات الخروج تستدعي `UnregisterEndpointNotificationCallback(observer)` وتتجاهل HRESULT ثم تستدعي `observer->Release()`. توثيق Microsoft يوضح أن Register/Unregister لا يستدعيان AddRef/Release نيابةً عن التطبيق، وأن التطبيق مسؤول عن إبقاء callback object حياً حتى إلغاء التسجيل؛ لذا يجب معرفة أن إلغاء التسجيل تم بنجاح قبل إسقاط المرجع الأخير. إذا فشل unregister وبقي التسجيل فعلياً، فإن Release يحذف الكائن بينما قد تبقى الخدمة قادرة على استدعاء مؤشّره، كما أن `Logger&` داخله ستنتهي حياتها بعد رجوع main. لا نزعم أن هذا يحدث في المسار الطبيعي؛ الخطر في مسار HRESULT failure غير المفحوص. | تحقق من HRESULT في كل مسار، ولا تحرر observer أو logger ownership قبل تأكيد unregister/تأمين lifetime بديل. اجمع cleanup في RAII registration guard، وسجل فشل unregister مع طريقة آمنة للإبقاء على callback والـ logger حتى نهاية عمر enumerator/process. أضف اختبار فشل unregister إن أمكن عبر wrapper/mock. | مفتوحة — cleanup يعتمد على نجاح غير متحقق. |
 | CR-AUTODIAG-0009 | 69–74 في `wasapi_auto_diagnostic_test.cpp`؛ 34–40 في `wasapi_diagnostic_test.cpp` | فشل الكتابة إلى ملف النتائج لا يُبلّغ / منخفضة | `Logger::line()` يفحص `file_` قبل الكتابة، ثم يكتب ويستدعي `flush()` لكنه لا يفحص `fail()`/`bad()` بعد ذلك ولا يسجل حالة فشل sticky. إذا امتلأ القرص أو انقطعت الكتابة بعد نجاح فتح الملف، سيستمر البرنامج في طباعة console، بينما يتوقف ملف النتائج عن استقبال أسطر لاحقة بصمت؛ وقد ينهي الاختبار بنجاح دون سجل مكتمل. | افحص stream state بعد كل write/flush أو على الأقل عند الإغلاق، وسجل `LOG_FILE_WRITE_FAILED` إلى stderr/console مع status flag ينعكس في نهاية الاختبار أو exit code. تجنب محاولة إعادة الكتابة إلى stream فاشل بلا إبلاغ. اختبر مسار disk-full أو streambuf يفشل. | مفتوحة — قد يكون ملف التقرير جزئياً دون علامة فشل. |
 | CR-AUTODIAG-0010 | 469–471، 550–571 | مدخل مدة التشغيل غير محقق ولا يوجد حد أعلى / منخفضة | `std::atoi(argv[2])` لا يميز النص غير الرقمي من الصفر، ولا يوفر مساراً موثوقاً لاكتشاف overflow إذا تجاوز النص مجال `int`. لا يوجد حد أعلى لمدة الاختبار؛ يمكن إدخال INT_MAX أو قيمة كبيرة جداً لتشغيل حلقة لسنوات، وعند `durationSeconds==INT_MAX` فإن زيادة متغير الحلقة `second` بعد آخر دورة قد تتجاوز signed int. القيمة السالبة/الصفرية تُقص إلى 10 دون توضيح للمستخدم. | استخدم `strtol` أو `std::from_chars` مع فحص كامل النص وrange، وحد أقصى عملي موثق (مثلاً مدة قصوى يحددها test harness)، وأعد exit code/usage error عند مدخل malformed أو تجاوز الحدود بدلاً من القص الصامت. اجعل عداد الحلقة من نوع واسع وتجنب overflow. اختبر null/empty/abc/negative/0/INT_MAX/out-of-range. | مفتوحة — parsing/range غير محكومين. |
+| CR-AUTODIAG-0011 | `wasapi_auto_diagnostic_test.cpp`: getDefaultEndpointPeak() عند 381–395؛ logEngine() عند 439–464؛ WINDOWS_ENDPOINT_SIGNAL_OBSERVED عند نهاية الاختبار | Peak meter الخاص بالـ endpoint لا ينسب النشاط إلى Audio Engine test tone / متوسطة | يستدعي الاختبار `IMMDevice::Activate(IAudioMeterInformation)` على default `eRender/eConsole` endpoint ثم يعدّ أي `maximumEndpointPeak > 0.0001` دليلاً على `WINDOWS_ENDPOINT_SIGNAL_OBSERVED=1`. هذه الواجهة تقيس نشاط stream على مستوى endpoint ولا تربط العينة بـ `IAudioClient` أو session الخاصة بمحركنا؛ لذلك يمكن لأي تطبيق/صوت آخر على endpoint نفسه أن يرفع القراءة، ولا يمكن إثبات أن العينة كانت نغمة 440Hz أو one-shot التي أنشأها الاختبار. تؤكد Microsoft أن GetPeakValue يعيد قمة عينات stream خلال device period وأن العداد قد يكون hardware أو software: https://learn.microsoft.com/en-us/windows/win32/api/endpointvolume/nf-endpointvolume-iaudiometerinformation-getpeakvalue ، https://learn.microsoft.com/en-us/windows/win32/coreaudio/peak-meters ، https://learn.microsoft.com/en-us/windows/win32/api/endpointvolume/nn-endpointvolume-iaudiometerinformation. في سجلي 204714 و205244 وصل MAX_ENDPOINT_PEAK_OBSERVED إلى 1.0، لكن لا توجد بيانات session attribution أو spectral signature تثبت مصدر هذا المستوى. | افصل القياسين: `ENDPOINT_OUTPUT_ACTIVITY_OBSERVED` كمعلومة عامة، و`ENGINE_TEST_SIGNAL_IDENTIFIED` لا يُعلن إلا إذا تم التقاط صوت الاختبار نفسه عبر WASAPI loopback والتحقق من تردده/توقيعه أو استخدام آلية session-specific موثوقة. أضف baseline قبل تشغيل النغمة، واختباراً مع مصدر صوت خارجي غير تابع للمحرك، وحالة صمت للمحرك مع بقاء مصدر آخر نشط؛ يجب ألا تُسجل هذه الحالات على أنها دليل خرج المحرك. لا تدّعِ السماع الفيزيائي حتى لو تم التعرف على الإشارة برمجياً. | مفتوحة — احتمال false positive في إثبات خرج محرك الاختبار. |
 
 ### 17.2 نقاط فُحصت ولم يظهر فيها خلل مباشر
 
@@ -1362,7 +1363,7 @@
 | `README_AR.md` | `CR-README-0001` إلى `CR-README-0005` | 5 |
 | `REVIEW_REPORT_AR.md` | `CR-REPORT-0001` إلى `CR-REPORT-0005` | 5 |
 | `miniaudio_fader_tests.c` | `CR-FADETEST-0001` إلى `CR-FADETEST-0003` | 3 |
-| `wasapi_auto_diagnostic_test.cpp` | `CR-AUTODIAG-0001` إلى `CR-AUTODIAG-0010` | 10 |
+| `wasapi_auto_diagnostic_test.cpp` | `CR-AUTODIAG-0001` إلى `CR-AUTODIAG-0011` | 11 |
 | `wasapi_diagnostic_test.cpp` | `CR-DIAG-0001` إلى `CR-DIAG-0005` | 5 |
 | `wasapi_smoke_test.cpp` | `CR-SMOKE-0001` إلى `CR-SMOKE-0003` | 3 |
 | `WASAPI_AUTO_V2_CHANGELOG_AR.md` | `CR-V2CHANGE-0001` | 1 |
@@ -1432,12 +1433,12 @@
 
 ## 22. عدادات التقدم
 
-- مجموع الملاحظات الفنية المسجلة عبر الملفات: **207** (95 خارج `.orig` + 112 في `.orig`).
+- مجموع الملاحظات الفنية المسجلة عبر الملفات: **208** (96 خارج `.orig` + 112 في `.orig`).
 
 - الملفات الفريدة المدرجة: **148 / 148**.
-- ملفات مفحوصة وفق معيار نوعها: **107 / 148 (72.30%)**.
+- ملفات مفحوصة وفق معيار نوعها: **140 / 148 (94.59%)**.
 - ملفات قيد الفحص: **8**.
-- ملفات لم تبدأ مراجعتها: **33**.
+- ملفات لم تبدأ مراجعتها: **0**.
 - مراجعة مخرجات build/ المولّدة: **45 / 45 (100%)**؛ اكتملت المراجعة الساكنة لجميع العناصر المولّدة.
 - ملاحظات الجرد الأولية: **5**.
 - ملاحظات التدقيق الفني في CMakeLists.txt: **7**.
@@ -1451,7 +1452,7 @@
 - ملاحظات التدقيق التفاضلي في miniaudio.h: **6**.
 - ملاحظات التدقيق الأولية في miniaudio.h.orig: **112** (اكتملت المراجعة الساكنة؛ جميع الملاحظات مفتوحة حتى الإصلاح والتحقق).
 - ملاحظات التدقيق الفني في miniaudio_fader_tests.c: **3**.
-- ملاحظات التدقيق الفني في wasapi_auto_diagnostic_test.cpp: **10**.
+- ملاحظات التدقيق الفني في wasapi_auto_diagnostic_test.cpp: **11**.
 - ملاحظات التدقيق الفني في wasapi_diagnostic_test.cpp: **5**.
 - ملاحظات التدقيق الفني في wasapi_smoke_test.cpp: **3**.
 - ملاحظات مراجعة README_AR.md: **5**.
@@ -1503,6 +1504,7 @@
 | 2027-01-02 | مخرجات CMake/Ninja المولّدة (الدفعة 1: 19 ملفاً) | مراجعة CMakeCache وcompiler/system metadata وCompilerId templates وConfigureLog وNinja graph وCTest/Dart/install metadata وسجل LastTest. | اكتملت مراجعة 19/45 ملفاً مولّداً؛ تأكدت إعدادات Windows x64 وGCC/G++ 16.2.0 وC11/C++17 الفعليين، ووجدت LastTest.log موثقاً 10,690 check دون فشل؛ لم تُشغّل اختبارات جديدة ولم تتغير ملفات المصدر. |
 | 2027-01-02 | Object/Executable في جذر MyProject (8 عناصر) | فحص COFF/PE headers وAMD64 architecture وsections/imports وبعض compiler/runtime strings؛ مقارنة Blob SHAs مع reference_artifacts وbuild outputs. | اكتمل الفحص الجنائي الأولي فقط؛ الثنائيات الثمانية قيد الفحص لغياب source commit/command line/verification SHA256. اكتُشف تكرار بايتياً مع reference_artifacts واختلاف عن بعض build outputs؛ لم يُشغّل أي ملف. |
 | 2027-01-02 | reference_artifacts/ (10 ملفات) | قراءة README وmanifest وسحب الثنائيات الثمانية والتحقق الحسابي من SHA-256 لكل العناصر التسعة في القائمة، ومطابقة قيم README/manifest في PROJECT_SHA256SUMS. | اكتملت المجموعة 10/10؛ 9/9 إدخالات المرجع و10/10 إدخالات المشروع الخاصة بالمجموعة تطابقت؛ بقي provenance من MyProject.rar غير محسوم؛ لم تُشغّل أي ملفات. |
+| 2027-01-02 | نتائج الاختبارات الإضافية على main — الجولات 203846/203948/204714/205244 (33 ملفاً) | مراجعة البيئة وconfigure/build وCTest وruntime وPnP snapshots وbundles؛ فصل V2 وV3 والتحقق من Capture/property notifications وPeak Meter attribution. | اكتملت المجموعة J 33/33؛ أُضيف CR-AUTODIAG-0011 ووُسّع CR-AUTODIAG-0004؛ لم تُشغّل اختبارات جديدة ولم تتغير ملفات مصدر. |
 | 2027-01-02 | نتائج اختبارات branch V3 — الجولات 184050/190635/195720/200541 (27 ملفاً) | مراجعة البيئة وPnP وconfigure/build وCTest وV1 interactive runtime وV2 auto runtime وsummary/upload bundle؛ مطابقة المصادر ذات الصلة وتدفق مراحل D/S. | أُغلقت 27/27 ملفاً؛ أضيفت CR-DIAG-0005 حول السماح بتسجيل reconnect بعد skip disconnect؛ تم توثيق 2 build failures ونتيجتي V1/V2 غير حاسمتين للـ hotplug؛ لا اختبارات جديدة ولا تغييرات source. |
 | 2027-01-02 | مخرجات CMake/Ninja المولّدة (الدفعة 2: 26 ملفاً) | تحليل بقية ABI/CompilerId PE probes، وجميع COFF objects، وملفات قواعد Ninja والـ cache marker، ومكتبات GNU archives، وملفات PE النهائية. | اكتملت مراجعة 45/45 من build/؛ ثبت فصل native/headless وربط اختبارات audio_tests بمكتبة Headless؛ لم يتم تشغيل أي ملف أو اختبار ولم تتغير المصادر. |
 
@@ -1768,12 +1770,12 @@
 ### 31.3 الأعداد المعتمدة
 
 - الملفات والعناصر الفريدة في الجرد: 148.
-- ما اكتملت مراجعته وفق معيار نوعه: 107 (72.30%).
+- ما اكتملت مراجعته وفق معيار نوعه: 140 (94.59%).
 - ما هو قيد الفحص: 8.
-- ما لم تبدأ مراجعته: 33.
+- ما لم تبدأ مراجعته: 0.
 - مخرجات البناء المولّدة التي تمت مراجعتها: 45 / 45 (100%).
-- الملاحظات الفنية: 207؛ منها 95 خارج miniaudio.h.orig و112 ضمن miniaudio.h.orig.
-- الملاحظات الجديدة في هذا التحديث: CR-V2CHANGE-0001 وCR-SCRIPT-0001..0003 وCR-DIAG-0005.
+- الملاحظات الفنية: 208؛ منها 96 خارج miniaudio.h.orig و112 ضمن miniaudio.h.orig.
+- الملاحظات الجديدة في هذا التحديث: CR-V2CHANGE-0001 وCR-SCRIPT-0001..0003 وCR-DIAG-0005 وCR-AUTODIAG-0011.
 - تم توسيع CR-AUTODIAG-0004 وINV-0002 وINV-0003 وINV-0001، وإضافة INV-0004 وINV-0005 من دون تكرار جذور موجودة.
 - لم يُصلح أو يُعدّل أي ملف مصدر في هذا التحديث. لا تُغلق الملاحظة لمجرد وجود patch أو نجاح اختبار عام؛ يجب تسجيل الإصلاح في المصدر ثم ربطه باختبار محدد ونتيجة محفوظة.
 
@@ -1783,7 +1785,7 @@
 2. V2 يستطيع تسجيل IsConnected لكنه لا يعرف من السجل ما إذا كان التعريف يدعم physical jack presence detection؛ V3 أضاف capability check.
 3. V3 يميز no-notification عن PASS، لكنه ما زال يصنف property-only events كأنها Endpoint transition؛ CR-AUTODIAG-0004 يمنع اعتماد نتيجة transition حتى يُصلح هذا المسار.
 4. إشعارات CAPTURE أو أدوار غير eConsole لا يجوز استخدامها كدليل على انتقال Render endpoint الذي يخدم محرك الصوت.
-5. زيادة renderedFrames أو Peak Meter أو backendRunning دليل على جوانب من التشغيل البرمجي فقط، ولا يثبت سماع الصوت فيزيائياً.
+5. زيادة renderedFrames أو backendRunning دليل على جوانب من التشغيل البرمجي؛ وPeak Meter يقيس نشاط endpoint/stream ولا ينسبه إلى جلسة محركنا دون loopback/session attribution. لا يثبت أي منها سماع الصوت فيزيائياً.
 6. نتائج CTest الحالية تغطي audio_engine_tests وminiaudio_fader_tests فقط؛ لا يوجد WASAPI integration/hot-plug test مسجل في CTest.
 7. تشغيل auto diagnostic لمدة 120 ثانية من دون تغيير فعلي في endpoint لا يختبر recovery؛ النتيجة حينها inconclusive بالنسبة إلى hot-plug.
 8. لا يزال وجود CI workflow ومحتوى الأرشيف الأصلي غير مثبتين في الشجرة الحالية؛ أما SHA manifests الخاصة بـ reference_artifacts فقد تم التحقق من محتواها حسابياً. لا تخلط بين سلامة بصمات الملفات وبين إثبات provenance من الأرشيف.
@@ -1793,7 +1795,7 @@
 
 الخطوة التالية ليست إعادة كتابة الاختبار بالكامل قبل حسم جذور التصنيف. الترتيب المعتمد للعمل عند استئناف الإصلاحات هو:
 
-1. معالجة صحة مراقبة WASAPI والتصنيف: CR-AUTODIAG-0001 و0002 و0004 و0005 و0006؛ فصل callback collection عن I/O، منع الاستثناءات من عبور COM، فصل properties عن الانتقالات، فلترة flow/role/endpoint، وربط recovery زمنياً بالحدث.
+1. معالجة صحة مراقبة WASAPI والتصنيف وإثبات الإشارة: CR-AUTODIAG-0001 و0002 و0004 و0005 و0006 و0011؛ فصل callback collection عن I/O، منع الاستثناءات من عبور COM، فصل properties عن الانتقالات، فلترة flow/role/endpoint، وربط recovery زمنياً بالحدث.
 2. معالجة قابلية تكرار البناء وسكربت Windows: CR-SCRIPT-0001..0003 وCR-README-0001؛ التحقق من compiler الفعلي، تصحيح ملخص الحقول، ووضع تعامل واضح مع CMakeCache المنقول.
 3. معالجة cleanup والموارد والسجلات: CR-AUTODIAG-0007 و0008 و0009، ثم CR-AUTODIAG-0010 لمدخل المدة.
 4. ضبط التوثيق وحدود الاستدلال: CR-V2CHANGE-0001 وCR-README-0003..0005 وCR-REPORT-0001 و0003 و0004.
@@ -2081,3 +2083,56 @@
 | CR-DIAG-0005 | 293–319 في `wasapi_diagnostic_test.cpp`؛ تشغيل V1 `184050` | مرحلة إعادة التوصيل قد تُسجّل مكتملة دون مرحلة فصل سابقة / منخفضة | إذا اختار المستخدم `S` في PHASE_2، يوقف الاختبار one-shot ويكتب `PHASE_2_DISCONNECT_SKIPPED`، لكنه يستمر إلى PHASE_3 ويقبل `D` كـ `USER_ACTION_COMPLETED phase=PHASE_3_ENDPOINT_RECONNECT` ثم يسجل snapshots باسم `AFTER_ENDPOINT_RECONNECT` ويحسُب recovery delta. التعليمات تقول للمستخدم أن يختار `S` إذا تخطى الفصل، لكن الكود لا يفرض ذلك ولا يمنع حالة انتقال غير صالحة. سجل 184050 يثبت وقوعها: Phase2 skipped، one-shot cancelled، ثم Phase3 completed، بينما لم يحدث فصل سابق في هذا التشغيل؛ recovery ظل صفراً والنتيجة النهائية INCONCLUSIVE، لذا لا نعد هذه الجولة نجاحاً كاذباً، لكن سجل المرحلة الثالثة يصف إجراءً لم تسبقه مرحلة فصل موثقة وقد يضلل التحليل اللاحق. | نمذج مراحل الاختبار كآلة حالات. عند تخطي PHASE_2، اجعل PHASE_3 skipped تلقائياً أو ارفض `D` برسالة تشرح أن إعادة التوصيل غير صالحة دون فصل سابق. سجل `PHASE_3_NOT_APPLICABLE` منفصلاً عن `PHASE_3_RECONNECT_SKIPPED`، ولا تسجل AFTER_ENDPOINT_RECONNECT في هذه الحالة. أضف تحققاً ثابتاً لترتيب phase transitions، واختبر completed/skip/error combinations. | مفتوحة — نزاهة تسلسل المراحل والسجل. |
 
 **الخلاصة:** أضيفت ملاحظة فنية واحدة جديدة `CR-DIAG-0005`؛ لم يُغلق أي finding سابق، ولم تُشغّل اختبارات جديدة. العدد الفني أصبح 207 (95 خارج `.orig` + 112 داخلها).
+
+---
+
+## 37. مراجعة نتائج الاختبارات الإضافية على main — المجموعة J (33/33)
+
+**النطاق:** 33 ملفاً من الجولات 203846 و203948 و204714 و205244. هذه النتائج موجودة على `main` فقط؛ تم تحديد الإصدار من `TEST_FORMAT` ومسار المشروع وسجل البناء، وليس من اسم الفرع الذي يحتويها. لم يتم تشغيل أي اختبار جديد.
+
+### 37.1 الجولة 203846 — فشل configure بسبب CMakeCache من مسار مختلف
+
+- MSYS2 UCRT64 وGCC/G++ Rev8 16.2.0 وCMake 4.5.2، Windows 10.0.19045. المسار الحالي `Desktop/MyProjects` بينما CMakeCache يشير إلى `Desktop/MyProject`.
+- فشل configure بسبب اختلاف source directory وbinary/cache directory. لا build أو CTest أو runtime أو summary/bundle. هذا فشل تهيئة بسبب cache منقول، وليس فشل compiler أو WASAPI؛ راجع INV-0003 وCR-SCRIPT-0003.
+
+### 37.2 الجولة 203948 — V2 دون إشعارات
+
+- `TEST_FORMAT=WASAPI_AUTO_DIAGNOSTIC_V2`، 120 ثانية؛ configure ناجح، وbuild log يعرض `ninja: no work to do.` فقط، فلا يثبت إعادة ترجمة auto executable في هذه الجولة. CTest 2/2 فقط.
+- stateChanged/add/remove/default/property كلها صفر؛ activeBefore=1 وactiveAfter=1؛ default Console ID لم يتغير؛ recovery=0؛ peak max=0.092804؛ BASIC_RESULT=PASS وAUTOMATIC_RESULT=PASS_NO_OS_TRANSITION_OBSERVED_DURING_WINDOW.
+- فرق طول PnP snapshots (100 مقابل 98 سطراً) ناتج عن wrapping لقيم PNPDeviceID؛ بعد توحيد الالتفاف تتطابق بيانات الأجهزة. runtime وconsole transcript متطابقان بايتياً؛ upload bundle يجمع الملفات الفردية.
+
+### 37.3 الجولة 204714 — V2 وأحداث Capture لا Render
+
+- `TEST_FORMAT=WASAPI_AUTO_DIAGNOSTIC_V2`؛ build `ninja: no work to do.` وCTest 2/2.
+- stateChanged=5 وdefaultChanged=15 وpropertyChanged=386. تفاصيل callbacks تشير إلى `flow=CAPTURE` للأدوار الثلاثة على endpoint ID `{0.0.1...1851BB7A-FE92-47C2-AE9A-EE7C16293F51}`.
+- لقطة الأجهزة بعد التشغيل أضافت `Microphone (Realtek High Definition Audio)`، بينما بقي `Speakers (Realtek High Definition Audio)` Render endpoint النشط الوحيد؛ default Console ID لم يتغير وrecovery=0.
+- النتيجة `OS_TRANSITION_OBSERVED_RECOVERY_NOT_CONFIRMED` مع `BASIC_RESULT=PASS`. هذا تغيير/إشعار Capture، لا دليل على انتقال Render أو recovery؛ يثبت مثالاً عملياً إضافياً لـ CR-AUTODIAG-0004.
+- Peak max=1.0 في بعض العينات، ومنها SAMPLE_16 قبل one-shot؛ لا يمكن إسناده إلى نغمة الاختبار وحدها لأن meter على مستوى endpoint، راجع CR-AUTODIAG-0011.
+- runtime وconsole transcript متطابقان بايتياً، والـ bundle يعيد تضمين الملفات الفردية.
+
+### 37.4 الجولة 205244 — V3 وproperty-only false positive
+
+- MSYS2 UCRT64/GCC-G++ Rev8 16.2.0، Windows 10 x64، checkout `Librarys-Sources-Code-V3/MyProject`. CMake configure نجح، وسجل build يعرض 20 خطوة تشمل compile/link لـ V3 auto target؛ CTest 2/2.
+- `TEST_FORMAT=WASAPI_AUTO_DIAGNOSTIC_V3`، 120 ثانية؛ engine initialized وbackendRunning=1 دون backend errors.
+- stateChanged/add/remove/default كلها صفر، وpropertyChanged=460؛ default Console ID لم يتغير وrecovery=0، لكن المصنف أعلن `OS_TRANSITION_OBSERVED_RECOVERY_NOT_CONFIRMED` بسبب احتساب property-only notifications؛ راجع CR-AUTODIAG-0004.
+- Jack Desc2 متاحة بثلاثة jacks، لكن JackCapabilities=0 لكلها، PresenceDetectionSupported=NO، PhysicalPresence=UNRELIABLE_NO_PRESENCE_DETECTION رغم IsConnected=1.
+- before/after PnP snapshots متطابقتان؛ runtime وconsole transcript متطابقان بالـ SHA؛ upload bundle يكرر الملفات الفردية. Peak max=1.0 لا يثبت أن engine tone هو المصدر، راجع CR-AUTODIAG-0011.
+
+### 37.5 الاستنتاجات المقارنة
+
+1. 203948 و204714 هما V2؛ 205244 هو V3، و`TEST_FORMAT` هو علامة الإصدار الحاسمة.
+2. 203948 لم يرصد إشعارات أو recovery؛ 204714 سجل Capture notifications لا Render؛ 205244 سجل property-only notifications أدت إلى false positive.
+3. سجل build في 205244 يثبت compile/link صريحاً لـ V3 auto target؛ سجلات V2 تظهر `ninja: no work to do.`، لذلك provenance للـ executable المستخدم هناك غير محسوم.
+4. CTest 2/2 يغطي offline tests فقط ولا يثبت WASAPI hot-plug.
+5. snapshots وruntime logs وconsole transcript وupload bundles ليست أدلة مستقلة عندما تكون البيانات مكررة.
+6. Peak Meter لا يحدد مصدر النشاط على endpoint؛ راجع CR-AUTODIAG-0011.
+
+### 37.6 إغلاق المجموعة
+
+تمت مراجعة 33/33 ملفاً في group J وفق نوع كل ملف؛ وأصبحت مجموعتا النتائج I وJ مكتملتين 60/60. لا تُعد هذه المراجعة اختباراً تنفيذياً جديداً.
+
+### 37.7 نتيجة الملاحظة الجديدة
+
+أضيفت `CR-AUTODIAG-0011` إلى جدول ملاحظات `wasapi_auto_diagnostic_test.cpp`: `IAudioMeterInformation` يقيس نشاط endpoint ولا يعزل جلسة محرك الصوت نفسه. لا تستخدم `WINDOWS_ENDPOINT_SIGNAL_OBSERVED` كدليل على وصول نغمة الاختبار إلا بعد loopback/session attribution والتحقق من التردد أو التوقيع.
+
+**الخلاصة:** أضيف finding واحد `CR-AUTODIAG-0011`، ووُسّع CR-AUTODIAG-0004 بدليل Capture endpoint؛ لم تُشغّل اختبارات جديدة ولم تتغير ملفات المصدر.
