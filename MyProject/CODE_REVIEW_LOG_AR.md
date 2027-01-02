@@ -4262,3 +4262,55 @@ python MyProject/tools/apply_rp01_posix_semaphore_fix.py
 - لا تزال قياسات `sizeof(Engine::Impl)` على ABIs متعددة تنتظر بوابة الاختبارات.
 - لم يتغير `miniaudio.h`؛ بقي D-10 بحاجة إلى تطبيق الأداة المحلية المحروسة على نسخة عمل محلية ومراجعة diff.
 - الحالة: **تحقق View قبل نسخ PCM وفحص callsites الأولي لـSPSC/atomics مكتملان؛ RP-01 ما زالت مفتوحة بسبب تطبيق D-10 والمراجعة الساكنة التكاملية النهائية.**
+
+
+## 58. RP-01 — توسيع اختبارات سباقات Handle وSPSC وتشبع dropped counter
+
+**Commit:** `c58c8bbdd36cd305aa11e24f21377332b95282e4` و`18449cc2745b9e800164d503934974a14717b1ea`  
+**الملف:** `audio_tests.cpp`  
+**Blob SHA بعد الدفعة:** `db9f98fc5fe25890a5255ee9ec515e57ff9f0779`
+
+### 58.1 سباق إيقاف المقبض مع تحريره
+
+أضيف `testHandleStopReleaseRace()`:
+- ينشئ HandleToken واحداً.
+- يشغل خيطاً يكرر `requestStop(token, immediate)` مع التبديل بين graceful وimmediate.
+- يشغل خيطاً آخر يكرر `releaseHandle(token)`.
+- يتحقق من أن الحالة النهائية Free، وأن المقبض القديم لا يقبل stop بعد التحرير، وأن كل استدعاءات stop صُنفت accepted/rejected دون فقد عداد.
+
+هذا اختبار CAS/state-transition متزامن استعداداً لتشغيل TSAN، وليس نتيجة تنفيذية حالية.
+
+### 58.2 اختبار SPSC retirement/collection المتزامن
+
+أضيف `testOwnerPoolConcurrentSpscRetireCollect()`:
+- يملأ جميع خانات OwnerPool تحت `commandMutex` ويحفظ الرموز.
+- ينتج خيط واحد عمليات `retire()` على جميع الرموز.
+- يستهلك خيط واحد عمليات `collect()` حتى يكتمل المنتج ويصبح `pendingReclaims == 0`.
+- يتحقق من استرداد كامل الخانات وعدم بقاء pending tokens.
+
+هذا الاختبار يترجم عقد producer/consumer الوحيد إلى حمل متزامن، مع بقاء اختبار سابق منفصل يغطي الامتلاء ومسار `RetiredScan`.
+
+### 58.3 اختبار ترقية StopRequested إلى ImmediateStop
+
+عُدّل `testHandleGenerationReuse()` ليختبر التسلسل:
+`Live → StopRequested → ImmediateStop → Free`.
+
+وهذا يختبر مباشرةً أن طلب immediate يستطيع ترقية graceful stop، وأن الحالة لا تتراجع إلى حالة أضعف.
+
+### 58.4 اختبار تشبع dropped counter عبر command queue
+
+أضيف `testDroppedCommandCounterSaturates()`:
+- يملأ command queue حتى `kCommands`.
+- يضع عداد `dropped` عند `UINT32_MAX - 1`.
+- يحاول إدخال أمر عادي في queue ممتلئ، ويتحقق من بلوغ العداد `UINT32_MAX`.
+- يكرر الرفض ويتحقق من عدم الالتفاف.
+
+وبذلك لا يقتصر اختبار التشبع على helper العامة؛ بل يمر عبر مسار رفض command الفعلي.
+
+### 58.5 الحالة
+
+- الاختبارات المصدرية مضافة ومسجلة في نقطة تشغيل الاختبارات.
+- لم تُشغّل ولم يُجر Build أو CTest أو TSAN.
+- لا تتغير سعات OwnerPool أو command queue.
+- ما زال D-10 الخاص بـtyped POSIX semaphore يعتمد على تشغيل أداة التطبيق المحلية المحروسة على نسخة المستودع المحلية، ثم مراجعة diff وبصمة الملف.
+- الحالة: **تم توسيع تغطية RP-01 لحالات handle race وSPSC producer/consumer وStop upgrade وdropped saturation؛ RP-01 ما زالت مفتوحة حتى تطبيق D-10 وإتمام المراجعة الساكنة التكاملية.**
