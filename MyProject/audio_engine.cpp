@@ -871,6 +871,8 @@ void Engine::setAmbient2D(const SoundBufferView& b, float v) {
     (void)trySetAmbient2D(b, v);
 }
 void Engine::setAmbient2D(const SoundBufferPtr& b, float v) {
+    /* Preserve the legacy null-owner sentinel: the void API treats it as an explicit clear. */
+    if (!b) { clearAmbient2D(); return; }
     (void)trySetAmbient2D(b, v);
 }
 bool Engine::trySetAmbient2D(const SoundBufferView& b, float v) {
@@ -892,6 +894,8 @@ void Engine::setAmbient3D(const SoundBufferView& b, const Vec3& pos, float v) {
     (void)trySetAmbient3D(b, pos, v);
 }
 void Engine::setAmbient3D(const SoundBufferPtr& b, const Vec3& pos, float v) {
+    /* Preserve the legacy null-owner sentinel: the void API treats it as an explicit clear. */
+    if (!b) { clearAmbient3D(); return; }
     (void)trySetAmbient3D(b, pos, v);
 }
 bool Engine::trySetAmbient3D(const SoundBufferView& b, const Vec3& pos, float v) {

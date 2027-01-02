@@ -681,6 +681,19 @@ void testInvalidAmbientDoesNotClearExistingVoice() {
     CHECK(engine.tryStopAll(true));
     engine.renderFramesFloat(output.data(), output.size() / 2);
     CHECK(engine.getStats().activeAmbient2D == 0);
+
+    /* trySet(nullptr) rejects and preserves, while the legacy void API clears. */
+    CHECK(engine.trySetAmbient2D(buffer, 0.5f));
+    engine.renderFramesFloat(output.data(), output.size() / 2);
+    CHECK(engine.getStats().activeAmbient2D == 1);
+    CHECK(!engine.trySetAmbient2D(SoundBufferPtr{}, 1.0f));
+    engine.renderFramesFloat(output.data(), output.size() / 2);
+    CHECK(engine.getStats().activeAmbient2D == 1);
+
+    engine.setAmbient2D(SoundBufferPtr{}, 1.0f);
+    std::vector<float> fadeOut(75000u * 2u);
+    engine.renderFramesFloat(fadeOut.data(), fadeOut.size() / 2);
+    CHECK(engine.getStats().activeAmbient2D == 0);
     engine.shutdown();
 }
 
