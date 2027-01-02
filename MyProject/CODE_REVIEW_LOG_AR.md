@@ -2571,8 +2571,8 @@ ma_job_queue_next يحرر slot الرأس القديم عند dequeue، ثم إ
 
 | الحزمة | النطاق والمسؤولية الأساسية | المعرّفات المسندة | العدد |
 |---|---|---|---:|
-| RP-01 | عقود الواجهة العامة والداخلية، primitives المشتركة، التزامن والملكية في واجهات Audio Engine | CR-AUDIOH-0001..0020؛ CR-INTERNAL-0001..0008؛ CR-ORIG-0001..0003 | 31 |
-| RP-02 | Job Queue وSemaphore consumers وResource Manager والعمال والـ jobs والـ data buffers/streams | CR-ORIG-0080..0093؛ CR-ORIG-0113..0116 | 18 |
+| RP-01 | عقود الواجهة العامة والداخلية، primitives المشتركة، التزامن والملكية في واجهات Audio Engine | CR-AUDIOH-0001..0020؛ CR-INTERNAL-0001..0008؛ CR-ORIG-0001..0002 | 30 |
+| RP-02 | Job Queue وSemaphore consumers وResource Manager والعمال والـ jobs والـ data buffers/streams | CR-ORIG-0003؛ CR-ORIG-0080..0093؛ CR-ORIG-0113..0116 | 19 |
 | RP-03 | دورة حياة backends متعددة المنصات، init/start/stop/uninit، duplex، reroute، callbacks والموارد الأصلية | CR-ORIG-0004..0076 | 73 |
 | RP-04 | Node Graph topology، data sources، decoder boundaries، FLAC/Vorbis وWAV/AIFF/RIFF | CR-ORIG-0077..0079؛ CR-ORIG-0094..0098؛ CR-ORIG-0109..0112 | 12 |
 | RP-05 | Engine الداخلي في miniaudio، ملكية الصوت والـ listeners والوقت وseek/fade handoff والاختبارات الخاصة به | CR-ORIG-0099..0108؛ CR-MINIAUDIO-0001..0006؛ CR-FADETEST-0001..0003 | 19 |
@@ -2798,4 +2798,295 @@ ma_job_queue_next يحرر slot الرأس القديم عند dequeue، ثم إ
 - حُدث هذا السجل ليعكس الحالة النهائية، مع إبقاء الأدلة التاريخية كما هي.
 
 **الحالة عند اعتماد هذه الخطة:** التخطيط الرئيسي موثق؛ لا توجد إصلاحات source منفذة بموجب هذه الخطة بعد؛ لم يُشغّل build أو CMake configure أو CTest أو أي executable أثناء إعدادها. أول عمل تنفيذي لاحق يبدأ بـ RP-01: إغلاق تصميم عقود الواجهة والتزامن قبل تغيير المصدر.
+
+
+
+---
+
+## 43. RP-01 — تصميم عقود الواجهات والتزامن والأساس المشترك
+
+**الحالة:** اكتمل خط التصميم الأولي لـ RP-01؛ التنفيذ لم يبدأ.  
+**تاريخ التصميم:** 2027-01-02.  
+**مرجع الخطة:** القسم 42، Master Repair Plan v1.0.  
+**نطاق findings المملوك للحزمة:** 30 معرفاً فريداً: CR-AUDIOH-0001..0020، CR-INTERNAL-0001..0008، CR-ORIG-0001..0002.  
+**اعتماد خارجي:** CR-ORIG-0003 أصبح مملوكاً لـ RP-02 لأن موضع الخلل المباشر هو تهيئة Job Queue واستهلاك نتيجة semaphore؛ تعتمد معالجته على عقد semaphore الذي يحسمه RP-01.  
+**خط الأساس:** commit c3dc5f7cfb0e10cd70dc327cb67c72758f3b15dd.
+
+### 43.1 بصمات المصدر التي تمت مراجعتها
+
+| الملف | Blob SHA عند التصميم | الاستخدام في RP-01 |
+|---|---|---|
+| MyProject/audio.h | ec701a6b1041c8d9b87bdca7ad56cf04862792ab | الواجهة العامة، البيانات، handles، الإعدادات، الصوت المحيطي وlegacy API. |
+| MyProject/audio_internal.h | bc38693e1eceb02c7d7cd1b942c82046200b1c23 | Impl، commands، handles، updates، ownership، atomics وretirement. |
+| MyProject/audio_engine.cpp | 19af4ca5631954a071daafd5e37c81cfbdd301b3 | تنفيذ الواجهة، تخصيص handles، نشر الأوامر، تحرير المالكين، المزج والإحصاءات. |
+| MyProject/audio_dsp.cpp | b188e90c85dc19832b90d0580a5b7df3dcc40963 | إنشاء SoundBuffer والتحقق والحسابات التي تعتمد على حجم PCM. |
+| MyProject/audio_legacy.cpp | 1dd208a7abea7ccfe57fc3289dbfb91dc7b29933 | cache القديم، صيغة PCM وتكامل legacy lifecycle. |
+| MyProject/audio_tests.cpp | 0e786a4a5258dfc99d29ac1b937598623078bff8 | التغطية الحالية، بما فيها test seams التي تنشئ Impl مباشرة. |
+| MyProject/audio_wasapi.cpp | f54294777d3c8b070fe033f575f6ddbbef776828 | استهلاك mix من worker، دورة حياة backend ومصنع Impl. |
+| MyProject/miniaudio.h | 28fb95cfcbb529a30fa4a5c77b3f9dfbe031ef47 | semaphore storage وتهيئة/انتظار/إشارة POSIX. |
+| MyProject/CMakeLists.txt | 3341a76515b713f34a4f7a6bc0b29f5762cc9de3 | فصل native/headless والاختبارات وأهداف البناء. |
+| MyProject/miniaudio_fader_tests.c | 12f0a972752e37da115c06e5453d9caa6fed5f57 | اختبار C حالي يعرّف MA_NO_DEVICE_IO وMA_NO_ENGINE؛ لا يغطي عقد semaphore أو Job Queue. |
+
+هذه البصمات تثبت ما تمت قراءته عند إعداد التصميم فقط. يجب جلب Blob SHAs جديدة قبل أي تعديل؛ إذا تغير ملف، يعاد تقييم مواضع التصميم المرتبطة به.
+
+### 43.2 تصحيح ملكية الملاحظات بين RP-01 وRP-02
+
+كان جدول القسم 42.4 يضع CR-ORIG-0003 ضمن RP-01 بسبب ارتباطه بفشل semaphore init. بعد تتبع مسار التنفيذ اتضح أن:
+
+- RP-01 يملك عقد primitive نفسه: صحة التخزين، القيم المقبولة، ونتائج semaphore init/wait/release.
+- CR-ORIG-0003 يثبت أن ma_job_queue_init_preallocated() يتجاهل نتيجة primitive، ثم يعلن queue ناجزاً؛ كما أن queue uninit/post/next لا تتعامل مع فشل semaphore وفق عقد موحد.
+- لذلك يصبح مالك الإصلاح الأساسي CR-ORIG-0003 هو RP-02، مع dependency إلزامي على قرار semaphore في RP-01.
+
+تم تصحيح جدول القسم 42.4: RP-01 أصبح 30 معرفاً وRP-02 أصبح 19، وبقي المجموع 212 دون حذف أو تكرار.
+
+### 43.3 القرارات التصميمية المستهدفة
+
+#### D-01 — SoundBuffer immutable ownership وهوية البيانات
+
+**الملاحظات:** CR-AUDIOH-0001، CR-AUDIOH-0009، CR-AUDIOH-0014، CR-AUDIOH-0017، مع العلاقة الداخلية إلى SoundKey.
+
+**القرار المستهدف:**
+
+1. تحويل SoundBuffer من struct ذي أعضاء عامة قابلة للتغيير إلى class نهائية ذات constructor وPCM storage خاصين.
+2. الإنشاء العام الوحيد يكون factory مثل SoundBuffer::create() ويعيد SoundBufferPtr، أي shared_ptr<const SoundBuffer>. لا يحصل المستهلك على shared_ptr<SoundBuffer> قابل للتعديل ولا على vector قابلة للتعديل.
+3. توفير accessors للقراءة فقط: data، sampleCount، sampleRate، channels، frameCount، وview. لا تكشف API مرجعاً mutable إلى PCM.
+4. تبقى SoundBufferView واجهة borrowed input: يجب أن تكون بياناتها صالحة طوال مدة استدعاء API فقط، ويجري نسخها إلى SoundBuffer مملوك قبل عودة الاستدعاء. لا يحتفظ المحرك بمؤشر PCM المستعار.
+5. توحيد شروط valid/create: القنوات 1 أو 2، sampleCount غير صفرية ومقسومة على عدد القنوات، sample rate ضمن الحد، والحجم لا يتجاوز حد ptrdiff/vector الذي يعتمد عليه DSP. يعيد frameCount صفراً عندما تكون البيانات غير صالحة، بدلاً من إرجاع قسمة مبتورة.
+6. تعتمد هوية الصوت المحيطي على هوية SoundBuffer المملوك، لا على مساواة عنوان PCM الخام وحده. يبقى التسجيل الاختياري عبر registerLegacySound cache صريحاً: البيانات المسجلة immutable حتى unregisterLegacySound. بعد unregister يجب أن يؤدي resolve التالي إلى كائن SoundBuffer جديد وهوية جديدة.
+7. إزالة الاعتماد على مقارنة PCM source pointer باعتباره دليلاً وحيداً على أن الصوت هو الأصل نفسه. يضاف مسار واضح لإبطال legacy ambient cache عندما يعاد استخدام عنوان المصدر أو تتغير محتوياته؛ ويجب أن يؤدي الإبطال إلى إنشاء SoundBuffer object جديد بحيث لا يعيد مسار ambient استخدام المالك القديم.
+8. تُراجع Legacy AmbientCache مع هذا العقد في الحزمة RP-06؛ لا يكفي مسح cache وحده إذا بقيت مقارنة identity القديمة تعيد المالك النشط السابق.
+
+**السبب:** shared_ptr<const T> لا يمنع وجود mutable alias إذا كان T نفسه public ويمكن إنشاء shared_ptr<T> آخر. إخفاء التخزين ومنع إنشاء mutable owner يعالج السبب بدلاً من نسخ PCM احتياطياً عند كل تسليم.
+
+**اختبارات مطلوبة لاحقاً:** compile-time API checks تثبت أن الوصول إلى البيانات const، ومحاولات إنشاء/تعديل غير مسموحة من consumer test؛ أحجام حدية حول PTRDIFF_MAX؛ metadata invalid؛ تعديل source buffer بعد رجوع View API والتأكد أن المالك الداخلي لا يتغير؛ unregister/re-register للعنوان نفسه؛ وإبطال legacy cache ثم التأكد من أن ambient يستخدم الكائن الجديد.
+
+#### D-02 — VoiceHandle مرتبط بالمحرك ومقاوم لـ ABA
+
+**الملاحظات:** CR-AUDIOH-0002 وCR-INTERNAL-0004.
+
+**القرار المستهدف:**
+
+1. يصبح VoiceHandle رمزاً معتماً منطقياً يتضمن هوية Engine instance بالإضافة إلى slot/generation للصوت. لا تكفي قيمة id منفردة مشتركة بين كل المحركات.
+2. تُنشأ هوية Engine instance monotonic وفريدة ضمن العملية عند إنشاء Impl، وتستخدم في API control-side فقط؛ لا تدخل في الحسابات الذرية داخل خيط المزج.
+3. يستبدل تخصيص id المتزايد 32-bit بنموذج slots مع generation لكل slot. الحالة الذرية لكل slot تكون 32-bit وتضم generation وحالة الصوت، مع status bits محددة لحالات free/live/stop/immediate-stop.
+4. لا يعاد استخدام generation بعد التفافه. عند بلوغ slot الحد الأعلى، يُعلّم exhausted ولا يعاد تخصيصه؛ يمكن لبقية slots الاستمرار. لا نعيد next generation إلى الصفر ولا نسمح لمقبض قديم بأن يطابق صوتاً جديداً.
+5. يحتفظ Engine::Impl بترتيب generations عبر shutdown/initialize؛ لا يعاد ضبطها عند إعادة التهيئة.
+6. تتحقق stop/update APIs من engine identity أولاً، ثم من slot/generation/status. تبقى قيمة handle القديمة غير صالحة بعد انتهاء الصوت أو انتهاء عمر المحرك.
+7. تبقى Engine غير قابلة للنقل صراحةً في هذا الإصدار؛ ينص header على حذف copy وmove operations. هذا يمنع تغيير owner identity أو نقل backend/thread lifetime ضمن عقد غير مطلوب حالياً.
+
+**السبب:** engine cookie يحل خلط مقبض محرك مع محرك آخر، وgeneration per-slot يحل ABA من دون الاعتماد على atomic 64-bit في مسار render. التقاعد الدائم للـ slot عند استنفاد generation يمنع الالتفاف الصامت.
+
+**اختبارات مطلوبة لاحقاً:** محركان متزامنان مع تبادل المقابض؛ handle من محرك بعد shutdown/reinitialize؛ stale handle بعد إعادة استخدام slot؛ إجبار generation قرب الحد الأعلى عبر test access محدود؛ والتأكد من رفض المقبض القديم دون إيقاف الصوت الجديد.
+
+#### D-03 — نقل ملكية PCM من shared_ptr داخل خيط الصوت إلى Owner Pool ثابت
+
+**الملاحظات:** CR-INTERNAL-0002 وCR-INTERNAL-0003، مع علاقة مباشرة بـ D-01.
+
+**القرار المستهدف:**
+
+استبدال retired SPSC shared_ptr ring الحالية بمخزن مالكين ثابت السعة preallocated Owner Pool، لأن مسار fallback الحالي قد ينفذ p.reset() داخل خيط المزج وقد لا يوازن outstanding.
+
+- يضم المخزن kOwners سجلاً ثابتاً لكل SoundBuffer owner. يحتوي كل سجل shared_ptr<const SoundBuffer> وatomic state بحجم 32-bit وgeneration.
+- الحالات المسموحة: Free → Live → Retired → Free. زيادة generation تحصل عند تخصيص سجل جديد، ولا يعاد تدوير generation بعد الحد الأقصى.
+- submit على خيط التحكم يخصص Owner slot بعد فحص queue capacity وقبل نشر Command. فشل التخصيص يعيد رفضاً واضحاً ويزيد droppedCommands؛ لا ينشر command بلا owner.
+- Command وVoice وVoiceUpdate لا تحتفظ بـ shared_ptr في البنية التي يعالجها خيط المزج؛ تحمل owner token/slot-generation فقط. تبقى shared_ptr محفوظة في Owner Pool.
+- خيط المزج يقرأ buffer من owner slot وهو Live، وعند انتهاء الاستخدام ينفذ انتقالاً ذرياً Live → Retired فقط. لا ينسخ shared_ptr ولا ينقص refcount ولا ينفذ destructor/free.
+- collectGarbage يعمل على خيط التحكم؛ يكتشف السجلات Retired، وينقل shared_ptr منها إلى batch محلي، ويجعل slot Free بعد نقل المرجع، ثم ينفذ destruction خارج القفل وعلى خيط التجميع.
+- collectMutex يضمن وجود collector واحد. commandMutex ينسق تخصيص slots وتحريك shared_ptr في collector. خيط المزج لا يأخذ أياً من هذين القفلين.
+- ترتيب الأقفال ثابت: collector يأخذ collectMutex ثم commandMutex؛ submit لا يستدعي collect أثناء امتلاكه commandMutex، وrender لا يأخذ أي قفل. لا نسمح بإضافة مسار عكسي.
+- يبقى حد المالكين kOwners سقفاً واضحاً؛ إذا امتلأ pool يرفض submit على خيط التحكم. لا يوجد fallback يحرر آخر مرجع على خيط المزج، ولا يُخفض outstanding إلا عند إعادة owner record من Retired إلى Free.
+- pendingReclaims يصبح عداداً مستقلاً لعدد السجلات Retired، لا فرق مؤشري read/write.
+
+**السبب:** هذا التصميم يحذف الحاجة إلى الاعتماد على أن ring لن يمتلئ في كل الظروف، ويجعل lifetime/reclamation انتقال حالة لكل owner. كما يقلل وجود shared_ptr داخل command/voice structures ويمنع destructor من الحدوث عند reset في render thread.
+
+**قيود يجب إثباتها في المراجعة الساكنة:** owner token لا يُستخدم بعد Retired؛ كل command accepted يملك token واحداً؛ كل token ينتقل إلى Retired مرة واحدة؛ collector لا يقرأ/ينقل buffer قبل release transition؛ shutdown يوقف backend أولاً ثم ي retirement لكل command/voice قبل collect؛ وassets map تبقى ملكية مستقلة لا تخلط مع owner count.
+
+**اختبارات مطلوبة لاحقاً:** pool full؛ rejected command؛ retire/collect متزامن؛ collector واحد ومتعدد callers؛ ضغط أوامر وvoices وambient؛ shutdown مع أوامر معلقة؛ التأكد من تحرير كل owner على خيط غير render؛ وقياس outstanding/pendingReclaims بعد كل مسار.
+
+#### D-04 — عقد atomics وreal-time telemetry دون atomic64 blocking
+
+**الملاحظات:** CR-INTERNAL-0001 وCR-INTERNAL-0005 وCR-INTERNAL-0006، مع CR-INTERNAL-0008 للتغطية.
+
+**القرار المستهدف:**
+
+1. إزالة atomic<uint64_t> من العمليات التي ينفذها render thread، بدلاً من افتراض أنها lock-free على كل ABI. D-02 يجعل handle state ذرياً 32-bit، وD-03 يجعل owner state 32-bit.
+2. استخدام atomic 32-bit لحالة slot/generation، droppedCommands، وعدادات/حقول telemetry التي يمكن تمثيلها أو تشبيعها عند حد معلوم.
+3. عداد renderedFrames يبقى 64-bit في API، لكن تخزينه الداخلي يكون 32-bit halves مع sequence counter 32-bit: كاتب واحد هو render thread، وreader على control thread يعيد القراءة إذا تغير sequence أو كان odd. reset يحدث فقط بعد إيقاف المستهلك وبحسب lifecycle serialization.
+4. BackendError يخزن stage وnativeCode وoccurrences في حقول 32-bit محمية بمنهج sequence snapshot: كاتب واحد بحسب عقد backend الحالي؛ القارئ يعيد المحاولة حتى يقرأ snapshot متسقاً. occurrences الداخلي saturating 32-bit ويعرض كـ uint64 في الواجهة.
+5. droppedCommands عداد telemetry لا يسمح بالالتفاف الصامت؛ يستخدم عداداً 32-bit saturating ثم يوسع إلى uint64 في EngineStats.
+6. تضاف static assertions/feature checks لأنواع atomics المستخدمة فعلياً في render path: uint32_t وsize_t وfloat. إذا لم تكن lock-free على target يطلب منه build/configuration رفض تشغيل real-time backend أو اعتماد implementation بديل موثق، لا استخدام mutex مخفي في الخيط الصوتي.
+7. يبقى EngineStats snapshot تقريبياً عبر عدة حقول مستقلة، ولا يدعى أنه transactionally consistent. BackendError وحده يحصل على snapshot متسق لأن stage/code/count مكونات واقعة واحدة.
+8. يبقى UpdateBank::dirty index من uint16_t مع static_assert يثبت أن kOwners لا يتجاوز مجال الفهرس؛ إذا تغير حجم pool مستقبلاً يُعدل النوع أو الثابت معاً.
+9. لا تقلل سعات commands/updates/owners الحالية لمجرد وجود تكلفة ذاكرة نظرية؛ تقاس sizeof(Impl) على ABI المستهدفة بعد التنفيذ، ثم يتخذ قرار مستقل.
+
+**السبب:** lock-free خاصية implementation/ABI وليست نتيجة تلقائية لاستخدام std::atomic. لا نريد أن يكتسب audio thread قفلاً داخلياً بسبب 64-bit atomic على 32-bit targets.
+
+**اختبارات مطلوبة لاحقاً:** build-time lock-free checks على كل toolchain؛ عداد frames عند عبور 32-bit boundary؛ reader متزامن مع writer؛ BackendError snapshots أثناء تحديث الخطأ؛ saturating dropped count؛ dirty-index boundaries؛ وقياس sizeof(Impl) لكل ABI.
+
+#### D-05 — ListenerState مصدر حقيقة واحد
+
+**الملاحظة:** CR-AUDIOH-0005.
+
+**القرار المستهدف:** ListenerState العامة تخزن position وyawRadians وpitchRadians فقط. لا يطلب من العميل تحديث sin/cos بالتوازي، ولا نقبل حقولاً مشتقة قابلة للتعارض. داخل Impl يحتفظ المحرك بـ ListenerTransform مشتق، ويحسب cos/sin مرة واحدة عند قبول listener update قبل استخدامه في مزج الأصوات. computeSpatialGains يحول ListenerState العامة إلى transform محلي مرة واحدة لكل استدعاء.
+
+**اختبارات مطلوبة لاحقاً:** تغيير yaw وحده؛ تغيير pitch وحده؛ زوايا الحدود؛ non-finite input؛ ومقارنة computeSpatialGains مع المسار الداخلي للمحرك عند الوضعية نفسها.
+
+#### D-06 — AudioConfig وEnums والحدود الرقمية
+
+**الملاحظات:** CR-AUDIOH-0003 وCR-AUDIOH-0004 وCR-AUDIOH-0012 وCR-AUDIOH-0013 وCR-AUDIOH-0019.
+
+**القرار المستهدف:**
+
+- default useOsBackend يكون صحيحاً فقط في Windows production target الذي يبني WASAPI، وخاطئاً في non-Windows أو AUDIO_EXTERNAL_BACKEND/headless target. يعتمد هذا على PUBLIC compile definitions التي تصل إلى المستهلك عبر CMake target. يوثق اختيار backend صراحة.
+- إضافة constants مسماة للحدود الحالية: output sample rate 8000..192000، source sample rate max 384000، maxVoices 1..256، pitch 0.01..16، volume 0..4، والقنوات المدعومة 1 أو 2. يبقى kMaxVoices alias أو default واضحاً، ويضاف absolute maximum منفصل.
+- validate ResampleQuality وSpatialMode عند initialize/setter؛ configuration غير صالح يرفض ولا يتحول بصمت إلى enum آخر. setters ذات النتيجة تعيد false عند enum invalid.
+- توثيق أن volume يقبل finite ويقص إلى [0,4]؛ pitch يرفض non-finite وخارج [0.01,16]؛ position/listener يجب أن تكون finite؛ master volume يحول non-finite إلى الصفر حسب السياسة الحالية أو يرفض عبر API جديد واضح.
+- تحديث تعليق Environment Low Pass: bypass عندما cutoff <= 0 أو cutoff >= 0.45 × outputSampleRate الفعلي؛ لا يستخدم حد ثابت 20,000 Hz.
+- توثيق ما يرفض وما يقص وما يعامل كـ bypass كي لا تتغير دلالة API باختلاف قراءة التنفيذ.
+
+**اختبارات مطلوبة لاحقاً:** config defaults في Windows production وWindows headless وnon-Windows؛ enum casts خارج النطاق؛ حدود كل رقم على الحد وما قبله وبعده؛ cutoff عبر معدلات خرج مختلفة؛ وcompile-time checks للثوابت.
+
+#### D-07 — نتيجة قبول الأوامر غير المتزامنة وسياسة Ambient موحدة
+
+**الملاحظات:** CR-AUDIOH-0007 وCR-AUDIOH-0018.
+
+**القرار المستهدف:**
+
+- تبقى الدوال void الحالية كـ compatibility wrappers، وتضاف واجهات try... ترجع bool للعمليات التي يمكن أن يرفضها command queue: resample quality، spatial mode، air absorption، listener، ambient set/clear، وstopAll عند الحاجة.
+- true يعني أن الأمر قُبل للنشر أو حُفظ في emergency path، ولا يعني أن خيط المزج طبقه بالفعل؛ التطبيق الفعلي يحدث عند render/drain اللاحق. يوثق هذا الفرق بجانب كل API.
+- تبقى setMasterVolume وsetEnvironmentLowPass عمليات atomic direct ولا توصف بأنها queued.
+- توحّد ambient overloads: بيانات صالحة تقبل؛ null/invalid input لا يمسح الصوت الحالي ضمنياً، بل يرفض ويحافظ على الحالة؛ clearAmbient2D/3D هو الطريق الصريح للمسح.
+- stopAll وClear يحتفظان بمسار الطوارئ الحالي عند امتلاء command bank، ويعد ذلك accepted فقط إذا تم حفظ الأمر فعلاً في حالة الطوارئ.
+- tryStopVoice يبقى فحصاً لحيوية المقبض ونشر حالة stop ذرية؛ لا نخلط مع accepted command semantics.
+
+**اختبارات مطلوبة لاحقاً:** command queue saturation لكل أمر؛ التحقق من bool result؛ emergency Stop/Clear؛ عدم اختفاء ambient عند input invalid؛ وتوثيق متى يصبح الأمر مرئياً في render.
+
+#### D-08 — دلالة EngineStats
+
+**الملاحظة:** CR-AUDIOH-0008.
+
+**القرار المستهدف:** الحفاظ على معنى activeVoices الحالي كعدد الأصوات العادية/المسارات غير ambient حفاظاً على التوافق، وإضافة activeAmbientVoices وactiveTotalVoices. يوثق أن activeVoices لا يشمل ambient slots، وأن هذه telemetry تُحدث بعد render block وليست snapshot لحظية ذرية.
+
+**اختبارات مطلوبة لاحقاً:** regular only؛ ambient only؛ regular + ambient؛ أصوات fade-out/tails؛ وتطابق total مع المكونات وفق التعريف.
+
+#### D-09 — تنظيم سطح API والـ PIMPL والـ macros وlegacy docs
+
+**الملاحظات:** CR-AUDIOH-0006 وCR-AUDIOH-0010 وCR-AUDIOH-0011 وCR-AUDIOH-0015 وCR-AUDIOH-0016 وCR-AUDIOH-0019 وCR-AUDIOH-0020، مع الحاجة إلى الحفاظ على التوافق.
+
+**القرار المستهدف:**
+
+1. نقل Engine::Impl إلى private declaration. يمنح BackendFactory وEngineTestAccess فقط صلاحية الوصول؛ يعاد تنظيم createOsBackend free function إلى factory داخلي صديق، وتنقل الاختبارات التي تنشئ Impl مباشرة إلى test access محدود في audio_tests.cpp.
+2. تبقى Engine غير قابلة للنسخ أو النقل صراحةً؛ لا نضيف move operations دون طلب معماري يبررها واختبارات lifecycle.
+3. إضافة [[nodiscard]] إلى initialize وplay2D/play3D وupdateVoice وregisterLegacySound وtry... results التي يجب عادةً عدم تجاهلها.
+4. توفير constants داخل namespace للأحجام والحدود بدلاً من الاعتماد على macros العامة. تبقى MAX_CHANNEL/MAX_RADIUS/MIN_RADIUS macros legacy محمية بـ ifndef وبقيم integer literal صالحة لـ preprocessor. لا نكسر أسماء التوافق القديمة في نفس الإصلاح إلا إذا ثبت عدم وجود مستهلك لها.
+5. توثيق legacy PCM format: signed 16-bit mono، 22050 Hz، lengthBytes موجب ومضاعف لـ 2، ومخرجات Audio_RenderFrames هي stereo interleaved int16. يوضح أن short يجب أن يكون 16-bit على المنصة المعنية.
+6. إبقاء pragma once ضمن toolchains المعتمدة MSVC/GCC/Clang؛ لا نغيره لمجرد أنه غير معياري طالما لا يوجد target compiler غير داعم. إذا أضيف include guard فيمكن عمل ذلك كتحسين portability دون تغيير السلوك.
+7. قرار move: explicit delete وتوثيق non-movable في هذه النسخة بدلاً من إضافة move غير ضروري.
+8. لا نغير ABI/API names دون حصر callsites داخل المستودع وتوثيق أثر المصدر/الربط. عند الحاجة إلى استبدال API عامة، نفضل إضافة بديل وإبقاء wrapper توافقياً ما دام ذلك لا يترك عقدين متناقضين.
+
+**اختبارات مطلوبة لاحقاً:** public consumer compile test؛ تضمين headers مع تعريفات MAX_* مسبقاً؛ nodiscard warnings؛ legacy format invalid lengths؛ وعدم قدرة consumer على تسمية Engine::Impl أو تعديل SoundBuffer storage.
+
+#### D-10 — Semaphore POSIX storage وعقد initialValue
+
+**الملاحظات:** CR-ORIG-0001 وCR-ORIG-0002.
+
+**القرار المستهدف:**
+
+- الاحتفاظ بهدف native Linux semaphore، لأن sem_post غير الحاجب مهم لمسار job notification الذي قد يُستدعى من audio thread؛ لا نلغي optimization تلقائياً لصالح mutex/condition variable.
+- عدم استخدام مساحة member معلنة كـ ma_pthread_mutex_t بوصفها sem_t عبر cast. يصبح التخزين typed فعلياً: union داخلي يحتوي ma_pthread_mutex_t mutex وsem_t native، ويستخدم كل backend عنوان العضو الصحيح. يبقى fallback portable على pthread mutex/condition variable عند MA_NO_NATIVE_SEMAPHORE.
+- فحوص compile-time تقارن الحجم والمحاذاة للـ union مع التخزين الحالي حتى لا يتغير layout بصمت. إذا تعذر الحفاظ على الحجم/المحاذاة على ABI معين، يختار build ذلك ABI للـ fallback أو يعلن التغيير صراحة؛ لا يتجاوز الفحص بالـ cast.
+- ma_semaphore_init يرفض initialValue السالب قبل dispatch وقبل تحويله إلى unsigned. القيم الموجبة التي تتجاوز حد OS semaphore يرفضها backend بنتيجة واضحة ولا يعلن success.
+- توثيق أن كل استعمال/wait/release/uninit مشروط بنجاح init. نتائج init يجب أن تصل إلى مالك lifecycle؛ CR-ORIG-0003 يجعل RP-02 مسؤولاً عن فحص نتيجة init داخل Job Queue وعن rollback وعدم uninit لـ semaphore غير مهيأ.
+- نتائج release/wait تبقى جزءاً من عقد queue في RP-02؛ لا تعتبر نجاح نشر job مؤكداً إذا فشل wakeup primitive.
+
+**اختبارات مطلوبة لاحقاً:** POSIX native path؛ POSIX fallback path عبر MA_NO_NATIVE_SEMAPHORE؛ initialValue سالب وصفر وقيمة موجبة وحد OS؛ failure injection لsem_init؛ layout assertions؛ وعدم استدعاء uninit بعد init failure. على Windows تُراجع CreateSemaphore behavior بما يطابق التحقق المشترك.
+
+### 43.4 تغطية findings في RP-01
+
+| المعرّف | قرار التصميم الأساسي | حالة التصميم |
+|---|---|---|
+| CR-AUDIOH-0001 | D-01 immutable SoundBuffer | محدد |
+| CR-AUDIOH-0002 | D-02 engine-bound handle | محدد |
+| CR-AUDIOH-0003 | D-06 low-pass threshold contract | محدد |
+| CR-AUDIOH-0004 | D-06 target-aware backend default | محدد |
+| CR-AUDIOH-0005 | D-05 ListenerState single source | محدد |
+| CR-AUDIOH-0006 | D-09 guarded legacy macros | محدد |
+| CR-AUDIOH-0007 | D-07 observable async command acceptance | محدد |
+| CR-AUDIOH-0008 | D-08 explicit active voice counters | محدد |
+| CR-AUDIOH-0009 | D-01 unified PCM size validity | محدد |
+| CR-AUDIOH-0010 | D-09 private Impl and friend access | محدد |
+| CR-AUDIOH-0011 | D-09 explicitly non-movable Engine | محدد |
+| CR-AUDIOH-0012 | D-06 enum validation | محدد |
+| CR-AUDIOH-0013 | D-06 named limits and validation docs | محدد |
+| CR-AUDIOH-0014 | D-01 invalid frameCount returns zero | محدد |
+| CR-AUDIOH-0015 | D-09 nodiscard result APIs | محدد |
+| CR-AUDIOH-0016 | D-09 legacy PCM contract | محدد |
+| CR-AUDIOH-0017 | D-01 immutable asset identity and cache invalidation | محدد |
+| CR-AUDIOH-0018 | D-07 uniform ambient rejection/clear policy | محدد |
+| CR-AUDIOH-0019 | D-06 default versus absolute voice limits | محدد |
+| CR-AUDIOH-0020 | D-09 retain pragma once for current toolchains | موثق؛ لا تغيير مطلوب حالياً |
+| CR-INTERNAL-0001 | D-04 lock-free render atomics | محدد |
+| CR-INTERNAL-0002 | D-03 replace SPSC shared_ptr retire ring | محدد |
+| CR-INTERNAL-0003 | D-03 Owner Pool no render-thread destruction | محدد |
+| CR-INTERNAL-0004 | D-02 per-slot generation; no wrap reuse | محدد |
+| CR-INTERNAL-0005 | D-04 dirty index static assertion | محدد |
+| CR-INTERNAL-0006 | D-04 coherent BackendError snapshot | محدد |
+| CR-INTERNAL-0007 | D-04 measure Impl footprint before tuning | قرار قياس؛ لا تقليل سعة مسبق |
+| CR-INTERNAL-0008 | D-04/D-12 invariant and platform tests | محدد |
+| CR-ORIG-0001 | D-10 typed sem_t union storage | محدد |
+| CR-ORIG-0002 | D-10 non-negative semaphore initial value | محدد |
+
+### 43.5 الملفات المتوقع أن تتأثر عند التنفيذ
+
+| الملف | سبب التغيير المتوقع |
+|---|---|
+| MyProject/audio.h | SoundBuffer/VoiceHandle/ListenerState/AudioConfig/EngineStats وAPI status/docs/macros وPIMPL visibility. |
+| MyProject/audio_internal.h | Owner Pool، owner tokens، handle slot/generation، listener transform، atomic counters، test/backend friends. |
+| MyProject/audio_engine.cpp | owner allocation/retire/collect، command ownership، handle state، listener updates، try APIs، stats وerror snapshot. |
+| MyProject/audio_dsp.cpp | الوصول read-only إلى SoundBuffer والـ unified validity/frameCount checks. |
+| MyProject/audio_legacy.cpp | cache invalidation، SoundBuffer accessor changes، legacy contract and initialization behavior. |
+| MyProject/audio_wasapi.cpp | استخدام BackendFactory الداخلي إذا أخفي Impl، والتحقق من عدم إدخال lock في mix/worker. |
+| MyProject/audio_tests.cpp | نقل test access، وتعزيز اختبارات ownership/handles/listener/commands/stats. |
+| MyProject/miniaudio.h | typed native semaphore storage، initialValue validation، وفحوص layout. |
+| MyProject/CMakeLists.txt | compile-only/test targets عند الحاجة لاختبار native/fallback semaphore أو public header contracts. |
+| MyProject/README_AR.md | توثيق API defaults والملكية والقيود بعد استقرار التنفيذ؛ يظل تحديث الوثائق ضمن الإغلاق النهائي لـ RP-08. |
+
+**ملفات لا تعدّل في RP-01:** MyProject/miniaudio.h.orig مرجع قراءة فقط؛ لا تُستبدل به miniaudio.h ولا تُطبق إصلاحات عليه. لا تعدّل سجلات التشغيل أو reference_artifacts التاريخية.
+
+### 43.6 ترتيب التنفيذ داخل RP-01
+
+يكون التنفيذ بهذا التسلسل، مع بقاء الاختبارات غير مشغلة حتى إغلاق جميع الحزم كما يطلب القسم 42:
+
+1. D-10 semaphore storage/input contract، مع توثيق أن CR-ORIG-0003 سيُنفذ في RP-02.
+2. D-01 SoundBuffer immutability، validity، owner identity/cache contract.
+3. D-02 handle engine identity وslot/generation.
+4. D-03 Owner Pool ونقل تحرير shared_ptr إلى collectGarbage.
+5. D-04 counters/atomics وBackendError snapshot وcompile-time lock-free requirements.
+6. D-05 ListenerState.
+7. D-06 Config defaults/enums/numeric limits.
+8. D-07 try APIs وambient semantics.
+9. D-08 EngineStats semantics.
+10. D-09 PIMPL/macro/nodiscard/legacy documentation.
+11. تحديث tests وCMake compile coverage داخل نفس مرحلة الإصلاح، دون تشغيل.
+
+يمكن تنفيذ بعض التغييرات المرتبطة في commit واحد إذا كانت تتطلب تعديل structs وcallers معاً؛ لا نفصل تغييراً يجعل المشروع في حالة غير متسقة بين headers والimplementation. بعد اكتمال التعديلات، تراجع جميع الملفات المتأثرة معاً.
+
+### 43.7 بوابة إغلاق تصميم RP-01
+
+لا تبدأ تعديلات المصدر قبل التحقق من البنود التالية في جولة تنفيذ مستقلة:
+
+- حُسم تمثيل OwnerToken وHandleToken وعلاقة Engine cookie بالـ slot/generation.
+- حُدد انتقال Owner Pool بدقة، ومن يملك shared_ptr في كل حالة، ومن يحرره وعلى أي thread.
+- جرى إثبات عدم وجود shared_ptr destruction أو تخصيص أو mutex acquisition في render path بعد إعادة التصميم.
+- اتضحت جميع حالات rejected command وowner pool full وcommand queue full وكيفية توازن العدادات.
+- ثبت أن per-slot generation لا يلتف، وأن Engine identity لا يعاد استخدامه ضمن عمر العملية.
+- حُددت memory ordering المطلوبة لكل atomic transition، لا مجرد استخدام acquire/release بصورة عامة.
+- حُددت شروط الكاتب الواحد لعداد frames وBackendError sequence snapshot، وأي تغيير يجعل الكاتب متعدد يجب أن يعاد تصميمه.
+- حُسم ما إذا كان تغيير SoundBuffer وVoiceHandle وListenerState متوافقاً مع جميع call sites المعروفة؛ أي تغيير مصدر/ABI يذكر صراحة.
+- حُسم typed semaphore union مع layout assertions لكل compiler/ABI فعلي، وخطة fallback عند عدم تحققها.
+- أصبح لكل من الـ30 finding قرار إصلاح أو توثيق/إبقاء مبرر، ولا توجد نتيجة مصنفة على أنها bug مؤكدة لمجرد كونها risk مشروطاً.
+
+بعد اجتياز هذه البوابة يمكن بدء تعديل المصدر ضمن RP-01. لا يعني ذلك تشغيل الاختبارات؛ تبقى بوابة الاختبارات مؤجلة حتى إغلاق RP-01..RP-08 والمراجعة الساكنة التكاملية.
+
+**الحالة عند نهاية جلسة التصميم:** RP-01 لديه تصميم مستهدف موثق وتغطية كاملة للمعرفات الثلاثين. لم يُعدّل أي source/header/CMake/test file، ولم يُشغّل CMake configure أو build أو CTest أو أي executable. بقيت تفاصيل memory ordering، layout assertions، owner-pool integration، ومراجعة جميع call sites لتُتحقق أثناء التنفيذ الساكن وقبل الإغلاق.
 
