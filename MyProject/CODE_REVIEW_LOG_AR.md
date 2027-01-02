@@ -4196,3 +4196,69 @@ python MyProject/tools/apply_rp01_posix_semaphore_fix.py
 - لذلك **D-10 لا يُعد مطبقاً بعد**؛ الذي اكتمل هو توفير أداة محلية محروسة لتطبيقه والتحقق منه، بانتظار تشغيلها على نسخة العمل المحلية ومراجعة diff الناتج.
 
 الحالة: **مسار تطبيق D-10 أصبح جاهزاً، لكن RP-01 ما زالت مفتوحة إلى أن يتغير ملف miniaudio فعلياً وتُستكمل المراجعة الساكنة التكاملية.**
+
+
+## 57. RP-01 — التحقق المسبق لـplay/ambient View قبل نسخ PCM
+
+**تاريخ التنفيذ:** 2027-01-02  
+**الفرع:** `comprehensive-code-review`
+
+### 57.1 توحيد قواعد قبول play
+
+**Commit:** `b7295bde7288d1bcb2bb6a23e66fb597fc8372e0`
+
+أضيف `validPlayParameters()` لتكون قاعدة القبول المشتركة بين overloads المعتمدة على `SoundBufferView` و`SoundBufferPtr`:
+- volume وpitch يجب أن يكونا finite.
+- pitch ضمن `[kMinVoicePitch, kMaxVoicePitch]`.
+- volume <= 0 يرفض للصوت غير المتكرر، بينما يسمح للصوت loop الصامت وفق العقد القديم.
+- `Engine::Impl::play()` نفسه يستخدم helper ذاته حتى لا تتباين شروط القبول بين overloads.
+
+أصبحت `play2D/3D(SoundBufferView)` تتحقق قبل `resolve()` من:
+- أن المحرك مهيأ.
+- صلاحية `SoundBufferView`.
+- finite/range لقيم volume وpitch.
+- finite للموضع في 3D.
+
+وبذلك لا تنشئ نسخة PCM لطلب تشغيل سيُرفض لاحقاً بسبب معلمات غير صالحة أو محرك غير مهيأ. وتظل `submit()` هي الحارس النهائي ضد تغير lifecycle/queue state بعد الفحص الأولي.
+
+أضيف `testPlayViewRejectsInvalidRequestBeforeAcceptance()` ليغطي view غير صالح، NaN وInfinity، volume الصفر للصوت غير loop، pitch غير صالح، الموضع غير finite، رفض التشغيل قبل initialize، مع التحقق من استمرار قبول loop ذي volume صفر وإمكانية إيقافه.
+
+### 57.2 رفض Ambient View قبل النسخ عندما يكون المحرك غير مهيأ
+
+**Commit:** `d228e9e03c4784b1ddd78e685394a33fc90ed1f7`
+
+أضيف فحص `initialized.load(std::memory_order_acquire)` في بداية:
+- `trySetAmbient2D(const SoundBufferView&, float)`
+- `trySetAmbient3D(const SoundBufferView&, const Vec3&, float)`
+
+ثم تلي ذلك فحوص view/position/volume، ثم `resolve()`. لا ينسخ PCM قبل التأكد من أن الطلب يمكن تقديمه إلى محرك مهيأ؛ ويبقى `submit()` مسؤولاً عن التحقق النهائي إذا تغيرت الحالة بعد الفحص.
+
+أضيفت إلى `testInvalidAmbientDoesNotClearExistingVoice()` حالات استدعاء واجهتي Ambient View على محرك غير مهيأ، والتحقق من رفضها وعدم تغيير إحصاءات Ambient.
+
+### 57.3 فحص مسارات retirement وatomic/error callsites
+
+تم تتبع كل مواضع `retire()` و`collect()` و`submit()` في `audio_engine.cpp` و`audio_internal.h`:
+- retirement يأتي من معالجة الأوامر والمزج/إعادة تعيين Voice، أو من `shutdown()` بعد إيقاف الـbackend.
+- لم يظهر استدعاء لـ `retire()` من `submit()`; عند رفض الطلب يبقى `shared_ptr` المحلي بملكية خيط التحكم ويُدمر هناك.
+- `collect()` هو المستهلك الوحيد لحلقة التقاعد؛ يأخذ `collectMutex` ثم `commandMutex`، ويحرك المالكين إلى batch ثم يدمرهم بعد تحرير `commandMutex`.
+- انتقال producer من render thread إلى shutdown thread مشروط بإيقاف/انضمام backend أولاً، وبالتزامن الخارجي لعمليات lifecycle مع الاستدعاءات الأخرى.
+- الحقول الذرية داخل `Engine::Impl` كلها `atomic<uint32_t>`; الذرة 64-bit الوحيدة داخل `audio_engine.cpp` هي عداد إنشاء EngineCookie، المستخدم في constructor/control path فقط.
+- `BackendErrorState` يستخدم `atomic_flag`، ولم يظهر callsite مباشر من `mix()` أو `mixVoice()`; استدعاءات التسجيل في WASAPI تقع في مسارات الحالة/الخطأ خارج جسم المزج.
+
+هذا فحص ساكن للمواقع والعلاقات، وليس إثباتاً تنفيذياً لـSPSC أو memory ordering. كما يجب أن يبقى عقد single-render-consumer وتسلسل lifecycle سارياً.
+
+### 57.4 الملفات وبصماتها
+
+| الملف | Blob SHA |
+|---|---|
+| `audio_engine.cpp` | `7e5a13fceaa17611548efff72cfafbd08848e3b2` |
+| `audio_tests.cpp` | `a8378c119eaba5f087b0e48ab57104a89c277c1f` |
+| `audio_internal.h` | `9e9b9b5fbefeeac2459b9bfce9ced4e6a9501c17` |
+
+### 57.5 الحالة
+
+- دفعتا التحقق المسبق لـplay/ambient مطبقتان ومضافت لهما اختبارات مصدرية.
+- لم تُشغّل الاختبارات ولم يتم Build/CTest أو sanitizer.
+- لا تزال قياسات `sizeof(Engine::Impl)` على ABIs متعددة تنتظر بوابة الاختبارات.
+- لم يتغير `miniaudio.h`؛ بقي D-10 بحاجة إلى تطبيق الأداة المحلية المحروسة على نسخة عمل محلية ومراجعة diff.
+- الحالة: **تحقق View قبل نسخ PCM وفحص callsites الأولي لـSPSC/atomics مكتملان؛ RP-01 ما زالت مفتوحة بسبب تطبيق D-10 والمراجعة الساكنة التكاملية النهائية.**
