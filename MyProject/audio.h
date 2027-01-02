@@ -177,7 +177,7 @@ public:
     // true means this generation matched and the requested stop state was recorded (or already stronger).
     [[nodiscard]] bool tryStopVoice(VoiceHandle, bool immediate = false) noexcept;
     // Returns false if the handle is no longer live or the values are invalid.
-    bool updateVoice(VoiceHandle, const Vec3&, float volume, float pitch = 1);
+    [[nodiscard]] bool updateVoice(VoiceHandle, const Vec3&, float volume, float pitch = 1);
     // Optional cache for legacy PCM. Unregister before reusing the source address.
     bool registerLegacySound(const SoundBufferView&);
     void unregisterLegacySound(const SoundBufferView&);
@@ -187,7 +187,8 @@ public:
     // (plus size/rate/channels). Avoid reusing a temporary buffer address for
     // distinct sounds; prefer SoundBufferPtr when buffers are dynamically replaced.
     // trySet* returns true when the asynchronous command is accepted, not when it is rendered.
-    // Invalid/null inputs return false and leave the current ambient voice unchanged.
+    // Invalid/null inputs to trySet* return false and leave the current ambient voice unchanged.
+    // The legacy void SoundBufferPtr setters retain their historical null-as-clear behavior.
     void setAmbient2D(const SoundBufferView&, float targetVolume = 1);
     void setAmbient2D(const SoundBufferPtr&, float targetVolume = 1);
     [[nodiscard]] bool trySetAmbient2D(const SoundBufferView&, float targetVolume = 1);

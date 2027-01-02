@@ -690,10 +690,19 @@ void testInvalidAmbientDoesNotClearExistingVoice() {
     engine.renderFramesFloat(output.data(), output.size() / 2);
     CHECK(engine.getStats().activeAmbient2D == 1);
 
+    CHECK(engine.trySetAmbient3D(buffer, {10.0f, 0.0f, 0.0f}, 0.5f));
+    engine.renderFramesFloat(output.data(), output.size() / 2);
+    CHECK(engine.getStats().activeAmbient3D == 1);
+    CHECK(!engine.trySetAmbient3D(SoundBufferPtr{}, {10.0f, 0.0f, 0.0f}, 1.0f));
+    engine.renderFramesFloat(output.data(), output.size() / 2);
+    CHECK(engine.getStats().activeAmbient3D == 1);
+
     engine.setAmbient2D(SoundBufferPtr{}, 1.0f);
+    engine.setAmbient3D(SoundBufferPtr{}, {10.0f, 0.0f, 0.0f}, 1.0f);
     std::vector<float> fadeOut(75000u * 2u);
     engine.renderFramesFloat(fadeOut.data(), fadeOut.size() / 2);
     CHECK(engine.getStats().activeAmbient2D == 0);
+    CHECK(engine.getStats().activeAmbient3D == 0);
     engine.shutdown();
 }
 
