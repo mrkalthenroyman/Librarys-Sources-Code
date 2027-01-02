@@ -32,6 +32,7 @@ static_assert(MIN_RADIUS == 170, "audio.h must not override an application MIN_R
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdio>
 #include <cstdlib>
 #include <limits>
 #include <mutex>
@@ -619,32 +620,48 @@ void testAmbientStatsSeparateFromRegularVoices() {
     AudioConfig config;
     config.useOsBackend = false;
     config.outputSampleRate = 48000;
-    config.maxVoices = 4;
+    config.maxVoices = 1;
     CHECK(engine.initialize(config));
 
     const std::int16_t pcm[] = {1000, -1000, 2000, -2000, 3000, -3000, 4000, -4000};
     auto buffer = SoundBuffer::create(pcm, sizeof(pcm) / sizeof(pcm[0]), 48000, 1);
     CHECK(static_cast<bool>(buffer));
 
-    engine.setAmbient2D(buffer, 0.5f);
-    engine.setAmbient3D(buffer, {10.0f, 0.0f, 0.0f}, 0.5f);
+    /* The second regular play steals the first into a fading tail. */
+    const auto first = engine.play2D(buffer, 0.5f, 1.0f, true);
+    const auto second = engine.play2D(buffer, 0.5f, 1.0f, true);
+    CHECK(static_cast<bool>(first));
+    CHECK(static_cast<bool>(second));
+    CHECK(engine.trySetAmbient2D(buffer, 0.5f));
+    CHECK(engine.trySetAmbient3D(buffer, {10.0f, 0.0f, 0.0f}, 0.5f));
+
     std::array<float, 256> output{};
-    engine.renderFramesFloat(output.data(), output.size() / 2);
+    engine.renderFramesFloat(output.data(), 32);
 
     auto stats = engine.getStats();
-    CHECK(stats.activeVoices == 0);
+    CHECK(stats.activeVoices >= 1);
     CHECK(stats.activeAmbient2D == 1);
     CHECK(stats.activeAmbient3D == 1);
+    CHECK(stats.activeAmbientVoices == stats.activeAmbient2D + stats.activeAmbient3D);
+    CHECK(stats.activeTotalVoices == stats.activeVoices + stats.activeAmbientVoices);
+
+    /* A regular stop begins fade-out; counters remain post-block activity telemetry. */
+    engine.stopAll(false);
+    engine.renderFramesFloat(output.data(), 32);
+    stats = engine.getStats();
+    CHECK(stats.activeAmbientVoices == stats.activeAmbient2D + stats.activeAmbient3D);
+    CHECK(stats.activeTotalVoices == stats.activeVoices + stats.activeAmbientVoices);
 
     engine.stopAll(true);
-    engine.renderFramesFloat(output.data(), output.size() / 2);
+    engine.renderFramesFloat(output.data(), 32);
     stats = engine.getStats();
     CHECK(stats.activeVoices == 0);
     CHECK(stats.activeAmbient2D == 0);
     CHECK(stats.activeAmbient3D == 0);
+    CHECK(stats.activeAmbientVoices == 0);
+    CHECK(stats.activeTotalVoices == 0);
     engine.shutdown();
 }
-
 
 void testTryApiAcceptanceAndValidation() {
     Engine engine;
@@ -936,6 +953,13 @@ void testAudioConfigTargetDefaultsAndLimits() {
     engine.shutdown();
 }
 
+
+void testEngineImplFootprintMetric() {
+    const auto bytes = sizeof(EngineTestAccess::Impl);
+    std::printf("sizeof(Engine::Impl) = %zu bytes\n", bytes);
+    CHECK(bytes > 0);
+}
+
 void testEngineLifecycleAndPlayback() {
     Engine eng;
     AudioConfig cfg;
@@ -1042,6 +1066,7 @@ int main() {
     testFrameCounterConcurrentSnapshots();
     testBackendErrorConcurrentWritersAndReader();
     testAmbientStatsSeparateFromRegularVoices();
+    testEngineImplFootprintMetric();
     testTryApiAcceptanceAndValidation();
     testInvalidAmbientDoesNotClearExistingVoice();
     testEmergencyCommandAcceptance();

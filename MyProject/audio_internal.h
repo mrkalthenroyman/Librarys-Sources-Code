@@ -292,7 +292,8 @@ struct Engine::Impl {
     std::atomic<std::uint32_t> initialized{0}, running{0}, flushOneShotsPending{0};
     std::atomic<std::uint32_t> masterBits{0x3f800000u}, envCutoffBits{0};
     std::atomic<std::uint32_t> rate{kDefaultOutputSampleRate}, recoveries{0};
-    std::atomic<std::uint32_t> active{0}, activeAmbient2D{0}, activeAmbient3D{0}, stolen{0};
+    std::atomic<std::uint32_t> active{0}, activeAmbient2D{0}, activeAmbient3D{0};
+    std::atomic<std::uint32_t> activeAmbientVoices{0}, activeTotalVoices{0}, stolen{0};
     detail::FrameCounter frames{};
     std::atomic<std::uint32_t> dropped{0};
     detail::BackendErrorState backendError{};

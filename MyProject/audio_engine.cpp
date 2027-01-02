@@ -671,9 +671,12 @@ void Engine::Impl::mix(float* out, std::size_t count) noexcept {
     for (const auto& v : voices) n += v.active;
     for (const auto& v : ambient2) nAmbient2D += v.active;
     for (const auto& v : ambient3) nAmbient3D += v.active;
+    const auto nAmbient = nAmbient2D + nAmbient3D;
     active.store(static_cast<std::uint32_t>(n), std::memory_order_relaxed);
     activeAmbient2D.store(static_cast<std::uint32_t>(nAmbient2D), std::memory_order_relaxed);
     activeAmbient3D.store(static_cast<std::uint32_t>(nAmbient3D), std::memory_order_relaxed);
+    activeAmbientVoices.store(static_cast<std::uint32_t>(nAmbient), std::memory_order_relaxed);
+    activeTotalVoices.store(static_cast<std::uint32_t>(n + nAmbient), std::memory_order_relaxed);
     frames.add(static_cast<std::uint64_t>(count));
 }
 
@@ -738,6 +741,8 @@ bool Engine::initialize(const AudioConfig& config) {
     impl_->active.store(0u);
     impl_->activeAmbient2D.store(0u);
     impl_->activeAmbient3D.store(0u);
+    impl_->activeAmbientVoices.store(0u);
+    impl_->activeTotalVoices.store(0u);
     impl_->stolen.store(0u);
     impl_->frames.reset();
     impl_->dropped.store(0u); impl_->recoveries.store(0u);
@@ -775,6 +780,8 @@ void Engine::shutdown() {
     impl_->active.store(0u);
     impl_->activeAmbient2D.store(0u);
     impl_->activeAmbient3D.store(0u);
+    impl_->activeAmbientVoices.store(0u);
+    impl_->activeTotalVoices.store(0u);
     impl_->envCutoffBits.store(0u, std::memory_order_relaxed);
     impl_->envAlpha = 1.0f; impl_->envStateL = 0.0f; impl_->envStateR = 0.0f;
     impl_->flushOneShotsPending.store(0u, std::memory_order_relaxed);
@@ -938,6 +945,8 @@ EngineStats Engine::getStats() const noexcept {
     s.droppedCommands = static_cast<std::uint64_t>(impl_->dropped.load(std::memory_order_relaxed));
     s.activeAmbient2D = static_cast<std::size_t>(impl_->activeAmbient2D.load(std::memory_order_relaxed));
     s.activeAmbient3D = static_cast<std::size_t>(impl_->activeAmbient3D.load(std::memory_order_relaxed));
+    s.activeAmbientVoices = static_cast<std::size_t>(impl_->activeAmbientVoices.load(std::memory_order_relaxed));
+    s.activeTotalVoices = static_cast<std::size_t>(impl_->activeTotalVoices.load(std::memory_order_relaxed));
     return s;
 }
 BackendError Engine::getBackendError() const noexcept {
