@@ -4314,3 +4314,26 @@ python MyProject/tools/apply_rp01_posix_semaphore_fix.py
 - لا تتغير سعات OwnerPool أو command queue.
 - ما زال D-10 الخاص بـtyped POSIX semaphore يعتمد على تشغيل أداة التطبيق المحلية المحروسة على نسخة المستودع المحلية، ثم مراجعة diff وبصمة الملف.
 - الحالة: **تم توسيع تغطية RP-01 لحالات handle race وSPSC producer/consumer وStop upgrade وdropped saturation؛ RP-01 ما زالت مفتوحة حتى تطبيق D-10 وإتمام المراجعة الساكنة التكاملية.**
+
+
+## 59. RP-01 — تقوية شرط توافق نوع Legacy PCM مع int16_t
+
+**Commit:** `bf08695342471c0cccbd20bde02756d24abe1020`  
+**الملف:** `MyProject/audio.h`  
+**Blob SHA:** `396d87def23cca03b5d6342aef31edfe67a8c131`
+
+كانت الحماية السابقة تكتفي بـ:
+`sizeof(short) == sizeof(std::int16_t)`.
+
+لكن واجهات Legacy PCM تعيد تفسير `short*` إلى `std::int16_t*` في `legacyView()`، كما تعيد تفسير خرج `Audio_RenderFrames` بالطريقة نفسها. تساوي الحجم وحده لا يثبت تطابق النوع الفعلي الذي يعتمد عليه هذا التحويل.
+
+لذلك:
+- أضيف `<type_traits>` إلى `audio.h`.
+- أصبح الشرط compile-time يجمع بين تساوي الحجم و`std::is_same<short, std::int16_t>::value`.
+- وُضح بجوار عقد Legacy PCM أن المطابقة النوعية، لا الحجم وحده، مطلوبة للواجهات القديمة.
+
+هذا لا يغير واجهات الدوال أو أحجام الوسائط؛ بل يجعل افتراض الـABI الذي تحتاجه التحويلات صريحاً. إذا فشل على منصة ما، يجب تنفيذ تحويل PCM صريح عبر نسخة/‏`memcpy` بدلاً من إسكات assertion.
+
+لم يتم Build أو compile-only check لهذا الشرط؛ التغيير مصدرّي ومضاف إلى بوابة التحقق اللاحقة.
+
+الحالة: **شرط نوع Legacy PCM أصبح مثبتاً وقت الترجمة؛ RP-01 لا تزال مفتوحة بسبب D-10 والمراجعة الساكنة التكاملية النهائية.**
