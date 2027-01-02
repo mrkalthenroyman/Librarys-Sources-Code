@@ -15389,3 +15389,512 @@ merged, and the extension suites were not independently executed here.
 ======================================================================
 END OF SUPPLEMENTAL STATIC REVIEW
 ======================================================================
+
+
+======================================================================
+CORE-AUDIT-017 — MINIAUDIO FORK FIXES 1.2: COMPARATIVE REVIEW,
+DEFECT REGISTER AND NEW ACTIVE BASELINE
+======================================================================
+
+Decision / baseline:
+- The user approved treating miniaudio-fork_fixes 1.2 as the active
+  ma-fork baseline for the next review and repair stages.
+- Active path:
+  miniaudio-fork_fixes 1.2/ma-fork/
+- Published patched header:
+  miniaudio-fork_fixes 1.2/miniaudio.h
+- The previous directory miniaudoi-fork_fixes/ remains a historical
+  snapshot. Do not continue adding new work to that older folder.
+- CORE-AUDIT-016 is retained as the historical review of the previous
+  snapshot. This section supersedes it for current-baseline tracking;
+  it does not erase earlier findings or imply that old concerns were fixed.
+- The earlier complete static review of MyProject/miniaudio.h.orig
+  (CR-ORIG-0001..0112) is a separate audit scope. Its findings must be
+  cross-mapped against the 1.2 generated header before being marked fixed.
+- This adoption is a baseline decision for review and repair, not a claim
+  that every patch, extension, platform backend or test suite is production
+  ready. No source file was modified during this assessment.
+
+Identity and provenance:
+- Repository: mrkalthenroyman/Librarys-Sources-Code
+- Branch containing the 1.2 package: main
+- Folder tree:
+  miniaudio-fork_fixes 1.2/
+- ma-fork tree SHA:
+  c154902468834389b54dafd866f35d92b0a68ae7
+- Upstream version: miniaudio 0.11.26 (header date 2026-10-31).
+- Upstream header blob SHA:
+  b8f61372d97c88b54b97227a5d1d60902726b8e4
+- Upstream/SHA256SUMS:
+  6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e
+- Published 1.2 miniaudio.h blob SHA:
+  65ca49ee71399782365d3a9f2a6fe161aa872aaf
+- Consolidated fixes patch blob SHA:
+  073101cf98a2452f4923ef9af1506521fbfa7042
+- Consolidated patch size: 94,783 bytes; 111 hunks.
+- Previous consolidated patch blob SHA:
+  01cc4fd152d35453689cd7a2c8a40b80426a4105
+- Previous published header blob SHA:
+  8b6d62924593044b343b24016e3685905cc24487
+
+Version-to-version delta:
+- Numbered patches 0001 through 0007 have the same Git blob SHAs as the
+  previous ma-fork snapshot; they were not rewritten in 1.2.
+- Patch 0008 is new:
+  0008-dr_flac-cpu-capability-flags-atomic.patch
+  SHA: bc3d48279e668059fd5b2491503a2401572998d1
+- The consolidated patch grew from 79,245 to 94,783 bytes. The new source
+  delta is principally patch 0008.
+- The three ext headers are byte-for-byte unchanged relative to the old
+  ma-fork tree:
+  ext/ma_ext_nodes.h:
+    61d3a4c8dbd9f03ebb77afad7328e8a9c299afb3
+  ext/ma_ext_resampler.h:
+    cd49b9f4f89ca5ed5db9fe9cfc4afc276a10bab2
+  ext/ma_ext_softdriver.h:
+    1861080f20bee32a51f08d4f9a52b8b9f2e6770e
+- New files include patch 0008, FLAC first-use race test, structured WAV,
+  FLAC and MP3 fuzzers, decode_dump.c and cross-test.sh.
+- Makefile and README changed; decode_equivalence.c, ext_nodes_test.c and
+  ext_resampler_test.c changed.
+- tests/node_graph_cache_guards.c was removed in 1.2. Its 31 focused
+  Node Graph guard checks were not found migrated into ext_nodes_test.c;
+  the latter currently runs Reverb, Limiter and concurrent-parameter tests.
+  Treat this as a test-coverage regression until equivalent checks are
+  restored or an explicit replacement is identified.
+
+Review classifications:
+- Confirmed source-level compatibility defects:
+  MAFORK12-0001 and MAFORK12-0002.
+- Test/CI false-success and coverage risks:
+  MAFORK12-0003 through MAFORK12-0007 and MAFORK12-0016.
+- Inherited design, portability and extension risks:
+  MAFORK12-0008 through MAFORK12-0012.
+- Explicitly unresolved behavior and platform validation:
+  MAFORK12-0013 through MAFORK12-0015.
+- These identifiers are review records, not claims that a patch has already
+  been applied. All remain open until repaired or deliberately accepted.
+
+MAFORK12-0001 — Patch 0008 atomic macros are hidden behind the LZCNT guard
+----------------------------------------------------------------------------
+Location:
+- patches/0008-dr_flac-cpu-capability-flags-atomic.patch
+- Generated header around the dr_flac CPU capability initialization
+  (published header lines approximately 85,750–85,810).
+
+Finding:
+- MA_DR_FLAC_CAP_LOAD and MA_DR_FLAC_CAP_STORE are defined only inside
+  #if defined(MA_DR_FLAC_HAS_LZCNT_INTRINSIC).
+- The ARM/NEON initialization branch also uses MA_DR_FLAC_CAP_STORE.
+- MSVC ARM64 can define MA_DR_FLAC_NO_CPUID and select the NEON branch
+  without defining MA_DR_FLAC_HAS_LZCNT_INTRINSIC. In that preprocessor
+  configuration the macros are not defined when used, creating a likely
+  compile failure.
+- This is a source-level preprocessor defect inferred from the current
+  conditional structure; no MSVC ARM64 compile was run in this review.
+
+Recommendation:
+- Define the atomic access abstraction independently of LZCNT availability.
+- Exercise the exact preprocessor branches for MSVC ARM64, MSVC x64/x86,
+  GCC/Clang x86 and GCC/Clang ARM/ARM64.
+
+MAFORK12-0002 — Patch 0008 fallback is not atomic on non-GCC/Clang
+------------------------------------------------------------------
+Location:
+- Same patch and generated header as MAFORK12-0001.
+
+Finding:
+- The non-GCC/Clang fallback expands CAP_LOAD to (v) and CAP_STORE to
+  ((v) = (x)).
+- Those are ordinary accesses. They do not establish atomicity under the
+  C memory model and therefore leave the original CPU-capability data race
+  present for compiler families taking that branch, including MSVC.
+- Patch 0008 consequently fixes the race only on the GCC/Clang macro path,
+  not uniformly across the compiler families supported by the project.
+
+Recommendation:
+- Reuse miniaudio's existing ma_atomic_load_explicit_32() and
+  ma_atomic_store_explicit_32() abstraction (or an equivalently portable
+  atomic abstraction) for all capability flags and the initialization flag.
+- Verify every access is atomic, not only the initializer writes.
+- Keep relaxed ordering where justified: these flags are independent
+  capability values and do not publish unrelated object state.
+
+MAFORK12-0003 — flac-race target can report success without a valid test
+-------------------------------------------------------------------------
+Location:
+- ma-fork/Makefile target flac-race
+- ma-fork/tests/flac_first_use_race.c
+
+Finding:
+- The target depends on a caller-provided FLAC variable but does not reject
+  an unset or invalid path before running the binary.
+- The executable returns 2 when no file is supplied or the file cannot be
+  opened. The shell loop captures a grep pipeline and does not preserve the
+  test process exit status.
+- The final command prints the ThreadSanitizer report count; zero reports
+  can therefore be printed even when the test never loaded a FLAC file.
+- The loop does not fail the Make target when reports are found, nor when a
+  child crashes or fails to execute.
+
+Recommendation:
+- Require FLAC to be set and verify the file exists and is a valid FLAC
+  before starting the repeated runs.
+- Capture each run's exit status and TSan output separately; fail on a
+  non-zero test exit, sanitizer report, crash, timeout or incomplete run.
+- Print a truthful summary containing attempted, completed, failed and
+  sanitizer-report counts.
+
+MAFORK12-0004 — flac-race is not part of the normal TSan gate
+----------------------------------------------------------------
+Location:
+- ma-fork/Makefile targets tsan and check-tsan.
+
+Finding:
+- A dedicated flac-race target exists but is not included in check-tsan.
+- The tsan target description still says that three dr_flac CPU-detection
+  races are expected, even though patch 0008 claims to remove those races.
+  This stale statement is misleading and conflicts with the new patch.
+- The test program itself also does not check pthread_create() and
+  pthread_join() results or fully validate file-size/read setup before
+  launching the workers.
+
+Recommendation:
+- Include a repaired flac-race gate in check-tsan.
+- Update the stale Makefile description after the atomic implementation is
+  fixed.
+- Harden setup, thread creation/join, allocation and file I/O failure paths.
+
+MAFORK12-0005 — cross-test.sh masks build and runtime failures
+--------------------------------------------------------------
+Location:
+- ma-fork/tools/cross-test.sh
+
+Finding:
+- The script prints BUILD FAILED and continues, but does not aggregate a
+  failure status to return at the end.
+- Runtime return codes are stored in rc and printed, but are not used to
+  make the script fail.
+- Missing compilers are reported as skipped, but the final result does not
+  distinguish unavailable prerequisites from successful architecture runs.
+- A CI job can therefore receive a successful script exit despite one or
+  more failed builds or tests.
+
+Recommendation:
+- Track skipped, built, passed and failed architecture/test combinations.
+- Return non-zero if any required build or test fails.
+- Make optional architecture skips explicit and configurable.
+- Emit a final machine-readable or unambiguous summary.
+
+MAFORK12-0006 — fuzz-structured.sh hides diagnostics and failures
+-----------------------------------------------------------------
+Location:
+- ma-fork/tools/fuzz-structured.sh
+
+Finding:
+- stderr is redirected to /dev/null for both upstream and patched fuzz runs,
+  hiding ASan/UBSan diagnostics and crash details.
+- The timeout/program status is not preserved reliably because output is
+  piped through sed and the script does not use pipefail or explicit status
+  capture.
+- The script prints the parsed output but does not convert crashes, hangs,
+  sanitizer reports or execution failures into a reliable non-zero exit.
+- The result is useful for exploratory comparison but is not yet a reliable
+  CI gate.
+
+Recommendation:
+- Preserve stderr in per-case log files and print a short summary on error.
+- Capture timeout and fuzzer exit statuses independently of output parsing.
+- Fail on sanitizer diagnostics, non-zero exit, timeout or missing result.
+- Keep a reproducible seed and mutation count for every reported failure.
+
+MAFORK12-0007 — Dedicated Node Graph regression test disappeared
+-----------------------------------------------------------------
+Location:
+- Previous tree: tests/node_graph_cache_guards.c
+- 1.2 tree: tests/ (no node_graph_cache_guards.c)
+- Current ext_nodes_test.c
+
+Finding:
+- The old standalone test included 31 checks for checked-size helpers,
+  stack allocation boundaries, graph cache sizes, bus-channel validation,
+  heap layout and graph processing.
+- The new ext_nodes_test.c does not contain the previous test's result
+  marker and its main test functions are Reverb, Limiter and concurrent
+  parameter changes. The removed test's focused Node Graph coverage is not
+  demonstrably preserved.
+- This is a confirmed loss of the dedicated test source from the tree; it
+  is a likely coverage regression, not proof that the tested library code
+  itself regressed.
+
+Recommendation:
+- Restore node_graph_cache_guards.c or migrate its checks into a dedicated
+  test with equivalent or stronger coverage.
+- Add it to make check and the appropriate cross-architecture test set.
+
+MAFORK12-0008 — Linux native semaphore overlays pthread mutex storage
+---------------------------------------------------------------------
+Location:
+- Patch 0003 and generated header around ma_semaphore's POSIX implementation.
+
+Finding:
+- sem_t is cast into the storage occupied by the ma_semaphore lock member,
+  whose declared type is ma_pthread_mutex_t. Compile-time size and alignment
+  checks exist, but those checks alone do not establish portable object
+  lifetime/effective-type correctness or ABI compatibility across all
+  libc/architectures.
+- The feature is enabled by default for MA_LINUX unless
+  MA_NO_NATIVE_SEMAPHORE is defined; it is not merely an opt-in experiment.
+- The previous CORE-AUDIT-016 concern remains open. The fallback macro is
+  available, but the default enable policy still needs a documented support
+  matrix and runtime evidence.
+
+Recommendation:
+- Resolve the object storage/lifetime design in a portable way, preferably
+  with a representation whose declared storage and alignment are valid for
+  sem_t, without silently changing the public ABI.
+- Otherwise gate the implementation conservatively by known-validated
+  platforms/libc combinations and preserve the portable implementation.
+- Test glibc and musl, 32-bit and 64-bit Linux, and Android separately before
+  claiming Linux-family coverage. Do not infer Android support from MA_LINUX.
+
+MAFORK12-0009 — JACK error suppression has process-wide side effects
+--------------------------------------------------------------------
+Location:
+- Patch 0001, JACK context initialization.
+
+Finding:
+- The patch installs a no-op through JACK's process-wide
+  jack_set_error_function() before probing the server.
+- This can suppress diagnostics for other JACK clients/libraries in the
+  same process, not just miniaudio's context.
+- The previous audit deliberately did not accept this change by default.
+  The concern remains inherited and unresolved.
+
+Recommendation:
+- Avoid replacing the process-wide handler merely to silence probing, or
+  save and restore the previous handler where the JACK API permits it.
+- If restoration is impossible or unsafe, document the process-wide side
+  effect and make the behavior an explicit opt-in.
+
+MAFORK12-0010 — Extension nodes retain unresolved validation/concurrency risks
+------------------------------------------------------------------------------
+Location:
+- ext/ma_ext_nodes.h (unchanged from the previous snapshot).
+
+Findings carried forward from CORE-AUDIT-016:
+- ma_ext__clampf() does not sanitize NaN; non-finite setter/config values
+  can contaminate DSP state and may defeat assumptions behind the limiter
+  ceiling contract.
+- The ma_ext_atomic_float fallback uses ordinary volatile operations for
+  compiler families outside the supported atomic branches; volatile is not
+  an inter-thread atomic primitive.
+- The Binaural direction sequence-lock design assumes a single writer;
+  concurrent setters may interleave and publish an inconsistent snapshot.
+- Reverb, Limiter and Binaural allocation-size calculations need checked
+  multiplication/addition and representability checks.
+- The Binaural implementation is a parametric spherical-head model, not a
+  measured HRTF. Elevation and front/back cues are heuristics and weak;
+  spectral coloration and latency must remain documented.
+
+Recommendation:
+- Validate finite configuration and setter values.
+- Use real atomics or explicitly constrain concurrency guarantees.
+- Serialize or redesign multi-writer parameter publication.
+- Add checked allocation arithmetic and fault-injection tests.
+- Conduct listening tests and evaluate a licensed measured HRTF separately.
+
+MAFORK12-0011 — Extension resampler needs extreme-input hardening
+-----------------------------------------------------------------
+Location:
+- ext/ma_ext_resampler.h (unchanged from the previous snapshot).
+
+Findings carried forward:
+- Extreme initial input/output sample-rate ratios can increase maxRatio
+  beyond the intended cap before Hmax is derived.
+- Conversion to ma_uint32 for Hmax and calculations for ring/heap allocation
+  need explicit finite/range/overflow checks.
+- Required/expected frame-count arithmetic uses 64-bit quantities and needs
+  checked operations at extreme ratios and long timelines.
+
+Recommendation:
+- Validate finite positive ratios and reject unrepresentable values before
+  deriving filter and ring sizes.
+- Apply checked add/multiply/align helpers throughout allocation and frame
+  timeline calculations.
+- Test extreme rates, very long streams, overflow boundaries and failure
+  cleanup with sanitizers.
+
+MAFORK12-0012 — Softdriver allocator ownership and lifetime
+-----------------------------------------------------------
+Location:
+- ext/ma_ext_softdriver.h (unchanged from the previous snapshot).
+
+Findings carried forward:
+- pRecord is allocated using the context allocation callbacks but the
+  uninitialization path frees it using NULL/default allocation callbacks.
+  Allocation and release must use the same allocator family and user data.
+- Device-slot lifetime and concurrent control operations require additional
+  review, particularly around stop/uninit and injected disconnect/reroute
+  events.
+- The softdriver is a test harness/template; it is not a tested native
+  hardware backend.
+
+Recommendation:
+- Store the allocator callbacks used for pRecord and use the same callbacks
+  during cleanup.
+- Audit ownership and synchronization of device slots and callbacks.
+- Exercise concurrent stop, uninit, disconnect and reroute scenarios.
+
+MAFORK12-0013 — Remaining FLAC 64-bit predictor arithmetic
+----------------------------------------------------------
+Location:
+- dr_flac 64-bit LPC prediction paths (*_64_s64).
+
+Finding:
+- Signed arithmetic remains in the 64-bit prediction paths.
+- The 1.2 README reports that 15,000 structured mutations did not produce a
+  sanitizer report for tested 24-/32-bit FLAC cases. This is evidence from
+  the project's testing, not a proof that signed overflow is impossible for
+  all malformed streams and all predictors.
+- Keep this as an unresolved theoretical/low-evidence risk, not a confirmed
+  exploitable defect.
+
+Recommendation:
+- Derive mathematical bounds for coefficient/sample/order combinations.
+- Retain targeted structured fuzzing and UBSan coverage for every 64-bit
+  predictor path before deciding whether unsigned or checked arithmetic is
+  needed.
+
+MAFORK12-0014 — Documented behavioral limitations and compatibility decisions
+-----------------------------------------------------------------------------
+The following are not all confirmed bugs; they are known behaviors or
+deliberate compatibility decisions that must be understood before use:
+- s16 -> f32 -> s16 is not bit-transparent in the current conversion pair;
+  non-zero samples can lose one LSB. Changing it would alter output for
+  existing users and requires a deliberate compatibility decision.
+- Duplex start-up latency includes three silent periods in the documented
+  test setup.
+- MP3 streams without a LAME/Info tag retain decoder delay that tagged files
+  can trim.
+- The dr_* APIs are exposed only in the translation unit defining
+  MINIAUDIO_IMPLEMENTATION; code in other translation units cannot directly
+  use those private declarations unless a supported interface is added.
+- 32-bit x86 builds using x87 extended precision may not be bit-identical
+  across block sizes for stateful float DSP. The README recommends SSE2
+  floating-point code generation for deterministic behavior.
+These items should be documented as limitations/decisions, not counted as
+newly discovered regressions.
+
+MAFORK12-0015 — Native backend and platform verification remains incomplete
+----------------------------------------------------------------------------
+The 1.2 README describes Linux tests, QEMU user-mode architecture tests and
+a MinGW Windows compile check. It also states that the following were not
+run on native target systems:
+- WASAPI, CoreAudio, AAudio, OpenSL, JACK and ALSA/Pulse hardware.
+- macOS and Android runtime behavior.
+- Windows native WASAPI runtime behavior (MinGW compile is not execution).
+- Real ARM hardware; QEMU execution is not a substitute for hardware/driver
+  validation.
+Therefore these platform/backend combinations remain unverified. Keep
+compile-only, QEMU, emulator and real-hardware results distinct.
+
+MAFORK12-0016 — Published header and patch-stack reproducibility gate missing
+----------------------------------------------------------------------------
+Location:
+- miniaudio-fork_fixes 1.2/miniaudio.h
+- ma-fork/upstream/miniaudio.h
+- ma-fork/upstream/SHA256SUMS
+- ma-fork/patches/0001..0008
+- ma-fork/tools/apply-patches.sh
+
+Finding:
+- apply-patches.sh verifies the upstream SHA-256 and applies the numbered
+  patches into build/miniaudio.h, which is a strong reproducibility design.
+- The package does not yet provide an automated gate that proves the
+  published miniaudio-fork_fixes 1.2/miniaudio.h is byte-identical to the
+  result regenerated from upstream plus patches 0001..0008.
+- The consolidated root patch and numbered patch stack should also be
+  checked against one another, rather than assuming they remain synchronized.
+
+Recommendation:
+- Add a reproducibility target that regenerates the header in a clean
+  directory, computes SHA-256, and compares it to the committed published
+  header.
+- Verify the consolidated patch produces the same resulting header as the
+  numbered patch stack, or declare one artifact canonical and generate the
+  other automatically.
+- Keep the upstream checksum check as a mandatory first step.
+
+MAFORK12-0017 — Cross-architecture default suite is not the full test suite
+----------------------------------------------------------------------------
+Location:
+- ma-fork/tools/cross-test.sh.
+
+Finding:
+- The default TESTS list includes smoke, convert_props, ext_nodes_test and
+  ext_binaural_test, but omits ext_resampler_test and ext_softdriver_test.
+- The script allows an explicit TESTS override; therefore the omitted tests
+  are not impossible to run, but a default cross invocation does not provide
+  full extension coverage.
+- This is a coverage limitation and should be stated in test reports.
+
+Recommendation:
+- Define a documented required cross-platform subset and a separate extended
+  optional set. Print the effective TESTS list in the summary.
+- Run the resampler where its emulation cost is acceptable; softdriver's
+  host-specific thread/timer paths need their own compile/runtime matrix.
+
+Patch and extension assessment:
+- Patches 0001–0007 remain exactly the previous patch contents by blob SHA.
+  They were not independently re-reviewed line-by-line in this delta pass;
+  CORE-AUDIT-016 remains the historical assessment for those patches.
+- Patch 0008 is new and is the only new numbered library patch in 1.2.
+- The previous classifications still apply:
+  0001 contains high-value upstream fixes, but the JACK process-wide handler
+  change remains rejected by default pending redesign/opt-in.
+  0002 is malformed-stream arithmetic hardening.
+  0003 is a real-time improvement candidate, but its storage overlay and
+  portability questions remain open.
+  0004 improves resampler ratio precision and guards float-to-integer range.
+  0005 provides useful public notification hooks for future custom backends.
+  0006 prevents stale/uninitialized output by silencing unproduced duplex
+  frames.
+  0007 sanitizes NaN and huge values in the affected conversion paths; the
+  NEON path was not changed in this patch and must be verified independently.
+  0008 is intended to fix FLAC CPU-capability data races but currently has
+  the compiler-coverage defects MAFORK12-0001 and MAFORK12-0002.
+- The three extension headers did not change in 1.2, so all outstanding
+  extension findings from CORE-AUDIT-016 remain open.
+
+Verification status:
+- This was a repository/source inspection and comparative static review.
+- The Git tree and blob identities were compared between the old snapshot
+  and 1.2; patches 0001–0007 and ext headers were confirmed unchanged.
+- No build, compiler matrix, sanitizer, TSan, fuzz, cross-architecture,
+  backend or listening test was run independently during this review.
+- The test counts, fuzz outcomes, RT audit measurements and performance
+  numbers in README are retained as project-reported evidence, not as tests
+  independently reproduced in this session.
+- No source, patch, Makefile, README or test file was modified as part of the
+  review. Only this research record is being extended.
+
+Adoption and next review sequence:
+1. Use miniaudio-fork_fixes 1.2/ma-fork as the active ma-fork working tree.
+2. Keep miniaudoi-fork_fixes/ma-fork as the historical predecessor; do not
+   continue parallel edits there.
+3. Resolve MAFORK12-0001 and MAFORK12-0002 before accepting patch 0008.
+4. Repair the test gates and restore Node Graph guard coverage.
+5. Re-evaluate the Linux semaphore representation and JACK process-wide
+   callback decision before selecting those changes for production.
+6. Revisit all inherited extension findings before integrating ext headers.
+7. Cross-map the 112 CR-ORIG findings against the 1.2 generated header and
+   record each as fixed, still present, changed, or not applicable. Do not
+   mark a finding fixed from the patch description alone; inspect the actual
+   resulting implementation and add a focused test.
+8. Continue the existing file-by-file review from the 1.2 ma-fork tree,
+   preserving upstream/ and the numbered patch stack as the review baseline.
+
+======================================================================
+END OF CORE-AUDIT-017
+======================================================================
