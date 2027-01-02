@@ -126,6 +126,7 @@ struct AudioConfig {
     ResampleQuality resampleQuality = ResampleQuality::CubicHermite;
     SpatialMode spatialMode = SpatialMode::LegacySymmetric;
     // Native backend defaults on only for a Windows build that has not selected the external/headless backend.
+    // When true, the backend owns the render consumer; the manual render entrypoints below must not be used.
     bool useOsBackend = kDefaultUseOsBackend;
     bool airAbsorption = true;
     float minRadius = kMinRadius;
@@ -223,6 +224,13 @@ public:
     [[nodiscard]] bool trySetAmbient3D(const SoundBufferPtr&, const Vec3&, float volume = 1);
     void clearAmbient3D();
     [[nodiscard]] bool tryClearAmbient3D();
+    /*
+    Offline/manual rendering contract:
+    - Use only when initialized with AudioConfig::useOsBackend == false.
+    - Exactly one thread may call these render entrypoints at a time.
+    - Do not call either entrypoint concurrently with the native backend renderer.
+    The command drain and owner-retirement pipeline use a single render consumer.
+    */
     void renderFramesFloat(float* interleavedStereo, std::size_t frames);
     void renderFramesInt16(std::int16_t* interleavedStereo, std::size_t frames);
     EngineStats getStats() const noexcept;
