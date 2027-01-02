@@ -3612,3 +3612,60 @@ std::atomic<uint64_t> الحالي يكتب من render وقد لا يكون loc
 - لم تُغيّر هذه الدفعة ملفات RP-02 إلى RP-08.
 - الحالة: **دفعة RT atomics مطبقة وموثقة على الفرع؛ الاختبارات مضافة ولم تُشغّل؛ RP-01 ما زالت مفتوحة.**
 
+
+
+## 47. RP-01 — إضافة اختبارات التزامن وعقد Semaphore
+
+**تاريخ التعديل:** 2027-01-02  
+**الفرع:** `comprehensive-code-review`  
+**Commit المصدر/الاختبارات:** `fad16a051449131cdb6d7e5ff4d0494b7964c0db` ثم `56b9052c571af9083de850fb39acea131fd1f830` ثم `b3ca266f4fd8b153a682348bf680112a774ae0b4`
+
+هذه الدفعة توسع الاختبارات المصدرية المتعلقة بقرارات RP-01. لا تتضمن تشغيل الاختبارات، ولا تعني إغلاق RP-01.
+
+### 47.1 اختبارات Semaphore الجديدة
+
+أُضيف ملفا اختبار مستقلان:
+
+| الملف | Blob SHA الحالي |
+|---|---|
+| `miniaudio_semaphore_tests.c` | `de8c2b198f73a5f451cbcc32954c7fb5ab5a83eb` |
+| `miniaudio_semaphore_tests.cpp` | `3ae7509691a3fa13cbf9c3e45658bedcbbd02ffc` |
+
+تغطي الحالات:
+- رفض `initialValue < 0` بنتيجة `MA_INVALID_ARGS`.
+- التأكد من أن الرفض المبكر لا يغيّر حقل `value` في تخزين POSIX.
+- رفض مؤشر semaphore الفارغ.
+- تهيئة semaphore بصفر، ثم release/wait، ثم uninit بعد نجاح التهيئة.
+- تهيئة بقيمة موجبة، ثم wait، ثم uninit.
+- اختبار C++ منفصل لتغطية مسار عمر عضو الاتحاد native عند تنفيذ التهيئة.
+
+لم تُضف هذه الملفات إلى CMake بعد؛ يظل تسجيل native/fallback variants ضمن RP-08. لم تُشغّل.
+
+### 47.2 اختبارات تزامن FrameCounter وBackendErrorState
+
+عُدّل `audio_tests.cpp` لإضافة:
+- `testFrameCounterConcurrentSnapshots()`: كاتب واحد ينشر عداد الإطارات بالتزامن مع قارئ يلتقط snapshots، ويفحص عدم تراجع القيمة أو تجاوزها للعدد المنشور.
+- `testBackendErrorConcurrentWritersAndReader()`: أربعة كتّاب متزامنون مع قارئ snapshots، مع فحص رتابة occurrences واتساق stage/nativeCode، والتحقق من العدد النهائي للسجلات.
+
+**Blob SHA الحالي:** `ed3ff9bd3ac13cebebac8083b455c64739c5f99d`
+
+هذه اختبارات مصدرية فقط. لم يتم تشغيلها أو ترجمتها أو فحصها بواسطة TSAN.
+
+### 47.3 حالة تنفيذ إصلاح Semaphore في miniaudio.h
+
+لم يُعدّل `MyProject/miniaudio.h` في هذه الدفعة، ولا تزال بصمته `28fb95cfcbb529a30fa4a5c77b3f9dfbe031ef47`. لذلك تبقى المشكلات المصدرية التالية مفتوحة:
+- كشف `MA_USE_NATIVE_SEMAPHORE` وتعريف `sem_t` يحدثان حالياً في قسم implementation بعد تعريف `ma_semaphore` العام؛ يجب نقل الكشف والتضمين إلى ما قبل typedef.
+- تخزين POSIX native الحالي يعيد تفسير مساحة `ma_pthread_mutex_t` إلى `sem_t*`؛ لم يُستبدل بعد باتحاد typed storage.
+- فحوص الحجم والمحاذاة الحالية لا تثبت تطابق layout العام بصورة كاملة.
+- لا توجد بعد معالجة صريحة لعمر عضو الاتحاد في C++17.
+- لم يُضف بعد فحص `initialValue < 0` قبل التحويل إلى unsigned.
+- لم تُراجع بعد دورة حياة Job Queue كي لا تنفذ wait/release/uninit بعد فشل init؛ هذه المعالجة المباشرة لـ `CR-ORIG-0003` تبقى ضمن RP-02.
+
+جرى إعداد تعديل مصدر لـ `miniaudio.h`، لكن الملف كبير (نحو 4.25 MB) وتعذر إرسال النسخة الكاملة المعدلة عبر واجهة تحديث GitHub المتاحة في هذه الجلسة؛ أعادت المحاولات خطأ نقل ولم تنشئ Commit أو تغيّر الملف. لا تُسجل هذه التصحيحات باعتبارها مطبقة.
+
+### 47.4 بوابة التنفيذ والحالة
+
+- اختبارات Semaphore الجديدة لم تُسجل في CMake بعد، ولم تُشغّل.
+- اختبارات التزامن الجديدة في `audio_tests.cpp` لم تُشغّل.
+- لم يتم CMake configure أو Build أو CTest أو executable أو sanitizer.
+- حالة RP-01: **اختبارات إضافية أُنشئت؛ تصحيح typed POSIX semaphore في miniaudio.h ما زال غير مطبق؛ الحزمة مفتوحة.**
