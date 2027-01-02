@@ -3418,3 +3418,110 @@ std::atomic<uint64_t> الحالي يكتب من render وقد لا يكون loc
 
 **الحالة النهائية لهذا الحسم:** OwnerPool + token-only retire queue + RetiredScan fallback محدد؛ HandleToken/EngineCookie/generation exhaustion محددة؛ atomic32 lock-free gate وmemory-order transitions محددة؛ FrameCounter snapshot محدد؛ BackendError lock خارج render محدد؛ semaphore typed union محدد؛ ولم يتم تعديل أي source/header/CMake/test file أو تشغيل أي build/CTest/executable. التنفيذ الفعلي يبدأ بعد اعتماد هذه التفاصيل في جولة RP-01 التنفيذية، مع جلب Blob SHAs جديدة قبل التعديل.
 
+
+
+## 45. تنفيذ RP-01 — الدفعة الأولى: OwnerPool وHandle Generation والواجهات المرتبطة
+
+**تاريخ التنفيذ:** 2027-01-02  
+**الفرع:** `comprehensive-code-review`  
+**Commit التنفيذ:** `c6a502b455cb36422f1370f7fcde5b395639ebeb`  
+**الرابط:** https://github.com/mrkalthenroyman/Librarys-Sources-Code/commit/c6a502b455cb36422f1370f7fcde5b395639ebeb
+
+هذه أول دفعة تنفيذ مصدرية فعلية ضمن RP-01. نُقلت التغييرات من التصميم في القسمين 43 و44 إلى ملفات المشروع، لكنها **لا تعني إغلاق RP-01** ولا اجتياز بوابة المراجعة الساكنة التكاملية.
+
+### 45.1 الملفات التي عُدّلت
+
+اقتصر Commit على الملفات الخمسة التالية، وجميعها تحت مجلد `MyProject/`:
+
+| الملف | Blob SHA بعد التعديل |
+|---|---|
+| `audio.h` | `0fecf988adedf891481ddcc550077280e263f38d` |
+| `audio_internal.h` | `25ae4d174e921218cc53a45a55aebd8617ecfb4d` |
+| `audio_engine.cpp` | `185dfc3ea4027f711f7b39be2fab7ce30119bfff` |
+| `audio_dsp.cpp` | `469708b46b39768cc99d9a80eae739d17f67f256` |
+| `audio_tests.cpp` | `54870df6c42269ff0e7a726a35f5c03ef5fa2e4b` |
+
+لم يتغير `miniaudio.h` أو `miniaudio.h.orig` أو `CMakeLists.txt` أو WASAPI/legacy sources في هذا الـCommit.
+
+### 45.2 ما نُفّذ في الكود
+
+**أولاً — SoundBuffer غير قابل للتعديل بعد الإنشاء**
+- تحولت `SoundBuffer` من بنية ذات حقول عامة قابلة للتعديل إلى صنف نهائي ذي تخزين خاص.
+- أصبحت واجهة القراءة عبر `data()` و`sampleCount()` و`sampleRate()` و`channels()` و`samples() const`.
+- مُنعت عمليات النسخ والنقل على كائن `SoundBuffer` نفسه، وبقي الإنشاء عبر factory يعيد `shared_ptr<const SoundBuffer>`.
+- وُحّد تحقق `frameCount()` مع شروط صلاحية القنوات ومعدل العينة وحجم PCM.
+- أُبقي `SoundBufferView` واجهة إدخال مستعارة؛ أما النسخ إلى كائن المالك فيتم على جهة استدعاء API.
+
+**ثانياً — نقل ملكية الصوت إلى OwnerPool**
+- أضيفت `OwnerToken` و`OwnerSlot` وحالات `Free/Live/RetiredQueued/RetiredScan/Exhausted`.
+- أضيف مخزن ثابت بسعة `kOwners = 4096`، مع جيل مكوّن من 29 بت وثلاثة بتات للحالة.
+- أصبحت `Command` و`Voice` تحملان رموز الملكية فقط؛ لم تعد حقول `shared_ptr` موجودة داخلهما.
+- انتقلت مراجع `shared_ptr<const SoundBuffer>` الفعلية إلى `OwnerSlot`، بينما يستخدم مسار المزج مؤشراً خاماً لا يُقرأ إلا بعد التحقق من الرمز والحالة.
+- أصبح طابور الاسترداد ينقل `OwnerToken` داخل حلقة ذات فهارس دائرية 32-bit، مع `RetiredScan` كمسار احتياطي.
+- أضيف `pendingReclaims` لقياس عمليات الاسترداد المعلقة، ويُحدّث العداد لكل من المسار العادي ومسار الفحص.
+- ينقل Collector الملكية إلى batch محلي ويفرغ المراجع خارج `commandMutex`، كي لا يحدث تدمير المالك أثناء مسار المزج.
+
+**ثالثاً — مقابض الجيل وهوية المحرك**
+- استُبدل رقم `id` القديم بـ `HandleToken{slot, generation}` داخل المحرك.
+- أصبحت `VoiceHandle` العامة تحمل `engineCookie` و`slot` و`generation`.
+- يُنشأ Cookie من عداد عالمي رتيب 64-bit عند بناء `Engine::Impl`، ولا يسمح العداد بالالتفاف.
+- تُخصص خانات المقابض بمسح محدود، وتُحدّث الحالة بواسطة CAS على كلمة 32-bit واحدة.
+- تتحقق عمليات الإيقاف والتحديث من Cookie المحرك والجيل والحالة؛ لذلك يرفض المحرك مقابض محرك آخر والمقابض القديمة بعد إعادة استخدام الخانة.
+- تُحفظ أجيال الخانات عبر `shutdown()/initialize()`، وتنتقل الخانة إلى `Exhausted` عند بلوغ الحد الأقصى بدلاً من إعادة الجيل إلى الصفر.
+- حُذفت بنية `nextId` القديمة.
+
+**رابعاً — ListenerState وDSP**
+- أصبح `ListenerState` يحفظ الموضع وYaw وPitch فقط كمصدر الحقيقة.
+- أضيفت `ListenerBasis` داخل الطبقة الداخلية.
+- تُحسب قيم الجيب وجيب التمام عند استقبال تحديث المستمع على جهة التحكم، وتُنقل مع أمر المستمع؛ لا تُحسب داخل `apply()` على مسار المزج.
+- عُدلت دوال DSP لتقرأ واجهة `SoundBuffer` غير القابلة للتعديل وتستقبل الأساس الداخلي المشتق.
+
+**خامساً — سلوك Ambient والـAPI**
+- لم يعد إدخال `SoundBufferView` غير الصالح يمسح صوت Ambient النشط ضمنياً؛ يبقى الصوت السابق كما هو.
+- بقي المسح الصريح عبر `clearAmbient2D/3D` أو تمرير المؤشر الفارغ في overload الخاص بالمالك.
+- عُدلت مسارات Play وAmbient وreset وdrain وshutdown لتسليم الرموز أو تقاعدها في نقاط دورة الحياة المقابلة.
+- صُرّح صراحةً بأن `Engine` غير قابل للنقل.
+
+### 45.3 اختبارات أضيفت ولم تُشغّل
+
+أضيفت/عُدلت حالات اختبار مصدرية لتغطي:
+- ملكية Ambient token وعدم إبطال المالك عند clear request الفارغ.
+- إعادة استخدام خانة OwnerPool مع زيادة generation ورفض الرمز القديم.
+- إعادة استخدام خانة Handle مع زيادة generation ورفض Stop للرمز القديم.
+- رفض مقبض محرك آخر في `tryStopVoice` و`updateVoice`.
+- رفض المقبض القديم بعد `shutdown()/initialize()` على المحرك نفسه.
+
+**حالة هذه الاختبارات:** أضيفت إلى `audio_tests.cpp` فقط. لم يُنفذ compile أو تشغيل للاختبارات حتى الآن.
+
+### 45.4 مراجعة ساكنة بعد التعديل
+
+تمت إعادة قراءة الملفات الخمسة من الفرع بعد النشر والتحقق من:
+- وجود الملفات الخمسة الصحيحة داخل `MyProject/`، دون إنشاء نسخ عرضية في جذر المستودع.
+- خلو `Command` و`Voice` من `SoundBufferPtr`.
+- إزالة استعمالات `id/handleState/nextId/outstanding` القديمة من دورة المقابض في `audio_engine.cpp`.
+- استخدام OwnerToken داخل طابور الاسترداد وفهارس 32-bit دائرية.
+- توافق توقيع `computeSpatialInternal` بين internal header وDSP.
+- نقل حساب ListenerBasis بعيداً عن `apply()` في مسار المزج.
+- وجود اختبارات إعادة استخدام الجيل ورفض المقابض غير المطابقة.
+
+هذه فحوص مصدرية/نصية وليست إثباتاً لصحة الترجمة أو سلوك التزامن التنفيذي.
+
+### 45.5 ما لا يزال مفتوحاً داخل RP-01
+
+هذه الدفعة لا تنفذ بعد بقية تحويلات نموذج الذاكرة المحسومة في القسم 44، ومنها:
+- استبدال الذرات `atomic<bool>` و`atomic<float>` و`atomic<size_t>` في مسار الصوت بتمثيل 32-bit المحدد.
+- تنفيذ `FrameCounter` ذي version/low/high بدلاً من عداد 64-bit المباشر.
+- تحويل عدادات `dropped` والإحصاءات ذات الصلة إلى تمثيل bounded/saturating مناسب.
+- تنفيذ حماية `BackendError` خارج مسار المزج باستخدام `atomic_flag`، ومراجعة كل callsites.
+- تنفيذ typed POSIX semaphore storage والتحقق من `initialValue`، وفق قرار القسم 44.
+- استكمال مراجعة حالات الفشل والاسترداد والذاكرة والتزامن، وإغلاق بقية findings المملوكة لـ RP-01.
+
+تبقى هذه النقاط ضمن RP-01 أو في موضعها المعتمد ضمن RP-02؛ لا يُعاد تصنيفها على أنها مكتملة بسبب هذه الدفعة.
+
+### 45.6 بوابة الاختبارات والحالة
+
+- لم يتم تشغيل CMake configure أو Build أو CTest أو أي executable أو sanitizer.
+- لم تُعدّل نتائج الاختبار السابقة أو ملفاتها.
+- لم تتغير حزم RP-02 إلى RP-08 في هذا الـCommit.
+- حالة التنفيذ: **الدفعة الأولى من RP-01 مطبقة على ملفات المصدر وموجودة في الفرع؛ مراجعتها الساكنة الأولية موثقة؛ لم تُختبر تنفيذياً؛ RP-01 ما زالت مفتوحة.**
+
