@@ -249,7 +249,7 @@ bool Engine::Impl::submit(Command c, const SoundBufferPtr& owner, VoiceHandle* a
                 emergencyClear |= c.type == Type::Clear2 ? 1u : 2u;
                 return true;
             }
-            dropped.fetch_add(1, std::memory_order_relaxed);
+            detail::saturatingIncrement(dropped);
             return false;
         }
 
@@ -257,7 +257,7 @@ bool Engine::Impl::submit(Command c, const SoundBufferPtr& owner, VoiceHandle* a
         if (c.type == Type::Play) {
             handle = allocateHandle();
             if (!handle) {
-                dropped.fetch_add(1, std::memory_order_relaxed);
+                detail::saturatingIncrement(dropped);
                 return false;
             }
         }
@@ -272,7 +272,7 @@ bool Engine::Impl::submit(Command c, const SoundBufferPtr& owner, VoiceHandle* a
                     collect();
                     continue;
                 }
-                dropped.fetch_add(1, std::memory_order_relaxed);
+                detail::saturatingIncrement(dropped);
                 return false;
             }
         }
@@ -459,7 +459,7 @@ void Engine::Impl::apply(Command& c) noexcept {
             voices[tail] = std::move(voices[i]);
             voices[tail].target = 0;
             voices[i] = Voice{};
-            stolen.fetch_add(1, std::memory_order_relaxed);
+            detail::saturatingIncrement(stolen);
         }
         beginVoice(voices[i], c, c.loop, c.spatial);
         break;
@@ -513,7 +513,7 @@ void Engine::Impl::drain() noexcept {
         bank = writeBank; count = commandCount;
         writeBank = 1 - writeBank; commandCount = 0;
     }
-    const bool flushOneShots = flushOneShotsPending.exchange(false, std::memory_order_acq_rel);
+    const bool flushOneShots = flushOneShotsPending.exchange(0u, std::memory_order_acq_rel) != 0;
     if (flushOneShots) {
         for (auto& v : voices) if (v.active && !v.loop) v.target = 0;
     }
@@ -645,13 +645,13 @@ void Engine::Impl::mix(float* out, std::size_t count) noexcept {
     for (auto& v : voices) mixVoice(v, out, count, hz);
     for (auto& v : ambient2) mixVoice(v, out, count, hz);
     for (auto& v : ambient3) mixVoice(v, out, count, hz);
-    const float cutoff = envCutoffHz.load(std::memory_order_relaxed);
+    const float cutoff = detail::floatFromBits(envCutoffBits.load(std::memory_order_relaxed));
     float targetAlpha = 1.0f;
     if (cutoff > 0.0f && cutoff < static_cast<float>(hz) * 0.45f) {
         targetAlpha = std::clamp(1.0f - std::exp(-2.0f * kPi * cutoff / static_cast<float>(hz)), 0.005f, 1.0f);
     }
     const float alphaRamp = static_cast<float>(std::min(1.0, 1.0 / (hz * 0.02)));
-    const float m = master.load(std::memory_order_relaxed);
+    const float m = detail::floatFromBits(masterBits.load(std::memory_order_relaxed));
     for (std::size_t i = 0; i < count; ++i) {
         envAlpha += (targetAlpha - envAlpha) * alphaRamp;
         float l = out[2 * i] * m;
@@ -668,8 +668,8 @@ void Engine::Impl::mix(float* out, std::size_t count) noexcept {
     }
     std::size_t n = 0;
     for (const auto& v : voices) n += v.active;
-    active.store(n, std::memory_order_relaxed);
-    frames.fetch_add(count, std::memory_order_relaxed);
+    active.store(static_cast<std::uint32_t>(n), std::memory_order_relaxed);
+    frames.add(static_cast<std::uint64_t>(count));
 }
 
 VoiceHandle Engine::Impl::play(const SoundBufferPtr& b, Vec3 pos, float volume, float pitch, bool spatial, bool loop) {
@@ -693,7 +693,7 @@ Engine::~Engine() { shutdown(); }
 
 bool Engine::initialize(const AudioConfig& config) {
     shutdown();
-    impl_->errorInfo.store(0); impl_->errorCount.store(0);
+    impl_->backendError.reset();
     if (!impl_->engineCookie) {
         impl_->recordError(BackendStage::Resource);
         return false;
@@ -722,14 +722,14 @@ bool Engine::initialize(const AudioConfig& config) {
     impl_->listenerBasis = {};
     impl_->pendingListenerBasis = {};
     impl_->sequence = 0;
-    impl_->envCutoffHz.store(0);
+    impl_->envCutoffBits.store(0u, std::memory_order_relaxed);
     impl_->envAlpha = 1.0f; impl_->envStateL = 0.0f; impl_->envStateR = 0.0f;
-    impl_->flushOneShotsPending.store(false, std::memory_order_relaxed);
+    impl_->flushOneShotsPending.store(0u, std::memory_order_relaxed);
     impl_->rate.store(config.outputSampleRate);
-    impl_->master.store(bounded(config.masterVolume, 0, 4));
-    impl_->active.store(0); impl_->stolen.store(0); impl_->frames.store(0);
-    impl_->dropped.store(0); impl_->recoveries.store(0);
-    impl_->initialized.store(true, std::memory_order_release);
+    impl_->masterBits.store(detail::floatToBits(bounded(config.masterVolume, 0, 4)), std::memory_order_relaxed);
+    impl_->active.store(0u); impl_->stolen.store(0u); impl_->frames.reset();
+    impl_->dropped.store(0u); impl_->recoveries.store(0u);
+    impl_->initialized.store(1u, std::memory_order_release);
     if (config.useOsBackend) {
         impl_->osBackend = createOsBackend(*impl_);
         if (!impl_->osBackend || !impl_->osBackend->start()) {
@@ -741,7 +741,7 @@ bool Engine::initialize(const AudioConfig& config) {
 }
 
 void Engine::shutdown() {
-    impl_->initialized.store(false, std::memory_order_release);
+    impl_->initialized.store(0u, std::memory_order_release);
     if (impl_->osBackend) {
         impl_->osBackend->stop();
         impl_->osBackend.reset();
@@ -760,18 +760,22 @@ void Engine::shutdown() {
     impl_->voices.clear();
     impl_->collect();
     clearLegacySounds();
-    impl_->active.store(0);
-    impl_->envCutoffHz.store(0);
+    impl_->active.store(0u);
+    impl_->envCutoffBits.store(0u, std::memory_order_relaxed);
     impl_->envAlpha = 1.0f; impl_->envStateL = 0.0f; impl_->envStateR = 0.0f;
-    impl_->flushOneShotsPending.store(false, std::memory_order_relaxed);
+    impl_->flushOneShotsPending.store(0u, std::memory_order_relaxed);
 }
 
-bool Engine::isInitialized() const noexcept { return impl_->initialized.load(std::memory_order_acquire); }
+bool Engine::isInitialized() const noexcept { return impl_->initialized.load(std::memory_order_acquire) != 0; }
 void Engine::stopAll(bool immediate) {
     Command c; c.type = Type::StopAll; c.immediate = immediate; impl_->submit(std::move(c));
 }
-void Engine::setMasterVolume(float v) { impl_->master.store(bounded(v, 0, 4)); }
-float Engine::getMasterVolume() const noexcept { return impl_->master.load(); }
+void Engine::setMasterVolume(float v) {
+    impl_->masterBits.store(detail::floatToBits(bounded(v, 0, 4)), std::memory_order_relaxed);
+}
+float Engine::getMasterVolume() const noexcept {
+    return detail::floatFromBits(impl_->masterBits.load(std::memory_order_relaxed));
+}
 void Engine::setResampleQuality(ResampleQuality q) {
     Command c; c.type = Type::Quality; c.quality = q; impl_->submit(std::move(c));
 }
@@ -782,7 +786,8 @@ void Engine::setAirAbsorption(bool enabled) {
     Command c; c.type = Type::AirAbsorption; c.flag = enabled; impl_->submit(std::move(c));
 }
 void Engine::setEnvironmentLowPass(float cutoffHz) {
-    impl_->envCutoffHz.store(std::isfinite(cutoffHz) && cutoffHz > 0.0f ? cutoffHz : 0.0f, std::memory_order_relaxed);
+    const float value = std::isfinite(cutoffHz) && cutoffHz > 0.0f ? cutoffHz : 0.0f;
+    impl_->envCutoffBits.store(detail::floatToBits(value), std::memory_order_relaxed);
 }
 std::size_t Engine::collectGarbage() { return impl_->collect(); }
 void Engine::setListener(float x, float y, float z, float yaw) {
@@ -874,21 +879,17 @@ void Engine::renderFramesInt16(std::int16_t* out, std::size_t count) {
 }
 EngineStats Engine::getStats() const noexcept {
     EngineStats s;
-    s.activeVoices = impl_->active.load(); s.stolenVoices = impl_->stolen.load();
+    s.activeVoices = static_cast<std::size_t>(impl_->active.load(std::memory_order_relaxed));
+    s.stolenVoices = static_cast<std::size_t>(impl_->stolen.load(std::memory_order_relaxed));
     s.pendingReclaims = impl_->pendingReclaims.load(std::memory_order_relaxed);
-    s.renderedFrames = impl_->frames.load(); s.outputSampleRate = impl_->rate.load();
-    s.deviceRecoveries = impl_->recoveries.load(); s.initialized = isInitialized();
-    s.backendRunning = impl_->running.load(); s.droppedCommands = impl_->dropped.load();
+    s.renderedFrames = impl_->frames.load(); s.outputSampleRate = impl_->rate.load(std::memory_order_relaxed);
+    s.deviceRecoveries = impl_->recoveries.load(std::memory_order_relaxed); s.initialized = isInitialized();
+    s.backendRunning = impl_->running.load(std::memory_order_relaxed) != 0;
+    s.droppedCommands = static_cast<std::uint64_t>(impl_->dropped.load(std::memory_order_relaxed));
     return s;
 }
 BackendError Engine::getBackendError() const noexcept {
-    const auto info = impl_->errorInfo.load(std::memory_order_acquire);
-    BackendError e;
-    e.stage = static_cast<BackendStage>(info & 0xffu);
-    const auto bits = static_cast<std::uint32_t>(info >> 8);
-    std::memcpy(&e.nativeCode, &bits, sizeof(bits));
-    e.occurrences = impl_->errorCount.load(std::memory_order_relaxed);
-    return e;
+    return impl_->backendError.snapshot();
 }
 Engine& Engine::instance() { static Engine engine; return engine; }
 } // namespace audio

@@ -353,7 +353,7 @@ void testSoftLimit() {
 void testRecoveryFlushWithoutQueuedCommands() {
     /* Regression: a recovery flush must not be stranded by drain()'s idle fast path. */
     Engine::Impl impl;
-    impl.initialized.store(true, std::memory_order_release);
+    impl.initialized.store(1u, std::memory_order_release);
     impl.voices.resize(2);
     impl.voices[0].active = true;
     impl.voices[0].loop = false;
@@ -367,7 +367,7 @@ void testRecoveryFlushWithoutQueuedCommands() {
 
     CHECK(impl.voices[0].target == 0.0f);
     CHECK(impl.voices[1].target == 1.0f);
-    CHECK(!impl.flushOneShotsPending.load(std::memory_order_acquire));
+    CHECK(impl.flushOneShotsPending.load(std::memory_order_acquire) == 0u);
 }
 
 void testAmbientNullOwnerClearsSafely() {
@@ -474,6 +474,41 @@ void testHandleGenerationReuse() {
     CHECK(impl.handleStatus(second) == static_cast<std::uint32_t>(HandleSlotStatus::Free));
 }
 
+
+void testRealtimeCounterPrimitives() {
+    FrameCounter frames;
+    frames.reset();
+    frames.add(0xfffffff0ull);
+    frames.add(0x40ull);
+    CHECK(frames.load() == 0x100000030ull);
+    frames.add(std::numeric_limits<std::uint64_t>::max());
+    CHECK(frames.load() == std::numeric_limits<std::uint64_t>::max());
+
+    std::atomic<std::uint32_t> saturated{std::numeric_limits<std::uint32_t>::max() - 1u};
+    saturatingIncrement(saturated);
+    saturatingIncrement(saturated);
+    CHECK(saturated.load(std::memory_order_relaxed) == std::numeric_limits<std::uint32_t>::max());
+
+    const float original = 0.375f;
+    CHECK(floatFromBits(floatToBits(original)) == original);
+}
+
+void testBackendErrorSnapshot() {
+    BackendErrorState state;
+    state.record(BackendStage::Device, -17);
+    state.record(BackendStage::Wait, -23);
+    const auto snapshot = state.snapshot();
+    CHECK(snapshot.stage == BackendStage::Wait);
+    CHECK(snapshot.nativeCode == -23);
+    CHECK(snapshot.occurrences == 2);
+
+    state.lock();
+    state.value.occurrences = std::numeric_limits<std::uint64_t>::max();
+    state.unlock();
+    state.record(BackendStage::Start, -31);
+    CHECK(state.snapshot().occurrences == std::numeric_limits<std::uint64_t>::max());
+}
+
 void testEngineLifecycleAndPlayback() {
     Engine eng;
     AudioConfig cfg;
@@ -572,6 +607,8 @@ int main() {
     testAmbientNullOwnerClearsSafely();
     testOwnerGenerationReuse();
     testHandleGenerationReuse();
+    testRealtimeCounterPrimitives();
+    testBackendErrorSnapshot();
     testEngineLifecycleAndPlayback();
     testLegacyApi();
 

@@ -144,7 +144,7 @@ public:
     void setResampleQuality(ResampleQuality);
     void setSpatialMode(SpatialMode);
     void setAirAbsorption(bool enabled);
-    // Pass <= 0 or >= 20000 to bypass; e.g. 650.0f for underwater muffling.
+    // Pass <= 0 or >= 0.45 * the current output sample rate to bypass; e.g. 650.0f for underwater muffling.
     void setEnvironmentLowPass(float cutoffHz);
     // Call regularly on a game/control thread. Owners are released here.
     std::size_t collectGarbage();

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <limits>
@@ -101,6 +102,100 @@ struct OwnerSlot {
         makeSlotWord(0, static_cast<std::uint32_t>(OwnerSlotStatus::Free))};
 };
 
+
+static_assert(sizeof(float) == sizeof(std::uint32_t) && std::numeric_limits<float>::is_iec559,
+              "RT float settings require IEEE-754 binary32 storage");
+static_assert(sizeof(std::size_t) <= sizeof(std::uint64_t),
+              "FrameCounter requires size_t no wider than 64 bits");
+
+inline std::uint32_t floatToBits(float value) noexcept {
+    std::uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+inline float floatFromBits(std::uint32_t bits) noexcept {
+    float value = 0.0f;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+inline void saturatingIncrement(std::atomic<std::uint32_t>& counter) noexcept {
+    auto current = counter.load(std::memory_order_relaxed);
+    while (current != std::numeric_limits<std::uint32_t>::max()) {
+        if (counter.compare_exchange_weak(current, current + 1u,
+                                          std::memory_order_relaxed,
+                                          std::memory_order_relaxed)) return;
+    }
+}
+
+// Single render-thread writer. All shared payload fields are atomic.
+// The version protocol assumes fewer than 2^31 complete publications in one read attempt.
+struct FrameCounter {
+    std::uint64_t writerValue = 0;
+    std::atomic<std::uint32_t> version{0}, low{0}, high{0};
+
+    void publish() noexcept {
+        const auto odd = version.load(std::memory_order_relaxed) + 1u;
+        version.store(odd, std::memory_order_seq_cst);
+        low.store(static_cast<std::uint32_t>(writerValue), std::memory_order_seq_cst);
+        high.store(static_cast<std::uint32_t>(writerValue >> 32), std::memory_order_seq_cst);
+        version.store(odd + 1u, std::memory_order_seq_cst);
+    }
+    void reset() noexcept {
+        writerValue = 0;
+        publish();
+    }
+    void add(std::uint64_t amount) noexcept {
+        const auto maximum = std::numeric_limits<std::uint64_t>::max();
+        writerValue = amount > maximum - writerValue ? maximum : writerValue + amount;
+        publish();
+    }
+    std::uint64_t load() const noexcept {
+        for (;;) {
+            const auto before = version.load(std::memory_order_seq_cst);
+            if ((before & 1u) != 0) continue;
+            const auto lo = low.load(std::memory_order_seq_cst);
+            const auto hi = high.load(std::memory_order_seq_cst);
+            const auto after = version.load(std::memory_order_seq_cst);
+            if (before == after && (after & 1u) == 0) {
+                return (std::uint64_t(hi) << 32) | lo;
+            }
+        }
+    }
+};
+
+// Diagnostics only: never call record/reset/snapshot from mix(), mixVoice(), or a callback.
+struct BackendErrorState {
+    mutable std::atomic_flag guard = ATOMIC_FLAG_INIT;
+    BackendError value{};
+
+    void lock() const noexcept {
+        while (guard.test_and_set(std::memory_order_acquire)) {}
+    }
+    void unlock() const noexcept {
+        guard.clear(std::memory_order_release);
+    }
+    void reset() noexcept {
+        lock();
+        value = BackendError{};
+        unlock();
+    }
+    void record(BackendStage stage, std::int32_t nativeCode) noexcept {
+        lock();
+        value.stage = stage;
+        value.nativeCode = nativeCode;
+        if (value.occurrences != std::numeric_limits<std::uint64_t>::max()) {
+            ++value.occurrences;
+        }
+        unlock();
+    }
+    BackendError snapshot() const noexcept {
+        lock();
+        const auto result = value;
+        unlock();
+        return result;
+    }
+};
+
 struct Command {
     Type type = Type::StopAll;
     OwnerToken owner{};
@@ -190,12 +285,13 @@ struct Engine::Impl {
     std::mutex collectMutex;
     std::mutex assetMutex;
     std::unordered_map<detail::SoundKey, SoundBufferPtr, detail::SoundKeyHash> assets;
-    std::atomic<bool> initialized{false}, running{false}, flushOneShotsPending{false};
-    std::atomic<float> master{1}, envCutoffHz{0};
+    std::atomic<std::uint32_t> initialized{0}, running{0}, flushOneShotsPending{0};
+    std::atomic<std::uint32_t> masterBits{0x3f800000u}, envCutoffBits{0};
     std::atomic<std::uint32_t> rate{kDefaultOutputSampleRate}, recoveries{0};
-    std::atomic<std::size_t> active{0}, stolen{0};
-    std::atomic<std::uint64_t> frames{0}, dropped{0};
-    std::atomic<std::uint64_t> errorInfo{0}, errorCount{0};
+    std::atomic<std::uint32_t> active{0}, stolen{0};
+    detail::FrameCounter frames{};
+    std::atomic<std::uint32_t> dropped{0};
+    detail::BackendErrorState backendError{};
 
     AudioConfig config{};
     ListenerState listener{};
@@ -209,16 +305,13 @@ struct Engine::Impl {
     std::unique_ptr<detail::BackendHost> osBackend;
 
     void recordError(BackendStage stage, std::int32_t code = 0) noexcept {
-        const auto packed = (std::uint64_t(static_cast<std::uint32_t>(code)) << 8) |
-                            static_cast<std::uint8_t>(stage);
-        errorInfo.store(packed, std::memory_order_release);
-        errorCount.fetch_add(1, std::memory_order_relaxed);
+        backendError.record(stage, code);
     }
     void setOutputSampleRate(std::uint32_t hz) noexcept { rate.store(hz, std::memory_order_relaxed); }
-    void setBackendRunning(bool r) noexcept { running.store(r, std::memory_order_relaxed); }
-    void incrementRecoveries() noexcept { recoveries.fetch_add(1, std::memory_order_relaxed); }
-    void markRecoveryFlush() noexcept { flushOneShotsPending.store(true, std::memory_order_release); }
-    void abortInitialization() noexcept { initialized.store(false, std::memory_order_release); }
+    void setBackendRunning(bool r) noexcept { running.store(r ? 1u : 0u, std::memory_order_relaxed); }
+    void incrementRecoveries() noexcept { detail::saturatingIncrement(recoveries); }
+    void markRecoveryFlush() noexcept { flushOneShotsPending.store(1u, std::memory_order_release); }
+    void abortInitialization() noexcept { initialized.store(0u, std::memory_order_release); }
 
     SoundBufferPtr resolve(const SoundBufferView& v);
     detail::OwnerToken allocateOwner(SoundBufferPtr& owner) noexcept;
