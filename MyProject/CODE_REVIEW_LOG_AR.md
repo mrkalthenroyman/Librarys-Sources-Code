@@ -4116,3 +4116,34 @@ std::atomic<uint64_t> الحالي يكتب من render وقد لا يكون loc
 
 **الحالة:** التعديل والاختبارات المصدرية مطبقة؛ لم تُشغّل.
 
+
+
+## 55. RP-01 — توثيق single-render-consumer ومراجعة اعتماديات الخيط
+
+**Commit المصدر:** `f0063da644864b91eee7dbed3e9ff7560f166207`
+
+أضيف توثيق صريح بجوار واجهات `renderFramesFloat/Int16`:
+- هذه واجهات manual/offline ولا تستخدم إلا عندما يكون `AudioConfig::useOsBackend == false`.
+- لا يجوز وجود أكثر من render caller واحد في الوقت نفسه.
+- لا يجوز تشغيل render اليدوي بالتزامن مع renderer الأصلي لـWASAPI.
+- سبب العقد أن command drain وowner-retirement SPSC وwriter الخاص بـ`FrameCounter` تعتمد single render consumer.
+
+كما أضيف تعليق بجوار `AudioConfig::useOsBackend` يوضح أن backend الأصلي يصبح مالك render consumer عندما تكون القيمة true.
+
+### 55.1 مراجعة CMake المرتبطة بالاختبارات
+
+تمت قراءة `CMakeLists.txt` ساكناً:
+- يكتشف المشروع `Threads` عبر `find_package(Threads REQUIRED)`.
+- يربط `audio_engine_headless` مع `Threads::Threads` كاعتماد PUBLIC؛ لذلك يرث `audio_tests` الربط الذي تحتاجه اختبارات `std::thread`.
+- يعرّف `audio_engine_headless` وهدف الاختبارات `AUDIO_EXTERNAL_BACKEND` بما يطابق default headless.
+- ملفا `miniaudio_semaphore_tests.c/.cpp` موجودان في المستودع، لكنهما غير مسجلين في CMake بعد؛ تسجيلهما يظل ضمن RP-08، ولا تعد هذه الدفعة إغلاقاً له.
+
+هذه مراجعة ساكنة لإعدادات المشروع فقط؛ لم يتم CMake configure أو Build أو linker invocation.
+
+### 55.2 الحالة
+
+- عقد single-render-consumer أصبح موثقاً في الواجهة العامة، ولا أضيف قفل render قد يغير خصائص RT.
+- اعتماد `Threads::Threads` للاختبارات مؤكد في CMake.
+- لا تزال قياسات `sizeof(Engine::Impl)` متعددة الـABI تنتظر تشغيل matrix الاختبارات بعد إغلاق الإصلاحات.
+- typed POSIX semaphore داخل `miniaudio.h` ما زال غير مطبق.
+- الحالة: **عقد render والتبعيات موثقة؛ RP-01 ما زالت مفتوحة بسبب D-10 والمراجعة الساكنة النهائية.**
