@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <limits>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 using namespace audio;
@@ -509,6 +510,82 @@ void testBackendErrorSnapshot() {
     CHECK(state.snapshot().occurrences == std::numeric_limits<std::uint64_t>::max());
 }
 
+
+void testFrameCounterConcurrentSnapshots() {
+    FrameCounter frames;
+    frames.reset();
+    constexpr std::uint64_t kUpdates = 200000;
+    std::atomic<bool> done{false};
+    std::atomic<bool> invalidSnapshot{false};
+
+    std::thread writer([&] {
+        for (std::uint64_t i = 0; i < kUpdates; ++i) frames.add(1);
+        done.store(true, std::memory_order_release);
+    });
+
+    std::uint64_t prior = 0;
+    while (!done.load(std::memory_order_acquire)) {
+        const auto current = frames.load();
+        if (current < prior || current > kUpdates) {
+            invalidSnapshot.store(true, std::memory_order_relaxed);
+            break;
+        }
+        prior = current;
+    }
+    writer.join();
+
+    CHECK(!invalidSnapshot.load(std::memory_order_relaxed));
+    CHECK(frames.load() == kUpdates);
+}
+
+void testBackendErrorConcurrentWritersAndReader() {
+    BackendErrorState state;
+    constexpr std::uint32_t kWriters = 4;
+    constexpr std::uint32_t kRecordsPerWriter = 10000;
+    std::atomic<bool> done{false};
+    std::atomic<bool> invalidSnapshot{false};
+
+    std::thread reader([&] {
+        std::uint64_t previousOccurrences = 0;
+        while (!done.load(std::memory_order_acquire)) {
+            const auto snapshot = state.snapshot();
+            if (snapshot.occurrences < previousOccurrences) {
+                invalidSnapshot.store(true, std::memory_order_relaxed);
+                break;
+            }
+            previousOccurrences = snapshot.occurrences;
+            if (snapshot.occurrences != 0) {
+                const auto stageNumber = static_cast<std::int32_t>(snapshot.stage);
+                if (stageNumber <= 0 || snapshot.nativeCode / 100000 != stageNumber) {
+                    invalidSnapshot.store(true, std::memory_order_relaxed);
+                    break;
+                }
+            }
+        }
+    });
+
+    std::array<std::thread, kWriters> writers;
+    const std::array<BackendStage, kWriters> stages = {
+        BackendStage::Device, BackendStage::Wait, BackendStage::Start, BackendStage::Padding
+    };
+    for (std::uint32_t writer = 0; writer < kWriters; ++writer) {
+        writers[writer] = std::thread([&, writer] {
+            const auto stage = stages[writer];
+            const auto base = static_cast<std::int32_t>(stage) * 100000;
+            for (std::uint32_t i = 0; i < kRecordsPerWriter; ++i) {
+                state.record(stage, base + static_cast<std::int32_t>(i));
+            }
+        });
+    }
+    for (auto& writer : writers) writer.join();
+    done.store(true, std::memory_order_release);
+    reader.join();
+
+    CHECK(!invalidSnapshot.load(std::memory_order_relaxed));
+    CHECK(state.snapshot().occurrences ==
+          static_cast<std::uint64_t>(kWriters) * kRecordsPerWriter);
+}
+
 void testEngineLifecycleAndPlayback() {
     Engine eng;
     AudioConfig cfg;
@@ -609,6 +686,8 @@ int main() {
     testHandleGenerationReuse();
     testRealtimeCounterPrimitives();
     testBackendErrorSnapshot();
+    testFrameCounterConcurrentSnapshots();
+    testBackendErrorConcurrentWritersAndReader();
     testEngineLifecycleAndPlayback();
     testLegacyApi();
 
