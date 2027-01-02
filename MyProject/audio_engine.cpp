@@ -54,13 +54,13 @@ detail::OwnerToken Engine::Impl::allocateOwner(SoundBufferPtr& owner) noexcept {
         const auto word = slot.state.load(std::memory_order_relaxed);
         const auto generation = slotGeneration(word);
         if (slotStatus(word) != static_cast<std::uint32_t>(OwnerSlotStatus::Free)) {
-            ownerInvariantFailures.fetch_add(1, std::memory_order_relaxed);
+            detail::saturatingIncrement(ownerInvariantFailures);
             continue;
         }
         if (slot.owner || slot.data || generation == kMaxSlotGeneration) {
             slot.state.store(makeSlotWord(generation, static_cast<std::uint32_t>(OwnerSlotStatus::Exhausted)),
                              std::memory_order_release);
-            ownerInvariantFailures.fetch_add(1, std::memory_order_relaxed);
+            detail::saturatingIncrement(ownerInvariantFailures);
             continue;
         }
 
@@ -77,14 +77,14 @@ detail::OwnerToken Engine::Impl::allocateOwner(SoundBufferPtr& owner) noexcept {
 const SoundBuffer* Engine::Impl::ownerData(detail::OwnerToken token) const noexcept {
     if (!token) return nullptr;
     if (token.slot >= kOwners) {
-        ownerInvariantFailures.fetch_add(1, std::memory_order_relaxed);
+        detail::saturatingIncrement(ownerInvariantFailures);
         return nullptr;
     }
     const auto& slot = ownerSlots[token.slot];
     const auto word = slot.state.load(std::memory_order_acquire);
     if (slotGeneration(word) != token.generation ||
         slotStatus(word) != static_cast<std::uint32_t>(OwnerSlotStatus::Live) || !slot.data) {
-        ownerInvariantFailures.fetch_add(1, std::memory_order_relaxed);
+        detail::saturatingIncrement(ownerInvariantFailures);
         return nullptr;
     }
     return slot.data;
@@ -92,7 +92,7 @@ const SoundBuffer* Engine::Impl::ownerData(detail::OwnerToken token) const noexc
 
 bool Engine::Impl::reclaimOwner(detail::OwnerToken token, SoundBufferPtr& out) noexcept {
     if (!token || token.slot >= kOwners) {
-        ownerInvariantFailures.fetch_add(1, std::memory_order_relaxed);
+        detail::saturatingIncrement(ownerInvariantFailures);
         return false;
     }
     auto& slot = ownerSlots[token.slot];
@@ -101,11 +101,11 @@ bool Engine::Impl::reclaimOwner(detail::OwnerToken token, SoundBufferPtr& out) n
     if (slotGeneration(word) != token.generation ||
         (status != static_cast<std::uint32_t>(OwnerSlotStatus::RetiredQueued) &&
          status != static_cast<std::uint32_t>(OwnerSlotStatus::RetiredScan)) || out) {
-        ownerInvariantFailures.fetch_add(1, std::memory_order_relaxed);
+        detail::saturatingIncrement(ownerInvariantFailures);
         return false;
     }
     if (!slot.owner || slot.data != slot.owner.get()) {
-        ownerInvariantFailures.fetch_add(1, std::memory_order_relaxed);
+        detail::saturatingIncrement(ownerInvariantFailures);
     }
 
     out = std::move(slot.owner);
@@ -114,7 +114,7 @@ bool Engine::Impl::reclaimOwner(detail::OwnerToken token, SoundBufferPtr& out) n
         slot.state.store(makeSlotWord(token.generation, static_cast<std::uint32_t>(OwnerSlotStatus::Exhausted)),
                          std::memory_order_release);
         if (ownerFreeCount >= kOwners && slotGeneration(word) != kMaxSlotGeneration) {
-            ownerInvariantFailures.fetch_add(1, std::memory_order_relaxed);
+            detail::saturatingIncrement(ownerInvariantFailures);
         }
     } else {
         slot.state.store(makeSlotWord(token.generation, static_cast<std::uint32_t>(OwnerSlotStatus::Free)),
@@ -292,7 +292,7 @@ bool Engine::Impl::submit(Command c, const SoundBufferPtr& owner, VoiceHandle* a
 void Engine::Impl::retire(detail::OwnerToken& token) noexcept {
     if (!token) return;
     if (token.slot >= kOwners) {
-        ownerInvariantFailures.fetch_add(1, std::memory_order_relaxed);
+        detail::saturatingIncrement(ownerInvariantFailures);
         token = {};
         return;
     }
@@ -315,7 +315,7 @@ void Engine::Impl::retire(detail::OwnerToken& token) noexcept {
     if (!slot.state.compare_exchange_strong(expected, desired,
                                             std::memory_order_acq_rel, std::memory_order_acquire)) {
         pendingReclaims.fetch_sub(1, std::memory_order_relaxed);
-        ownerInvariantFailures.fetch_add(1, std::memory_order_relaxed);
+        detail::saturatingIncrement(ownerInvariantFailures);
         return;
     }
 

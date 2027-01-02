@@ -725,6 +725,20 @@ void testEmergencyCommandAcceptance() {
     engine.shutdown();
 }
 
+
+void testOwnerInvariantCounterSaturates() {
+    Engine::Impl impl;
+    impl.ownerInvariantFailures.store(std::numeric_limits<std::uint32_t>::max() - 1u,
+                                      std::memory_order_relaxed);
+    const OwnerToken invalid{60000u, 1u};
+    CHECK(impl.ownerData(invalid) == nullptr);
+    CHECK(impl.ownerInvariantFailures.load(std::memory_order_relaxed) ==
+          std::numeric_limits<std::uint32_t>::max());
+    CHECK(impl.ownerData(invalid) == nullptr);
+    CHECK(impl.ownerInvariantFailures.load(std::memory_order_relaxed) ==
+          std::numeric_limits<std::uint32_t>::max());
+}
+
 void testEngineLifecycleAndPlayback() {
     Engine eng;
     AudioConfig cfg;
@@ -825,6 +839,7 @@ int main() {
     testHandleGenerationReuse();
     testRealtimeCounterPrimitives();
     testBackendErrorSnapshot();
+    testOwnerInvariantCounterSaturates();
     testFrameCounterConcurrentSnapshots();
     testBackendErrorConcurrentWritersAndReader();
     testAmbientStatsSeparateFromRegularVoices();
