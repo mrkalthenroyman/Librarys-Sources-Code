@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <limits>
+#include <type_traits>
 #include <vector>
 
 namespace audio {
@@ -270,15 +271,16 @@ void AudioSetCameraPosition(float, float, float, float);
 Legacy PCM compatibility contract:
 - lengthBytes is a positive even byte count; input is signed 16-bit mono PCM at
   kDefaultSourceSampleRate (22050 Hz).
-- The legacy short* signatures require a 16-bit short on the target ABI (checked below).
+- The legacy short* signatures require short to be the same type as std::int16_t on the target ABI (checked below); matching size alone is not sufficient for the pointer reinterpretations.
 - AddVoice* copies PCM during the call; the source must remain readable until return.
 - SetAmbient* caches an owned PCM copy using source address and byte count as identity.
   Do not mutate or reuse that address for different PCM until ShutdownAudioSystem()
   clears the legacy cache; prefer SoundBufferPtr in new code.
 - Audio_RenderFrames writes signed 16-bit stereo interleaved output.
 */
-static_assert(sizeof(short) == sizeof(std::int16_t),
-              "Legacy audio PCM APIs require 16-bit short on this target ABI");
+static_assert(sizeof(short) == sizeof(std::int16_t) &&
+              std::is_same<short, std::int16_t>::value,
+              "Legacy audio PCM APIs require short to be the same 16-bit type as std::int16_t");
 void SetAmbient(int lengthBytes, const short*, int volume);
 void SetAmbient3d(int lengthBytes, const short*, float, float, float);
 void SetAmbient3d(int lengthBytes, const short*, float, float, float, int volume);
