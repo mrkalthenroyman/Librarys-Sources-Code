@@ -3827,3 +3827,69 @@ std::atomic<uint64_t> الحالي يكتب من render وقد لا يكون loc
 - لم تتغير `miniaudio.h` أو `miniaudio.h.orig` في هذا الـCommit.
 - تصحيح typed POSIX semaphore ما زال مفتوحاً بسبب تعذر تحديث الملف الكبير عبر واجهة GitHub الحالية.
 - الحالة: **تغليف Impl وعقد nodiscard وحماية macros وتوثيق PCM مطبقة؛ المراجعة الساكنة الأولية تمت؛ RP-01 ما زالت مفتوحة وتحتاج مراجعة تكاملية واختبارات لاحقة.**
+
+
+## 50. RP-01 — جعل AudioConfig target-aware وتوحيد الحدود الرقمية (D-06)
+
+**تاريخ التنفيذ:** 2027-01-02  
+**Commit المصدر:** `b86022ba490816bb1d9e2cda30b186da82d3dc3d`  
+**الفرع:** `comprehensive-code-review`
+
+### 50.1 default خاص بمنصة وهدف البناء
+
+أضيف `kDefaultUseOsBackend` في `audio.h`:
+- `true` فقط إذا كان البناء على Windows ولم يُعرّف `AUDIO_EXTERNAL_BACKEND`.
+- `false` على الأنظمة الأخرى، وعلى Windows headless/external.
+
+وأصبح:
+`AudioConfig::useOsBackend = kDefaultUseOsBackend`.
+
+يتفق ذلك مع CMake الحالي:
+- `audio_engine` على Windows native لا يعرّف `AUDIO_EXTERNAL_BACKEND`، ولذلك يختار WASAPI افتراضياً.
+- `audio_engine` على المنصات غير Windows يعرّف `AUDIO_EXTERNAL_BACKEND`.
+- `audio_engine_headless` يعرّف `AUDIO_EXTERNAL_BACKEND` على كل المنصات، بما فيها Windows CI.
+
+بذلك لم يعد إنشاء `AudioConfig{}` افتراضياً على Linux أو على headless يطلب backend يرفضه المحرك لاحقاً.
+
+### 50.2 الحدود المسماة
+
+أضيفت ثوابت API في `audio.h`:
+- `kMinOutputSampleRate` و`kMaxOutputSampleRate`.
+- `kMinConfiguredVoices` و`kMaxConfiguredVoices`، مع الاحتفاظ بـ `kMaxVoices` كعدد افتراضي.
+- `kMaxAudioGain`.
+- `kMinVoicePitch` و`kMaxVoicePitch`.
+- `kLowPassBypassNyquistRatio`.
+
+استُخدمت هذه الثوابت في `Engine::initialize()` وعمليات play/update وmaster/ambient gain وlow-pass bypass بدلاً من تكرار literals في `audio_engine.cpp`.
+
+وُثقت حدود `AudioConfig` بجوار الحقول: مجال معدل الخرج، ومجال عدد الأصوات، واشتراط finite لـ masterVolume مع clamp إلى الحد المسموح.
+
+### 50.3 الاختبارات المصدرية
+
+أضيف `testAudioConfigTargetDefaultsAndLimits()` في `audio_tests.cpp` لتغطية:
+- توافق `AudioConfig{}.useOsBackend` مع `kDefaultUseOsBackend` ومع platform/target compile definitions.
+- القيم الافتراضية لمعدل الإخراج وعدد الأصوات.
+- رفض معدل إخراج أقل من الحد الأدنى أو أكبر من الأعلى.
+- رفض عدد أصوات دون الحد الأدنى أو فوق الحد الأعلى.
+- رفض masterVolume غير finite.
+- رفض قيم enum غير صالحة.
+- قبول حدود معدل الإخراج الدنيا والعليا مع الحد الأدنى والأعلى المسموحين لعدد الأصوات على headless engine.
+
+لم يُشغّل الاختبار ولم يُترجم.
+
+### 50.4 مراجعة ساكنة
+
+أُعيد جلب الملفات الثلاثة من الـCommit وتأكدنا من:
+- أن الافتراضي يتحكم به `AUDIO_EXTERNAL_BACKEND` و`_WIN32`، لا قيمة ثابتة واحدة لكل الأنظمة.
+- أن CMake الحالي ينشر `AUDIO_EXTERNAL_BACKEND` في الأهداف المقابلة.
+- أن شروط validation وعمليات gain/pitch/low-pass تستخدم الحدود المسماة.
+- إزالة literals المستهدفة من مواضع التنفيذ التي عولجت.
+
+هذه مراجعة مصدرية؛ لم يتم بناء أي هدف لإثبات تعريفات compile-time أو سلوك المنصات تنفيذياً.
+
+### 50.5 الحالة
+
+- لم يتم CMake configure أو Build أو CTest أو executable أو sanitizer.
+- لم تُغيّر حزم RP-02 إلى RP-08.
+- ما زال typed POSIX semaphore في `miniaudio.h` غير مطبق، كما هو موثق في القسم 47.
+- الحالة: **D-06 target defaults والحدود الرقمية مطبقة وموثقة؛ RP-01 ما زالت مفتوحة بسبب D-10 وبوابة المراجعة الساكنة التكاملية.**
