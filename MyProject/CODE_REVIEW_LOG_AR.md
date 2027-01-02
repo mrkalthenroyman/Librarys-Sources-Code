@@ -2506,3 +2506,296 @@ ma_job_queue_next يحرر slot الرأس القديم عند dequeue، ثم إ
 - لم تُعدّل أي ملفات source أو CMake أو tests، ولم يُشغّل build أو CTest أو executable. جميع إصلاحات السجل مقترحات فقط وتحتاج تنفيذ واختبار fault injection متعدد العمال وعلى 32/64-bit لاحقاً.
 
 **الخلاصة:** اكتملت إعادة تدقيق Resource Manager/queue وتأكيد findings 0080..0093. اتضح أن مركز المخاطر هو عدم جعل enqueue/order/state/ownership معاملة ذرية، وأن shutdown يعتمد على marker قابل للفشل في إعادة النشر. أضيفت ثلاث نتائج مستقلة حول ملكية custom backends، وسعة queue الفعلية، ونشر QUIT إلى بقية workers. الخطوة التالية هي تثبيت عقد job queue والإيقاف أولاً، ثم تصميم rollback لكل عمليات Data Buffer/Data Stream قبل تنفيذ أي إصلاح.
+
+---
+
+## 42. الخطة الرئيسية لإصلاح MyProject — Master Repair Plan v1.0
+
+**الحالة:** معتمدة كخريطة العمل الرئيسية للانتقال من المراجعة الساكنة إلى الإصلاح الشامل، ثم الاختبارات التنفيذية المتكاملة.  
+**تاريخ إعداد الخطة:** 2027-01-02.  
+**المستودع:** mrkalthenroyman/Librarys-Sources-Code.  
+**فرع الأساس:** comprehensive-code-review.  
+**Commit الأساس:** d7d8f0722dbafcd39e8a18a7a92e4d4da698ae22 — Audit Resource Manager lifecycle and job queue.  
+**Blob السجل قبل إضافة الخطة:** 3224fd68430ec02457d7650467aca30f729b90ea.  
+**Blob CMakeLists.txt عند إعداد الخطة:** 3341a76515b713f34a4f7a6bc0b29f5762cc9de3.  
+**Blob miniaudio.h عند خط الأساس:** 28fb95cfcbb529a30fa4a5c77b3f9dfbe031ef47.  
+**Blob miniaudio.h.orig عند خط الأساس:** 02d2a91841fbc1650f655457420434f6924a4745.
+
+### 42.1 الهدف والقرار المعتمد
+
+الهدف هو معالجة المشكلات والقيود وفجوات الاختبار والوثائق المسجلة في MyProject كمنظومة واحدة مترابطة، ثم إجراء مراجعة ساكنة نهائية لجميع التغييرات، وبعد ذلك فقط تشغيل البناء والاختبارات التنفيذية المتكاملة. لا نعتمد أسلوب التوقف لاختبار كل ملف فور تعديله؛ لأن آثار بعض التغييرات لا تظهر إلا عند تفاعل عدة ملفات أو subsystems، ولأن الاختبار الوسيط قد يدفعنا إلى التنقل بين ملفات لم تُحسم عقودها المشتركة بعد.
+
+**تسلسل العمل المعتمد:**
+
+1. حسم التصنيف والتصميم والاعتماديات لكل ملاحظة.
+2. تنفيذ التصحيحات المعتمدة على مستوى الحزم المترابطة، مع تسجيل تغييرات كل حزمة.
+3. إكمال تعديلات الاختبارات وCMake وأدوات التشغيل والتوثيق اللازمة، من دون تشغيلها بعد.
+4. إجراء مراجعة ساكنة تكاملية للتغييرات عبر المشروع كله، وإغلاق كل تعارض أو ملاحظة مفتوحة أو قرار غير محسوم.
+5. تثبيت commit مرشح للاختبار وتسجيل بصمته وبيئة اختباره.
+6. تنفيذ البناء والاختبارات المتكاملة، ثم تسجيل المشكلات الجديدة وإصلاحها وإعادة التحقق.
+
+هذه الخطة لا تفترض أن الملاحظات الـ212 كلها عيوب كود مؤكدة. كل ملاحظة يجب أن تحصل على قرار قابل للتدقيق: إصلاح برمجي، أو تغيير عقد/API، أو إضافة اختبار، أو توثيق قيد مقبول، أو استكمال دليل ومنشأ، أو إعادة تصنيف مبررة. لا تُجرى تغييرات لمجرد تحويل كل ملاحظة إلى diff.
+
+### 42.2 خط الأساس والنطاق
+
+- الجرد السابق مكتمل: 148/148 عنصراً وفق معيار الفحص المناسب لنوعه. هذا يعني اكتمال المراجعة الساكنة والجرد، وليس إصلاح المحتوى أو إثبات منشأ كل artifact.
+- عدد المعرّفات الفنية الفريدة المعتمد في أحدث قسم هو **212**: 96 خارج miniaudio.h.orig و116 ضمنها.
+- التوزيع حسب أحدث أولوية مسجلة في القسم 41: عالية 37؛ متوسطة إلى عالية 33؛ متوسطة 68؛ منخفضة إلى متوسطة 22؛ منخفضة 45؛ معلوماتية 3؛ معلوماتية إلى منخفضة 2؛ معلوماتية إلى متوسطة 1؛ غير محددة 1.
+- الأعداد السابقة تصف الأولوية المدونة، ولا تحل محل فرز المخاطر أو شروط التفعيل والمنصات أثناء تصميم كل إصلاح.
+- CMake الحالي يعرّف مكتبة audio_engine ومكتبة audio_engine_headless، ويبني audio_tests وminiaudio_fader_tests، ويعرّف على Windows اختبارات WASAPI الثلاثة: wasapi_smoke_test وwasapi_diagnostic_test وwasapi_auto_diagnostic_test. يسجل CTest حالياً audio_engine_tests وminiaudio_fader_tests فقط. يجب الحفاظ على هذا الفصل وفهم الغرض من كل target قبل تغيير الربط أو التسجيل.
+- نتائج البناء والاختبارات المحفوظة في test-results وbuild/ هي أدلة تاريخية مرتبطة بالـ commit والبيئة التي أنتجتها؛ لا تعتبر تحققاً من أي تصحيح سيُنفذ بعد خط الأساس الحالي.
+- INV-0001..INV-0006 قيود/سجلات جرد ومنشأ مستقلة عن عداد findings الـ212؛ لا تضاف إلى عددها ولا تُغلق تلقائياً عند إصلاح الكود.
+
+**حدود ملفات miniaudio:**
+
+- MyProject/miniaudio.h هو ملف التنفيذ/التكامل المرشح الذي تستهدفه تغييرات المكتبة داخل المشروع.
+- MyProject/miniaudio.h.orig مرجع مقارنة محفوظ؛ يبقى للقراءة فقط ولا تُطبق عليه إصلاحات المشروع.
+- يجب فحص كل إصلاح مقترح مقابل النسخة الفعلية miniaudio.h، لا افتراض أن كل نتيجة مسجلة في .orig موجودة بالصيغة نفسها في الملف المرشح.
+- ma-fork 1.2 والتصحيحات المستقلة خارج MyProject لا تُدمج تلقائياً ضمن هذه الخطة. تبقى 1.2 مستقلة؛ ولا يكون إصدار 1.3 شرطاً لاستمرار إصلاح MyProject. أي تصحيح خارجي يُقترح نقله يجب توثيق منشئه، ومقارنته بالكود الحالي وupstream، وفحص تعارضه واعتمادياته، ثم اتخاذ قرار مستقل بشأنه.
+
+### 42.3 قواعد التنفيذ غير القابلة للتجاوز
+
+1. **لا تشغيل قبل إغلاق الإصلاح الشامل:** لا build، ولا CMake configure، ولا CTest، ولا تشغيل executable أو test binary أو sanitizer أثناء حزم الإصلاح. يسمح بالقراءة والمقارنة والتحليل الساكن وتعديل ملفات الاختبار وCMake وأدوات التشغيل، لكن لا يسمح بتنفيذها.
+2. **المصدر المرجعي لا يُستبدل عشوائياً:** لا تستبدل miniaudio.h كاملاً بـ upstream أو ma-fork، ولا تنقل patch لمجرد أنه يطبق فرقاً سابقاً؛ كل نقل يجب أن يحافظ على تغييرات المشروع المعتمدة ويحل التعارضات صراحة.
+3. **الملاحظات لا تُغلق بالتعديل وحده:** تنفيذ تعديل يغير حالة الملاحظة إلى «مطبق — بانتظار المراجعة الساكنة»، وبعد المراجعة إلى «مراجع ساكناً — بانتظار الاختبار». لا تصبح «متحققاً منها» قبل وجود نتيجة اختبار مناسبة مرتبطة بالـ commit.
+4. **القيود والمخاطر المشروطة لا تتحول إلى bugs مؤكدة:** نحافظ على درجة اليقين وشروط التفعيل والمنصة لكل finding. مثال ذلك CR-ORIG-0073 وCR-ORIG-0076، اللذان يحتاجان إثبات عقد البيئة المستهدفة، ولا يصح وصفهما كـ use-after-free أو leak مؤكد قبل ذلك.
+5. **لا دمج للأسباب المتشابهة دون إثبات:** تبقى الملاحظات ذات مراحل الفشل المختلفة منفصلة، حتى لو اشتركت في primitive أو subsystem واحد؛ خصوصاً init مقابل start، وفشل enqueue الأول مقابل فشل إعادة النشر، وفقدان ملكية node مقابل order gap في buffer/stream.
+6. **لا تعديلات واسعة غير مرتبطة:** كل تغيير source يجب أن يرتبط بمعرف finding أو قرار تصميمي موثق، مع تحديد الملفات المتأثرة والآثار الجانبية المتوقعة.
+7. **الحفاظ على التتبع:** تسجل commits منطقية حسب الحزمة أو مجموعة التغييرات، مع إبقاء إعادة التراجع ممكنة. لا يشترط commit لكل ملف، ولا يعني التقسيم إلى commits أننا نشغّل الاختبارات بينها.
+8. **عدم الكتابة فوق الأدلة التاريخية:** لا نعدل سجلات التشغيل القديمة أو manifests أو reference_artifacts لإظهار نتائج جديدة. تحفظ نتائج الاختبارات المستقبلية في مجلد جلسة جديد مع ربطها بالـ commit الفعلي.
+9. **التغطية ليست نجاحاً تنفيذياً:** إضافة test case أو CMake target لا تغلق finding قبل تشغيله لاحقاً ورؤية نتيجته. وكذلك نجاح CTest لا يثبت سلامة WASAPI أو جميع backends.
+
+### 42.4 حزم الإصلاح الرئيسية وتغطية المعرّفات
+
+تُسند كل finding إلى حزمة رئيسية واحدة في الجدول التالي منعاً لازدواج عدّها. قد تذكر حزم أخرى معرفاً باعتباره dependency أو test linkage، لكن مالك الإصلاح الأساسي يظل الحزمة المسندة إليه.
+
+| الحزمة | النطاق والمسؤولية الأساسية | المعرّفات المسندة | العدد |
+|---|---|---|---:|
+| RP-01 | عقود الواجهة العامة والداخلية، primitives المشتركة، التزامن والملكية في واجهات Audio Engine | CR-AUDIOH-0001..0020؛ CR-INTERNAL-0001..0008؛ CR-ORIG-0001..0003 | 31 |
+| RP-02 | Job Queue وSemaphore consumers وResource Manager والعمال والـ jobs والـ data buffers/streams | CR-ORIG-0080..0093؛ CR-ORIG-0113..0116 | 18 |
+| RP-03 | دورة حياة backends متعددة المنصات، init/start/stop/uninit، duplex، reroute، callbacks والموارد الأصلية | CR-ORIG-0004..0076 | 73 |
+| RP-04 | Node Graph topology، data sources، decoder boundaries، FLAC/Vorbis وWAV/AIFF/RIFF | CR-ORIG-0077..0079؛ CR-ORIG-0094..0098؛ CR-ORIG-0109..0112 | 12 |
+| RP-05 | Engine الداخلي في miniaudio، ملكية الصوت والـ listeners والوقت وseek/fade handoff والاختبارات الخاصة به | CR-ORIG-0099..0108؛ CR-MINIAUDIO-0001..0006؛ CR-FADETEST-0001..0003 | 19 |
+| RP-06 | محرك المشروع المخصص: API/handles، Engine lifecycle، DSP، legacy layer، cache وPCM ownership | CR-ENGINE-0001..0003؛ CR-DSP-0001..0003؛ CR-LEGACY-0001..0006 | 12 |
+| RP-07 | WASAPI داخل محرك المشروع، تشخيص الأجهزة، الاختبارات التفاعلية والآلية وقياس endpoint | CR-WASAPI-0001..0004؛ CR-AUTODIAG-0001..0011؛ CR-DIAG-0001..0005؛ CR-SMOKE-0001..0003 | 23 |
+| RP-08 | بناء المشروع واختباراته وأدوات التشغيل والتوثيق وادعاءات النتائج والمنشأ | CR-CMAKE-0001..0007؛ CR-TEST-0001..0003؛ CR-SCRIPT-0001..0003؛ CR-README-0001..0005؛ CR-REPORT-0001..0005؛ CR-V2CHANGE-0001 | 24 |
+| **المجموع** | **تغطية المعرّفات الفريدة دون تكرار** | **جميع CR المعتمدة في الأقسام السابقة** | **212** |
+
+#### RP-01 — عقود الواجهات والتزامن والأساس المشترك
+
+**الهدف:** تثبيت ما تعنيه الواجهات العامة والداخلية، وحدود الملكية والعمر، ودلالات النجاح والفشل، والأنواع والأحجام على المنصات المختلفة، قبل بناء مسارات أعلى اعتماداً عليها.
+
+محاور التصميم:
+- حسم نوع التخزين الصحيح للـ semaphore على Linux وتوافقه مع تعريف البنية العامة، وعدم الاعتماد على cast لا يحول نوع الكائن.
+- توحيد التحقق من initialValue ونتائج init/release/wait، وضمان ألا يعلن أي مكون نجاح التهيئة إذا فشل primitive داخلي.
+- مراجعة عقود audio.h وaudio_internal.h، خصوصاً concurrency، والـ handles، والـ fallback، والتوقيت، والـ telemetry، وقواعد البيانات/الـ PCM.
+- تثبيت سياسة واضحة لـ callbacks وreal-time: ما يمكن أن يحدث داخل callback، وما يجب تأجيله، وكيفية ضمان quiescence قبل تحرير الموارد.
+- حسم API input validation وNULL/enums/range والحالات الرقمية والـ frame units، وتحديد أي القيم ترجعها getters عند الفشل.
+- توثيق القيود المتعمدة بدلاً من تركها افتراضات ضمنية.
+
+**بوابة الخروج:** عقد موثق لكل primitive وواجهة متأثرة؛ نتائج أخطاء متسقة؛ قرارات ملكية وعمر واضحة؛ ومراجعة ساكنة لكل call sites المتأثرة. لا نبدأ RP-02 قبل تثبيت semaphore ونتائج التهيئة اللازمة له.
+
+#### RP-02 — Job Queue وResource Manager
+
+**الهدف:** جعل نشر الوظائف وإيقاف العمال وإدارة حالة الموارد متسقة تحت النجاح والفشل، دون الاعتماد على queue slot عادي كآلية إيقاف وحيدة إذا كان قابلاً للنفاد.
+
+محاور التصميم:
+- تحديد السعة الفعلية للـ queue، وتمثيل slot، وdummy head، ومنع alias/off-by-one.
+- تصميم startup transactional للعمال: إذا فشل إنشاء عامل لاحق، يجب إيقاف العمال السابقين وانتظارهم قبل تحرير أي بنية أو primitive يستخدمونها.
+- تصميم shutdown لا يمكن أن يعلق بسبب امتلاء queue أو فشل إعادة نشر QUIT. يجب أن تكون wakeup/stop semantics مضمونة وقابلة للتدقيق.
+- إظهار نتائج post/requeue للـ caller أو وجود مسار موثوق لاسترداد الوظيفة؛ لا يجوز إسقاط error وإبقاء execution order منتظراً لوظيفة ضائعة.
+- جعل تغييرات ownership/state/order معاملة متسقة: إما ضمان enqueue ثم commit للحالة، أو rollback كامل عند الفشل، أو وجود pending-operation state موثق وقابل للاسترداد.
+- مراجعة custom decoding backend ownership، node identity/hash collisions، notification init وwait، وسلوك decoder read/seek داخل stream pages.
+- فحص overflow في حساب array allocations كتحصين مستقل حتى لو لم يُرفع finding منفصل.
+
+**بوابة الخروج:** مصفوفة lifecycle تغطي init success/partial failure/uninit، وqueue full، وpost failure، وworker creation failure، وmulti-worker stop، وout-of-order requeue، وdecoder failure، وretry. يجب أن تظل كل حالات execution order قابلة للتقدم أو تنتهي بخطأ معلوم لا بحالة معلقة. ترتبط CR-ORIG-0081 وCR-ORIG-0099 بملكية Engine للـ Resource Manager؛ لذلك لا نعتبر cleanup Engine مكتملاً قبل هذه الحزمة.
+
+#### RP-03 — دورة حياة backends متعددة المنصات
+
+**الهدف:** توحيد مبادئ partial-init/start/stop/teardown مع احترام اختلاف عقود API الأصلية لكل backend، لا فرض تطبيق واحد غير ملائم على الجميع.
+
+التقسيم الداخلي:
+- Windows: WASAPI العام في miniaudio، DirectSound، WinMM، ownership للـ headers/buffers، ونتائج reset/unprepare/close.
+- POSIX: ALSA وPulseAudio وJACK وsndio وaudio4 وOSS؛ poll/wakeup، stream state، handles، port arrays، callbacks وإدارة الـ mainloop.
+- Apple: CoreAudio listeners، mutexes، callback lifetime، tracking والتخلص من الموارد.
+- Android: AAudio وOpenSL/ES، partial initialization، buffer queues، duplex، callbacks والـ drain.
+- Null/Web Audio: event/semaphore lifecycle، permissions غير المتزامنة، MediaStream/AudioContext، Worklet scope وstack lifetime.
+- الحالات المشتركة: reroute، default-device tracking، capture/playback duplex، ونتائج stop/start errors.
+
+**قواعد خاصة:** لا ندمج فشل init مع فشل start؛ ولا نعد notification دليلاً على نجاح reroute؛ ولا نعتبر resource محرراً لمجرد استدعاء close إذا لم تثبت ملكية driver/OS انتهاءها. يجب توثيق macros التي تفعل كل مسار، والمنصات التي لم تتوفر بيئة تحقق لها.
+
+**بوابة الخروج:** لكل backend ضمن نطاق الدعم جدول موارد وخطوات init/start/stop/uninit، مع rollback واضح لكل نقطة فشل، وتوثيق ما هو مؤكد وما يحتاج toolchain أو جهازاً فعلياً لاحقاً.
+
+#### RP-04 — Node Graph وData Sources وDecoders
+
+**الهدف:** تثبيت invariants البنية graph وحدود البيانات قبل الاعتماد عليها من Engine أو streams.
+
+محاور التصميم:
+- صحة linked lists وownership locks عند attach/detach ونقل output buses.
+- منع الدورات أو كشفها قبل الوصول إلى processing recursion.
+- rollback للعقد القياسية وDSP nodes عند فشل التخصيص أو التسجيل.
+- التحقق من حالات initialState وNULL guards في واجهات العقد.
+- توحيد وحدات frames/bytes/samples وchecked arithmetic في data sources وFLAC/Vorbis.
+- إصلاح حدود chunks والـ offsets والـ remaining bytes في WAV/AIFF/RIFF، مع رفض malformed/truncated inputs قبل استعمال بياناتها.
+- ربط هذا العمل بـ RP-02: decoder page read/seek failures يجب أن تنتقل إلى حالة stream صحيحة لا إلى success زائف.
+
+**بوابة الخروج:** invariants للـ graph، وفشل attach/detach دون فساد topology، وحدود decoder موثقة، وحسابات آمنة عند الملفات الكبيرة والـ chunks المبتورة. لا تُختبر ملفات malformed فعلياً قبل بوابة الاختبار النهائية، لكن تُجهز حالات الاختبار المطلوبة ضمن RP-08.
+
+#### RP-05 — miniaudio Engine وSeek/Fade integration
+
+**الهدف:** معالجة دورة حياة الأصوات والـ listeners والساعة ومزامنة الطلبات بين control thread وaudio thread، مع عدم إدخال regression في النسخة المرشحة.
+
+محاور التصميم:
+- cleanup عند فشل إنشاء الصوت المضمن أو attach، بعد تثبيت RP-02 وRP-04.
+- اختيار listener الافتراضي وتغيير pinned/closest بصورة صحيحة.
+- فصل source-frame timebase عن output-frame/node timebase.
+- تصميم mailbox/sequence/generation coherent للـ seek والـ fade؛ كل طلب يجب أن يُستهلك مرة واحدة، وألا يمحو consumer طلباً أحدث.
+- فصل نتيجة قبول الطلب غير المتزامن عن نتيجة التنفيذ الفعلي، وعدم ابتلاع decoder seek failures.
+- التحقق من cursor output pointers وNULL guards وfinite pitch، وفحص نتائج range/loop.
+- إصلاح تصادم sentinel مع قيمة عامة صالحة وسياسة time scheduling.
+- مراجعة التغييرات المحلية في miniaudio.h مقابل miniaudio.h.orig وupstream 0.11.26، ونقل التصحيح إلى الملف المرشح فقط بعد إثبات انطباقه.
+- ربط CR-MINIAUDIO-0001/0003 وCR-ORIG-0108 ضمن بروتوكول fade واحد من حيث التصميم، مع إبقائها findings منفصلة لكونها في ملفات/نسخ مختلفة. وينطبق الأمر نفسه على seek في CR-ORIG-0102.
+- حسم compile coverage في CR-MINIAUDIO-0005، وسلامة test harness في CR-FADETEST-0001..0003 قبل الاختبار النهائي.
+
+**بوابة الخروج:** بروتوكول موثق للطلب والإقرار والنتيجة؛ وحدات زمنية معلومة؛ rollback صحيح عند الفشل؛ ومراجعة source diff لكل موضع في miniaudio.h. لا تعتبر سلامة atomic field مفردة دليلاً على اتساق payload متعددة الحقول.
+
+#### RP-06 — محرك المشروع المخصص وDSP وLegacy
+
+**الهدف:** جعل محرك المشروع الخاص متوافقاً مع عقود RP-01 ومع دورة الحياة والـ backend والـ graph في الحزم السابقة.
+
+محاور التصميم:
+- توافق واجهة audio.h مع التنفيذ الفعلي في audio_engine.cpp وaudio_legacy.cpp.
+- سلامة إنشاء backend والتعامل مع bad_alloc/exception boundaries ومسارات فشل startup.
+- ضمان أن update accepted يُطبق فعلاً أو تُعاد نتيجة رفض/إلغاء واضحة.
+- checked arithmetic لإعدادات distance/time/range والـ PCM frame counts.
+- مراجعة sinc/resampling behavior، واختبار جودة interpolation والطور دون تغيير أرقام أو coefficients بلا معيار قياس.
+- جعل cache identity والعمر والـ invalidation واضحين؛ pointer equality وحده ليس هوية asset ثابتة.
+- فصل ميزانية الذاكرة عن عدد cache entries، وقياس كلفة one-shot copies قبل أي optimization.
+- توضيح قيود legacy render ومنع concurrent mixing إذا لم يكن ذلك مسموحاً بالعقد.
+- إبقاء القيود/التحسينات منخفضة الأولوية منفصلة عن عيوب الصحة والسلامة.
+
+**بوابة الخروج:** واجهة المشروع ومصادره متوافقة، وملكية PCM/cache معروفة، ولا توجد عملية تقبل أوامر ثم تتجاهلها بصمت، مع وجود اختبارات مناسبة مضافة ضمن RP-08.
+
+#### RP-07 — WASAPI في محرك المشروع وصحة التشخيص
+
+**الهدف:** فصل صحة backend الفعلية عن جودة أدوات التشخيص، حتى لا نعتبر وصول notification أو peak meter وحده دليلاً على نجاح الجهاز أو التعافي أو سماع إشارة المحرك.
+
+محاور التصميم:
+- مراجعة endpoint discovery/removal/state transition والـ reroute في audio_wasapi.cpp.
+- وضع حدود زمنية وانتظار startup واضح وعدم ترك diagnostic ينتظر إلى الأبد.
+- ضمان cleanup لموارد COM في كل مسارات OOM/exception، وعدم تحرير observer قبل نجاح إلغاء التسجيل أو وجود سياسة lifetime آمنة.
+- جعل callbacks لا تحجب ولا ترمي استثناءً عبر COM boundary.
+- تصنيف notification حسب endpoint/flow/role/property/event، وعدم اعتبار capture/property-only حدثاً كأنه render endpoint transition.
+- ربط الحدث بالزمن وبـ recovery state machine، وفصل observed notification عن proven transition وعن successful recovery.
+- التمييز بين endpoint peak وAudio Engine test-tone attribution؛ عند الحاجة نستخدم loopback/correlation بدلاً من نسبة أي peak إلى المحرك.
+- تصحيح مراحل الاختبار التفاعلي، والـ one-shot timing، وskip/completed transitions، وشرط final health.
+- جعل logger وsummary parser يبلغان عن فشل الكتابة أو فقدان السجلات.
+
+**بوابة الخروج:** لا تصدر أداة التشخيص PASS لخاصية لم تثبتها؛ ويكون لكل status معنى واضح، ولكل مرحلة انتقال صحيحة، ولكل نتيجة أدلة خام وسجل تفسير. تبقى الاختبارات التي تتطلب تغيير جهاز فعلي/فصل كابل مرتبطة بالتجهيز المتاح لاحقاً.
+
+#### RP-08 — CMake والاختبارات وأدوات التشغيل والتوثيق والمنشأ
+
+**الهدف:** تجهيز المشروع ليكون قابلاً للتحقق وإعادة إنتاج الأدلة بعد تنفيذ إصلاحات المصدر.
+
+محاور العمل:
+- حسم تصميم أهداف CMake وفصل native عن headless، وتقليل تسريب definitions/include paths، وتجنب تكرار source lists غير الضروري.
+- الحفاظ على Windows native test targets وعدم الخلط بينها وبين CTest offline targets.
+- إصلاح فشل setup ومسارات assertions التي تقبل NaN أو تقرأ output غير صالح، وإضافة invariants وnegative-path tests.
+- إضافة حالات اختبار مُعدة مسبقاً للحزم الأخرى: allocation failure، queue full، worker start/stop، decoder malformed input، graph cycle، seek/fade interleaving، sample-rate mismatch، device reroute، diagnostics parser وstate machine.
+- إصلاح فحص compiler/cache paths في script، وتقوية parsing وsummary دون إسقاط أدلة.
+- مزامنة README والتقرير وV2/V3 changelogs مع التنفيذ الفعلي فقط؛ لا توصف قدرات أو نتائج غير مثبتة.
+- حسم ادعاءات CI وملفات archive manifests وsource/build provenance ضمن INV-0001..0006 وCR-REPORT findings. لا تنشأ ادعاءات CI جديدة قبل وجود workflow ونتائج مرتبطة بالـ commit.
+- حفظ كل الاختبارات المقترحة في مصادر test files أو ملفات دعم موثقة، ولكن لا تُشغّل في هذه المرحلة.
+
+**بوابة الخروج:** targets وأدوات التشغيل والاختبارات والوثائق متسقة مع المصدر النهائي، ولا توجد test harness defects تمنع الوثوق بالنتيجة. جميع test commands المتوقعة موثقة قبل أول تشغيل.
+
+### 42.5 الاعتماديات وترتيب الإنجاز
+
+الترتيب الأساسي هو:
+
+**RP-01 → RP-02 → RP-03 → RP-04 → RP-05 → RP-06 → RP-07 → RP-08 → Static Integration Gate → Integrated Test Gate**
+
+التفسير والاعتماديات الإضافية:
+
+- RP-01 يسبق RP-02 لأن queue يعتمد على primitive صحيح ونتيجة init موثوقة.
+- RP-02 يسبق cleanup النهائي في RP-05؛ CR-ORIG-0081 قد يترك workers يستخدمون Resource Manager بعد فشل init، ويرتبط ذلك مباشرةً بـ CR-ORIG-0099.
+- RP-03 يحتاج عقود partial lifecycle من RP-01. يمكن تحليل backends بالتوازي ذهنياً مع RP-02، لكن لا تعتمد تغييراتها قبل ثبات قواعد الملكية والrollback العامة.
+- RP-04 يعتمد على RP-02 في data-stream jobs، ويجب أن يسبق اعتماد Engine على attach/topology.
+- RP-05 يعتمد على Resource Manager وNode Graph، ويتشارك mailbox/fade design مع findings في النسخة المرشحة.
+- RP-06 يعتمد على RP-01 وعلى قرارات backend/graph/engine ذات الصلة.
+- RP-07 يعتمد على lifecycle/backend state من RP-03 وRP-06؛ صحة telemetry لا تصلح backend broken state.
+- RP-08 يُجهز test cases وCMake/docs أثناء تنفيذ الحزم عند الحاجة، لكن لا يفتح بوابة التشغيل. إغلاقه النهائي يتم بعد استقرار واجهات الحزم.
+- يمكن إعادة ترتيب مسألة داخل حزمة إذا أثبت الدليل اعتماداً جديداً؛ لكن يجب توثيق السبب وتحديث الجدول قبل التنفيذ، لا القفز بين الملفات بسبب نتيجة runtime لم تحدث بعد.
+
+### 42.6 دورة العمل داخل كل حزمة
+
+قبل تعديل أي source في الحزمة:
+
+1. استخراج جميع findings المسندة إليها وقراءة سياقها الأصلي، لا الاكتفاء بعنوان أو priority.
+2. جلب blobs الحالية لكل الملفات المتأثرة والتحقق من أنها لم تتغير عن baseline أو تسجيل تغيرها.
+3. بناء dependency map للـ functions/types/callers/callbacks/ownership ومسارات الخطأ.
+4. وضع design decision واضح يتضمن invariants وسلوك failure/rollback وAPI compatibility والمنصات المستهدفة.
+5. حصر كل ملف source/header/CMake/test/doc الذي سيتغير، وكل ملف يجب عدم تغييره.
+6. حسم findings المتشابهة ومنع التكرار دون دمج failure paths مستقلة.
+7. تنفيذ التصحيحات المرتبطة بالحزمة مع commits منطقية وسجل تغيير يذكر المعرفات.
+8. فحص static diff كاملاً ومقارنة مواضع miniaudio مع المرجع، وتتبع كل caller/consumer المتأثر.
+9. نقل الحالة إلى «مراجع ساكناً — ينتظر الاختبار» فقط بعد التأكد من أن التغييرات لا تكسر العقود المجاورة.
+10. الانتقال للحزمة التالية بعد توثيق النتيجة والاعتماديات المفتوحة.
+
+### 42.7 بوابة الإغلاق الساكن الشامل قبل الاختبار
+
+لا يبدأ أي بناء أو تشغيل حتى تتحقق الشروط جميعاً:
+
+- لكل معرف من الـ212 قرار نهائي مسجل؛ لا تبقى finding بلا owner أو disposition.
+- كل إصلاح معتمد نُفذ في الملف الصحيح، وكل قيد مقبول موثق بمبرراته وحدود دعمه.
+- جميع تغييرات المصدر والترويسات وCMake والاختبارات والأدوات والوثائق راجعت ساكناً، وليس فقط diff الملف الذي بدأ منه الإصلاح.
+- لا توجد تعارضات أو duplicate implementations أو stale declarations أو mismatched ownership/lifecycle contracts.
+- كل function/API تغيرت تمت مراجعة callers وcallees والـ callbacks ومسارات النجاح والفشل والتنظيف الخاصة بها.
+- راجعنا target graph وربط native/headless وcompile definitions وpublic/private include/link interfaces بعد تغييرات CMake.
+- صارت كل test cases المطلوبة موجودة أو موثقة كمتعذرة مع سبب؛ لا يوجد اعتماد على test source غير مترجم أو assertion غير موثوق.
+- جرى تحديث المخطط والعدادات والحالة وربط ملفات المصدر بآخر Blob SHAs.
+- يثبت سجل الإغلاق أن مراجعة التكامل انتهت على commit واحد ثابت، وأنه لا توجد تغييرات غير مسجلة في working scope.
+
+عند تحققها فقط نسجل **STATIC_REPAIR_COMPLETE** ونسمح ببدء بوابة الاختبارات.
+
+### 42.8 خطة الاختبار التنفيذي بعد الإغلاق
+
+يبدأ الاختبار بإنشاء جلسة جديدة لا تستبدل النتائج التاريخية، ويحتوي سجلها على: commit SHA، branch، OS/build number، architecture، compiler/version، CMake/Ninja/CTest versions، options/macros، commands الكاملة، exit codes، hashes للـ binaries، logs الخام، وملخص لا يخفي الفشل أو skipped/inconclusive.
+
+تتضمن الخطة النهائية - بحسب الأدوات والمنصات المتاحة - المحاور التالية:
+
+1. **Configure/build:** clean configure ثم بناء targets الأصلية وHeadless واختبارات المكتبة وأدوات WASAPI، مع الاحتفاظ بسجلات كل target.
+2. **Unit/offline:** CTest والاختبارات المنفردة، وإثبات أن كل executable الجاري اختباره بُني من commit الحالي لا من artifact قديم.
+3. **Fault injection/lifecycle:** تخصيص يفشل، queue full، partial worker creation، shutdown مع producer نشط، notification failures، resource rollback، COM failures، backend partial init/start/stop.
+4. **Concurrency/real-time:** تداخل control/audio requests، seek/fade generation، callback constraints، node graph attach/detach، multi-worker ordering، teardown/quiescence.
+5. **Data/decoder:** malformed/truncated WAV/AIFF/RIFF، FLAC/Vorbis boundaries، large sizes، offset/padding، overflow، seek/read failure، mixed sample rates.
+6. **DSP/Engine:** resampling accuracy/phase، timing، listener selection، pitch finite range، range/loop application، cache identity/ownership، one-shot and ambient paths.
+7. **Windows native audio:** WASAPI device initialization، endpoint removal/reconnect، default-device changes، capture/playback/duplex حيث ينطبق، smoke test، automated diagnostics، interactive test عند الحاجة، وتحديد ما إذا كان الصوت مسموعاً لا مجرد وجود peak.
+8. **Platform coverage:** compile/target matrix للمسارات المفعلة في Linux/Windows/macOS/iOS/Android/Web وغيرها ضمن نطاق الدعم الفعلي. ما يحتاج جهازاً أو SDK غير متاح يسجل كـ not run مع السبب، لا كنجاح.
+9. **Sanitizers/static tooling:** تشغيل الأدوات الملائمة بعد تحديد compiler/runtime الفعلي، مع عدم استنتاج نجاح sanitizer من وجود imports أو symbols داخل binary.
+10. **Regression:** بعد إصلاح أي مشكلة تظهر في هذه المرحلة، يعاد الاختبار المستهدف ثم المجموعة المتأثرة، ثم regression set الكامل المناسب قبل إعلان الثبات.
+
+**قاعدة النتائج:** كل تشغيل يحصل على نتيجة منفصلة: PASS أو FAIL أو INCONCLUSIVE أو SKIPPED أو NOT RUN. لا ندمج النجاح الأساسي مع نجاح hot-plug/recovery، ولا نعتبر peak endpoint دليلاً على أن إشارة الاختبار هي مصدره.
+
+### 42.9 إدارة المشكلات الجديدة بعد الاختبار
+
+- تبقى معرّفات CR الحالية ثابتة ولا يعاد استعمالها.
+- كل مشكلة جديدة لها finding ID جديد، ووصف إعادة إنتاج، والـ commit المتأثر، والبيئة، والسجل الخام، والأثر، والتصنيف ودرجة اليقين.
+- لا ننسب المشكلة إلى آخر ملف تم تعديله دون تحليل السبب.
+- نحدد هل المشكلة regression من تصحيح جديد، أو عيباً سابقاً لم تكشفه المراجعة، أو قيد بيئة/driver، أو خللاً في أداة الاختبار.
+- نصلح مجموعة الأسباب المتصلة، ثم نعيد الاختبارات المتأثرة؛ لا نكتفي بإعادة اختبار الحالة التي ظهر فيها العرض فقط.
+- إذا استدعى الإصلاح تغيير عقد مشترك، نعيد فتح كل الحزم المعتمدة على ذلك العقد ونراجعها ساكناً.
+
+### 42.10 تعريف النجاح النهائي
+
+يُعتبر مشروع MyProject قد اجتاز دورة الإصلاح والتحقق عندما:
+
+- تمت تسوية كل finding بقرار موثق، ولم تبقَ إصلاحات لازمة مخفية تحت حالة «معلوماتية» أو «منخفضة».
+- اكتملت مراجعة التغييرات الساكنة وأصبحت نتيجة STATIC_REPAIR_COMPLETE مثبتة على commit معروف.
+- نجح البناء والاختبارات المحددة لكل target/منصة متاحة، أو سجلت القيود غير المنفذة بوضوح دون ادعاء نجاح.
+- عولجت كل FAILs وregressions أو قُبلت بقيود مبررة ومحددة.
+- أصبح سجل النتائج قابلاً لإعادة الإنتاج، ويربط كل نتيجة بالمصدر والـ binary والـ toolchain والـ command الفعلي.
+- حُدث هذا السجل ليعكس الحالة النهائية، مع إبقاء الأدلة التاريخية كما هي.
+
+**الحالة عند اعتماد هذه الخطة:** التخطيط الرئيسي موثق؛ لا توجد إصلاحات source منفذة بموجب هذه الخطة بعد؛ لم يُشغّل build أو CMake configure أو CTest أو أي executable أثناء إعدادها. أول عمل تنفيذي لاحق يبدأ بـ RP-01: إغلاق تصميم عقود الواجهة والتزامن قبل تغيير المصدر.
+
