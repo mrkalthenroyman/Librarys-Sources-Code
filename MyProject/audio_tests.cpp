@@ -641,10 +641,13 @@ void testAmbientStatsSeparateFromRegularVoices() {
     CHECK(stats.activeAmbientVoices == 2);
     CHECK(stats.activeTotalVoices == 2);
 
-    /* The second regular play steals the first into a fading tail. */
+    /* Give the first regular voice a non-zero envelope before stealing it into a tail. */
     const auto first = engine.play2D(buffer, 0.5f, 1.0f, true);
-    const auto second = engine.play2D(buffer, 0.5f, 1.0f, true);
     CHECK(static_cast<bool>(first));
+    engine.renderFramesFloat(output.data(), 32);
+    CHECK(engine.getStats().activeVoices == 1);
+
+    const auto second = engine.play2D(buffer, 0.5f, 1.0f, true);
     CHECK(static_cast<bool>(second));
     engine.renderFramesFloat(output.data(), 32);
 
