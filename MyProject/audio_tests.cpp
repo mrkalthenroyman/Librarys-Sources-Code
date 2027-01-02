@@ -707,6 +707,12 @@ void testPlayViewRejectsInvalidRequestBeforeAcceptance() {
     auto buffer = SoundBuffer::create(pcm, 4, 48000, 1);
     CHECK(static_cast<bool>(buffer));
     const auto validView = buffer->view();
+
+    Engine uninitialized;
+    CHECK(!uninitialized.trySetAmbient2D(validView, 0.5f));
+    CHECK(!uninitialized.trySetAmbient3D(validView, {10.0f, 0.0f, 0.0f}, 0.5f));
+    CHECK(uninitialized.getStats().activeAmbientVoices == 0);
+
     const float nan = std::numeric_limits<float>::quiet_NaN();
     const float infinity = std::numeric_limits<float>::infinity();
 

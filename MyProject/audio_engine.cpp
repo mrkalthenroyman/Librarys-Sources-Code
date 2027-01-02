@@ -892,7 +892,8 @@ void Engine::setAmbient2D(const SoundBufferPtr& b, float v) {
     (void)trySetAmbient2D(b, v);
 }
 bool Engine::trySetAmbient2D(const SoundBufferView& b, float v) {
-    if (!b.valid() || !std::isfinite(v)) return false;
+    if (!impl_->initialized.load(std::memory_order_acquire) ||
+        !b.valid() || !std::isfinite(v)) return false;
     auto owner = impl_->resolve(b);
     if (!owner) return false;
     return impl_->ambient(Type::Ambient2, owner, {}, v, b.samples);
@@ -915,7 +916,8 @@ void Engine::setAmbient3D(const SoundBufferPtr& b, const Vec3& pos, float v) {
     (void)trySetAmbient3D(b, pos, v);
 }
 bool Engine::trySetAmbient3D(const SoundBufferView& b, const Vec3& pos, float v) {
-    if (!b.valid() || !finite(pos) || !std::isfinite(v)) return false;
+    if (!impl_->initialized.load(std::memory_order_acquire) ||
+        !b.valid() || !finite(pos) || !std::isfinite(v)) return false;
     auto owner = impl_->resolve(b);
     if (!owner) return false;
     return impl_->ambient(Type::Ambient3, owner, pos, v, b.samples);
