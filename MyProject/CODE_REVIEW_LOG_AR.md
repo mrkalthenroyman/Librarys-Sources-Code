@@ -4020,3 +4020,83 @@ std::atomic<uint64_t> الحالي يكتب من render وقد لا يكون loc
 - لم يتم Build أو CTest أو تشغيل أي executable أو sanitizer.
 - ما زال D-10 الخاص بتخزين POSIX semaphore في `MyProject/miniaudio.h` غير مطبق؛ لم تتغير بصمة الملف الكبيرة.
 - الحالة: **D-08 ووسيلة قياس CR-INTERNAL-0007 وتصحيح preprocessor ضمن D-09 مطبقة مصدرّياً؛ RP-01 لا تزال مفتوحة بسبب D-10 والمراجعة الساكنة التكاملية النهائية.**
+
+
+
+
+## 53. RP-01 — استكمال إحصاءات الصوت والتوافق القديم وقياس حجم Impl
+
+**تاريخ التنفيذ:** 2027-01-02  
+**الفرع:** `comprehensive-code-review`  
+**Commits المصدرية المرتبطة:**
+- `6dc043bc9c3ae37377781679ae2325e32f60a053` — aggregate Ambient stats وImpl footprint metric.
+- `29199e1d2e365eb93b1317e19388a6a2af1c7932` — جعل default `MAX_CHANNEL` صالحاً للـpreprocessor.
+- `93ea07e767254542a29bfd1b74dbda89b05d9159` — تغطية regular/ambient/tails في الاختبارات.
+- `5cb931962fc741941dee2a1749e58d065946a699` — ضمان وجود tail حي قبل قياسه.
+- `be744c9780467f640301ad5d7b9e5e978ff56af3` — فحص عرض `short` وتوثيق خرج PCM.
+- `6b4cb1e2d9d7f8d2d4afe74950822a8964a4fe62` — توضيح عقد إحصاءات النشاط وتنظيف include مكرر.
+
+### 53.1 استكمال عقد EngineStats
+
+أضيف إلى `EngineStats`:
+- `activeAmbientVoices`: مجموع ambient 2D و3D.
+- `activeTotalVoices`: مجموع الأصوات العادية وذيولها مع ambient slots.
+- بقيت `activeAmbient2D` و`activeAmbient3D` متاحة كلٌّ على حدة.
+- بقي `activeVoices` يعني الأصوات العادية وذيولها، دون Ambient.
+
+أضيفت ملاحظة API بأن الإحصاءات telemetry snapshot تقريبي؛ العدادات المستقلة تُقرأ بعد تحديثات render وقد تمثل نقاطاً متجاورة من الإطارات. وتُحسب خانات النشاط بعد render block، وتشمل الخانات التي ما زالت في مرحلة fade-out حتى تصبح inactive فعلياً.
+
+### 53.2 تغطية حالات الإحصاءات
+
+وسّع `testAmbientStatsSeparateFromRegularVoices()` لتغطي:
+- Ambient-only مع بقاء `activeVoices == 0` والتحقق من ambient combined/total.
+- Mixed regular + ambient والتحقق من الجمع.
+- Regular-only في اختبار دورة المحرك.
+- Stolen voice tail بعد منح الصوت الأول render block لرفع envelope قبل نقله إلى tail.
+- استمرار اتساق العدادات أثناء stop/fade، ثم رجوع العدادات كلها إلى الصفر بعد immediate stop.
+
+أضيفت خطوة إعداد صريحة لإنشاء tail حي قبل فحصه، لتجنب اختبار tail افتراضي لم يحصل على envelope فعلي.
+
+### 53.3 مقياس ذاكرة Engine::Impl
+
+أضيف `testEngineImplFootprintMetric()`:
+- يستخدم `sizeof(EngineTestAccess::Impl)`.
+- يطبع الحجم بالبايت أثناء الاختبار.
+- لا يغيّر سعات queues أو pools ولا يخفضها دون قياس.
+- القيمة الفعلية لا تزال غير معروفة لأن الاختبارات لم تُترجم أو تُشغّل. يجب قياسها لاحقاً على x64 و32-bit وARM المستهدف، وعدم تعميم ABI واحد على البقية.
+
+هذا المقياس أداة تشخيص لا اختبار صحة وظيفية.
+
+### 53.4 توافق MAX_CHANNEL وshort في الواجهات القديمة
+
+- أصبح default `MAX_CHANNEL` macro رقماً صحيحاً للـpreprocessor (`64`) بدلاً من التعبير `static_cast<int>(audio::kMaxVoices)` الذي لا يصلح داخل `#if`.
+- ظلت الماكروز محمية بـ `#ifndef`، واختبارات المستهلك تتحقق من عدم استبدال قيم يعرّفها التطبيق قبل تضمين الترويسة.
+- أضيف `static_assert(sizeof(short) == sizeof(std::int16_t))` لأن واجهات PCM القديمة تستقبل `short*` ثم تعيد تفسير العينات على أنها `int16_t`.
+- وُثق أن `Audio_RenderFrames` ينتج PCM signed 16-bit stereo interleaved.
+
+### 53.5 مراجعة سريعة للنتيجة
+
+تمت إعادة قراءة `audio.h` و`audio_tests.cpp` و`audio_engine.cpp` و`audio_internal.h` من الفرع، وتأكدنا من:
+- وجود حقلي Ambient aggregate وtotal في `EngineStats`.
+- جمعهما من العدادات 32-bit في نهاية render block وإعادتهما عبر `getStats()`.
+- بقاء اختبار Ambient-only والـmixed والـregular-only والـfading-tail.
+- وجود اختبار footprint من دون تغيير السعات الثابتة.
+- وجود فحص عرض `short` وتوثيق PCM16 stereo interleaved.
+- إزالة تكرار `#include <cstdio>` من `audio_tests.cpp`.
+
+### 53.6 الحالة
+
+- لم يتم تشغيل CMake configure أو Build أو CTest أو أي executable أو sanitizer.
+- لا توجد نتائج footprint فعلية متعددة الـABI حتى الآن.
+- لم تتغير `miniaudio.h` أو `miniaudio.h.orig`.
+- D-10 الخاص بالـtyped POSIX semaphore ما زال غير مطبق؛ عائق نقل الملف الكبير موثق في القسم 47.
+- الحالة: **D-08 ووسيلة قياس Impl وتوافق MAX_CHANNEL/short وعدادات النشاط مكتملة مصدرّياً؛ RP-01 لا تزال مفتوحة بسبب D-10 والمراجعة الساكنة التكاملية النهائية.**
+
+### 53.7 بصمات الملفات الحالية
+
+| الملف | Blob SHA |
+|---|---|
+| `audio.h` | `be3b2e42b787b5345b4dd1c7f8967cfbedb76c05` |
+| `audio_internal.h` | `9e9b9b5fbefeeac2459b9bfce9ced4e6a9501c17` |
+| `audio_engine.cpp` | `c22174611b7d54119adf25266de8019350970a7d` |
+| `audio_tests.cpp` | `fb57538a5f29560908a05a588ac951ea9401aca6` |
