@@ -1,6 +1,6 @@
 # السجل الرئيسي الموحد والمعتمد للمشروع — MyProject
 
-> **حالة السجل:** هذا الملف هو المرجع الرئيسي الموحد والمعتمد للمشروع، والمصدر الوحيد لحالة الملاحظات والقرارات وخطة العمل. اكتملت مراجعة 140 عنصراً من أصل 148 (94.59%)؛ يوجد 8 عناصر قيد الفحص (5.41%) ولا توجد عناصر لم تبدأ مراجعتها. مجموع الملاحظات الفنية 208 (96 خارج miniaudio.h.orig و112 داخله)، ولا تُعد أي ملاحظة مغلقة دون دليل إصلاح وتحقق موثق هنا. الوثائق الأخرى محفوظة كمصادر تاريخية وأدلة، وليست مراجع مستقلة للحالة الحالية.
+> **حالة السجل:** هذا الملف هو المرجع الرئيسي الموحد والمعتمد للمشروع، والمصدر الوحيد لحالة الملاحظات والقرارات وخطة العمل. اكتملت المراجعة الساكنة لجميع عناصر الجرد الـ148 من أصل 148 (100%) وفق معيار كل نوع؛ لا توجد عناصر قيد الفحص أو لم تبدأ مراجعتها. لا يعني اكتمال الجرد إغلاق الملاحظات الفنية أو حسم كل قيود provenance؛ فما زالت الملاحظات الفنية الـ208 (96 خارج miniaudio.h.orig و112 داخله) مفتوحة ما لم يوثق إصلاحها والتحقق منها، كما يبقى INV-0005 قيداً على إثبات منشأ الثنائيات الجذرية. الوثائق الأخرى محفوظة كمصادر تاريخية وأدلة، وليست مراجع مستقلة للحالة الحالية.
 
 ## 1. هدف السجل وقاعدة الاكتمال
 
@@ -58,12 +58,12 @@
 | التوثيق وسجلات القرارات السابقة | 5 | 5 ملفات مكتملة (100%)؛ شملت README والتقرير وسجلي V2/V3 ودليل Windows |
 | أدوات التشغيل | 1 | 1 ملف مكتمل (100%) — راجع القسم 29 |
 | ملفات الإصلاح والبصمات والتاريخ | 5 | 5 ملفات مفحوصة؛ تم التحقق من 10 إدخالات مرجعية في PROJECT_SHA256SUMS، وباقي إدخالات manifest غير متحقق منها بعد |
-| ملفات Object/Executable في جذر المشروع | 8 | 8 قيد الفحص؛ فحصنا النوع والمعمارية وبعض بيانات toolchain، وبقي ربط provenance/مصدر البناء |
+| ملفات Object/Executable في جذر المشروع | 8 | 8/8 مفحوصة وفق نوعها؛ provenance الأرشيف/أوامر البناء ما زال قيداً مفتوحاً في INV-0005 |
 | نواتج البناء المولّدة داخل build/ | 45 | 45 ملفاً تمت مراجعتها وفق نوعها (100%) |
 | الأصول المرجعية | 10 | 10 ملفات مكتملة (100%)؛ تم التحقق الحسابي من SHA-256 لجميع العناصر التسعة في reference SHA256SUMS ومن بصمة ملف القائمة في PROJECT_SHA256SUMS |
 | نتائج الاختبارات الموجودة على فرع V3 | 27 | 27 ملفاً مكتمل المراجعة (100%) — راجع القسم 36 |
 | نتائج إضافية على main | 33 | 33 ملفاً مكتمل المراجعة (100%) — راجع القسم 37 |
-| **الإجمالي الفريد عبر اللقطتين** | **148** | **140 مكتملة (94.59%)؛ 8 قيد الفحص؛ 0 لم تبدأ مراجعتها** |
+| **الإجمالي الفريد عبر اللقطتين** | **148** | **148 مكتملة (100%)؛ 0 قيد الفحص؛ 0 لم تبدأ مراجعتها** |
 
 > بعض العناصر ملفات ثنائية أو مولّدة؛ تُغلق مراجعتها وفق معيار مناسب لنوعها، ولا تُحتسب قراءة سطرية لها. الملفات الأربعة ذات المحتوى المختلف تمثل نسختين يجب مقارنتهما، لا مسارين منفصلين.
 
@@ -122,16 +122,16 @@
 
 ### F. ملفات Object/Executable في جذر المشروع
 
-نواتج تنفيذية/ثنائية موجودة في جذر المشروع. لا تعامل كمصدر نصي؛ يراجع منشؤها وبصماتها ومدى الحاجة إلى تتبعها.
+نواتج تنفيذية/ثنائية موجودة في جذر المشروع. لا تعامل كمصدر نصي؛ تمت مراجعتها وفق نوعها وبنيتها وبصماتها وعلاقتها بنظائر reference_artifacts ومخرجات build/. إغلاق الجرد لا يثبت سلسلة المنشأ من الأرشيف أو أمر البناء؛ يبقى هذا القيد موثقاً في INV-0005 والقسم 38.
 
-- [~] `MyProject/audio_dsp.o` — **قيد الفحص** — Blob: `93c812a4a4a6` — COFF AMD64؛ مطابق لنسخة reference_artifacts ويختلف عن build object.
-- [~] `MyProject/audio_engine.o` — **قيد الفحص** — Blob: `d02fb1d4b649` — COFF AMD64؛ مطابق لنسخة reference_artifacts ويختلف عن build object.
-- [~] `MyProject/audio_legacy.o` — **قيد الفحص** — Blob: `b90c4d0e2c16` — COFF AMD64؛ مطابق لنسخة reference_artifacts ويختلف عن build object.
-- [~] `MyProject/audio_tests.exe` — **قيد الفحص** — Blob: `029fb964c45e` — PE32+ AMD64 Console؛ GCC/MinGW runtime imports؛ مطابق لنسخة reference_artifacts ويختلف عن build output.
-- [~] `MyProject/audio_tests_audit.exe` — **قيد الفحص** — Blob: `6c268acd3d4a` — PE32+ AMD64 Console؛ metadata تشير إلى GCC 16.2.0 / C++17 / -g -O1؛ مطابق لنسخة reference_artifacts ولا يظهر target مطابق في CMake.
-- [~] `MyProject/audio_tests_san.exe` — **قيد الفحص** — Blob: `82e7a20c45c7` — PE32+ AMD64 Console؛ Clang64/libc++ مع ASan runtime وUBSan handler symbols؛ مطابق لنسخة reference_artifacts، ولا يثبت تشغيل sanitizer أو LeakSanitizer.
-- [~] `MyProject/audio_wasapi.o` — **قيد الفحص** — Blob: `9c6faec25b8f` — COFF AMD64؛ مطابق لنسخة reference_artifacts ويختلف عن build object.
-- [~] `MyProject/wasapi_smoke_test.exe` — **قيد الفحص** — Blob: `c8d1426e4e8e` — PE32+ AMD64 Console؛ GCC/MinGW runtime imports؛ مطابق لنسخة reference_artifacts ويختلف عن build output.
+- [x] `MyProject/audio_dsp.o` — **مفحوص وفق نوعه** — Blob: `93c812a4a4a6` — COFF AMD64، 44 sections، 150 symbol-table entries، timestamp=0، بلا DWARF/debug sections؛ يطابق بايتياً نسخة reference_artifacts ويختلف عن build objects ذات debug info. راجع القسم 38؛ provenance الأرشيف ما زال مفتوحاً في INV-0005.
+- [x] `MyProject/audio_engine.o` — **مفحوص وفق نوعه** — Blob: `d02fb1d4b649` — COFF AMD64، 41 sections، 266 symbol-table entries، timestamp=0، بلا debug sections؛ رموزه تتضمن وظائف Engine/mix/voice/ambient. يطابق reference_artifacts ويختلف عن native/headless build objects. راجع القسم 38 وINV-0005.
+- [x] `MyProject/audio_legacy.o` — **مفحوص وفق نوعه** — Blob: `b90c4d0e2c16` — COFF AMD64، 19 sections، 110 symbol-table entries، timestamp=0، بلا debug sections؛ يحتوي أغلفة API القديمة ويرتبط برموز المحرك/التزامن. يطابق reference_artifacts ويختلف عن build objects. راجع القسم 38 وINV-0005.
+- [x] `MyProject/audio_tests.exe` — **مفحوص وفق نوعه** — Blob: `029fb964c45e` — PE32+ AMD64 Console، 9 sections، timestamp PE=`2027-01-01T15:42:34Z`، بلا debug directory؛ يستورد MinGW/GCC runtime ولا يستورد `ole32.dll`، وتظهر strings لأسماء ملفات المحرك والاختبار. يطابق reference_artifacts ويختلف عن CMake build executable. لم يثبت تشغيل نسخة الجذر؛ راجع القسم 38.
+- [x] `MyProject/audio_tests_audit.exe` — **مفحوص وفق نوعه** — Blob: `6c268acd3d4a` — PE32+ AMD64 Console، 18 sections، timestamp PE=`2027-01-01T15:32:48Z`؛ يحمل DWARF/source paths وmetadata `GNU C++17 16.2.0 -g -O1`، لكن لا يوجد target بهذا الاسم في CMakeLists/build.ninja ولا سجل تشغيل معروف. يطابق reference_artifacts؛ راجع القسم 38.
+- [x] `MyProject/audio_tests_san.exe` — **مفحوص وفق نوعه** — Blob: `82e7a20c45c7` — PE32+ AMD64 Console، 14 sections، timestamp PE=`2027-01-01T15:33:00Z`؛ يعتمد `libclang_rt.asan_dynamic-x86_64.dll` و`libc++.dll`، مع مؤشرات ASan وبعض UBSan handlers ومسارات Clang64. لا يوجد target CMake أو سجل تشغيل معروف، ولا دليل كافٍ على تفعيل LeakSanitizer. يطابق reference_artifacts؛ راجع القسم 38.
+- [x] `MyProject/audio_wasapi.o` — **مفحوص وفق نوعه** — Blob: `9c6faec25b8f` — COFF AMD64، 35 sections، 192 symbol-table entries، timestamp=0، بلا debug sections؛ رموز/مراجع COM تتضمن `IMMNotificationClient` و`IAudioClient` و`IAudioRenderClient` واستدعاءات COM/WASAPI فعلية، ما يميزه عن Headless stub في build/. يطابق reference_artifacts؛ راجع القسم 38 وINV-0005.
+- [x] `MyProject/wasapi_smoke_test.exe` — **مفحوص وفق نوعه** — Blob: `c8d1426e4e8e` — PE32+ AMD64 Console، 9 sections، timestamp PE=`2027-01-01T15:42:47Z`؛ يستورد `ole32.dll` إلى جانب MinGW/GCC runtime، وتظهر strings لملف `wasapi_smoke_test.cpp`. يطابق reference_artifacts ويختلف عن CMake build executable؛ لم يثبت تشغيل نسخة الجذر. راجع القسم 38.
 
 ### G. نواتج البناء المولّدة داخل build/
 
@@ -1373,11 +1373,11 @@
 
 ### الملاحظات الأولية الناتجة عن الجرد فقط
 
-- **INV-0001 — ملفات بناء مولّدة متتبعة داخل المستودع:** يوجد 45 ملفاً تحت `MyProject/build/windows-wasapi-diagnostic/` في لقطة V3، إضافة إلى ملفات object/executable في جذر المشروع وأصول مرجعية ثنائية. تمت مراجعة 19 من ملفات build/، وأظهرت ملفات CMake/Ninja أنها تحتوي مسارات Windows مطلقة إلى `C:/Users/.../Desktop/MyProject` وأدوات MSYS2 UCRT64، ولذلك لا تصلح كبيئة بناء قابلة للنقل بين checkout أو أجهزة مختلفة؛ كما فسرت CMakeCache القديم فشل 203846 بعد نقل المجلد. بقيت 26 من ملفات build/ والملفات الثنائية في الجذر/الأصول دون مراجعة. نحتاج لاحقاً قراراً موثقاً بشأن .gitignore وحفظ manifests/سجلات النتائج فقط، ولا نحذف شيئاً الآن.
+- **INV-0001 — ملفات بناء مولّدة ومتتبعة داخل المستودع:** تضم اللقطة 45 ملفاً تحت `MyProject/build/windows-wasapi-diagnostic/`، إضافة إلى ثنائيات الجذر وأصول `reference_artifacts/`. اكتملت مراجعة 45/45 من build/ و8/8 من ثنائيات الجذر و10/10 من الأصول المرجعية وفق معايير نوعها. تحتوي ملفات CMake/Ninja على مسارات Windows مطلقة إلى `C:/Users/.../Desktop/MyProject` وأدوات MSYS2 UCRT64، فلا تمثل بيئة بناء قابلة للنقل بين checkout أو أجهزة مختلفة؛ كما فسّر CMakeCache القديم فشل 203846 بعد نقل المجلد. قرار سياسة .gitignore وحفظ الأصول المرجعية والـ manifests وسجلات النتائج يجب أن يبقى قرار أرشفة مستقلاً؛ لا نحذف أو نستبدل artifacts حالياً.
 - **INV-0002 — انقسام V2/V3 بين الفروع وربط نتائج التشغيل بمصدرها:** مصدر V2 في main Blob SHA=03221f7893a8، ومصدر V3 في comprehensive-code-review Blob SHA=162355022b35. سجلات 200541 و203948 و204714 تحمل WASAPI_AUTO_DIAGNOSTIC_V2؛ وسجل 205244 يحمل WASAPI_AUTO_DIAGNOSTIC_V3 ومسار تشغيله يشير إلى نسخة مشروع V3 منفصلة. لا يُنسب أي سجل إلى إصدار آخر اعتماداً على branch الرفع وحده. نتيجة 205244 دليل V3 على مستوى banner ومخرجات البرنامج، لكن commit المصدر الدقيق وhash الملف التنفيذي غير مضمنين في الملخص. كذلك سجل build الخاص بـ 200541 يحتوي خطوتي linking فقط لـ miniaudio_fader_tests وwasapi_diagnostic_test ولا يعرض compile/link صريحاً لـ wasapi_auto_diagnostic_test.exe؛ قد يكون الهدف up-to-date في Ninja، لذا لا يثبت هذا أن الملف لم يُبنَ في invocation، لكنه لا يوفر provenance كافياً لربط runtime V2 ببناء محدد. يلزم حفظ مسار executable وSHA-256 وsource commit/Blob SHA مع كل تشغيل. ينبغي مستقبلاً تسجيل source commit وsource Blob SHA وexecutable SHA256 مع كل تشغيل.
 - **INV-0003 — محاولة 203846 توقفت عند CMake configure بسبب cache من مجلد مشروع مختلف:** تحتوي الجولة على ملفات البيئة ولقطة الأجهزة قبل التشغيل وملف configure فقط. يذكر configure أن CMakeCache سبق إنشاؤه تحت Desktop/MyProject بينما أُعيد تشغيل المشروع من Desktop/MyProjects، وأن مسار source لا يطابق CMakeLists الحالي. لذلك لم تصل الجولة إلى build أو CTest أو WASAPI، ولم تُنشأ لقطة بعد التشغيل أو summary أو upload bundle. هذا فشل تهيئة بسبب cache/نقل مجلد البناء، وليس فشلاً في compile أو WASAPI.
 - **INV-0004 — لا يتوفر تاريخ كافٍ لإثبات ما قبل إصلاح DeviceNotifier:** المصدر الحالي في audio_wasapi.cpp يحتوي OnDeviceStateChanged وOnDeviceRemoved لاستدعاء signalIfCurrent، ويعالج OnDefaultDeviceChanged حالة eRender/eConsole. هذا يثبت وجود السلوك في النسخة الحالية، لكنه لا يثبت وحده متى أُضيف أو شكل التنفيذ السابق؛ تاريخ Git المتاح للملف لا يعرض سوى commit رفع أولي. يلزم patch تاريخي أو نسخة مصدر سابقة أو commit تفصيلي لحسم provenance.
-- **INV-0005 — ثنائيات الجذر مكررة بايتياً في reference_artifacts مع provenance غير مكتمل:** ملفات الجذر الثمانية (`audio_dsp.o` و`audio_engine.o` و`audio_legacy.o` و`audio_tests.exe` و`audio_tests_audit.exe` و`audio_tests_san.exe` و`audio_wasapi.o` و`wasapi_smoke_test.exe`) تحمل Git Blob SHA مطابقاً تماماً للملف المناظر داخل reference_artifacts/. تم التحقق حسابياً من SHA-256 للنسخ الثماني، وطابقت كل القيم manifest الخاص بـ reference_artifacts كما طابقت إدخالات PROJECT_SHA256SUMS؛ وبما أن ملفات الجذر مطابقة بايتياً لنسخ reference، فإن محتواها يطابق نفس البصمات المحسوبة. لكن جميع ملفات المصدر والثنائيات وسجلات المشروع الأولى أُضيفت في commit واحد `422217b3c031df362df2be298ec43f3cda5b2241` بتاريخ 2027-01-01 18:24:41Z برسالة عامة `Add files via upload`؛ فلا يوجد تاريخ منفصل يثبت مصدر البناء أو command line أو source revision لكل binary. كما أن PROJECT_SHA256SUMS.txt يسجل مسارات reference_artifacts/* ولا يسجل مسارات الثنائيات الثمانية في جذر MyProject مباشرةً. ملفات build/ المقابلة لها Blob SHA مختلف. النتيجة: تحققنا من سلامة البايتات نسبةً إلى manifests، لكن provenance/الارتباط بالمصدر وتبرير التكرار ما زالا غير محسومين؛ لا يثبت ذلك أن الملفات غير صحيحة أو أنها لا تطابق المصدر. نحتفظ بها حتى نحسم سياسة الأرشفة والمنشأ ولا نحذفها تلقائياً.
+- **INV-0005 — ثنائيات الجذر نسخ مطابقة للأصول المرجعية لكن سلسلة المنشأ/البناء غير مثبتة:** الملفات الثمانية في جذر `MyProject/` (`audio_dsp.o` و`audio_engine.o` و`audio_legacy.o` و`audio_tests.exe` و`audio_tests_audit.exe` و`audio_tests_san.exe` و`audio_wasapi.o` و`wasapi_smoke_test.exe`) تطابق بايتياً نظائرها داخل `reference_artifacts/`؛ لكل زوج Git Blob SHA متماثل، كما أن SHA-256 المحسوبة لهذه المحتويات الثمانية تطابق `reference_artifacts/SHA256SUMS.txt` وقيَم `PROJECT_SHA256SUMS.txt` المسجلة لمسارات reference. لكن إدخالات PROJECT_SHA256SUMS تخص مسارات `reference_artifacts/*` ولا تسجل مسارات الجذر مباشرةً. سُجلت الأصول المرجعية أولاً في commit `461afd615f2ad4b5dc717dee6de0c428694d6c3f` بتاريخ 2027-01-01 18:22:57Z برسالة عامة `Add files via upload`، ثم ظهرت ملفات الجذر مع ملفات المصدر الأساسية و`CMakeLists.txt` والتوثيق وسجلات التشغيل الأولى في commit واحد `422217b3c031df362df2be298ec43f3cda5b2241` بتاريخ 18:24:41Z بالرسالة العامة نفسها؛ ولا يظهر في تاريخ Git أي commit مستقل يربط كل binary بـ source revision أو compiler/command line أو target. تاريخ ملفات المصدر الأساسية و`CMakeLists.txt` لا يظهر تحديثاً لاحقاً بعد الرفع الأول، لكن جمعها في commit واحد لا يثبت وحده أنها كانت مدخلات بناء كل ثنائي. README المرجعي يصرح بأن هذه الأصول نُقلت من جذر الأرشيف الأصلي دون تعديل وأنها مخرجات ما قبل الإصلاحات، لكن `MyProject.rar` نفسه غير موجود للتحقق من SHA-256 المعلن في `ORIGINAL_ARCHIVE_SHA256.txt` (`a590890266998940a67cfe989a346712c8e488b5e4e2d8267cdf7266f350ff4f`). كما تختلف Blob SHAs والأحجام عن نظائر build/ التي تحتوي DWARF/debug metadata وتنتج عن إعداد CMake الحالي؛ وهذا فرق بين artifact مرجعي قديم ومخرج build الحالي، وليس دليلاً بذاته على فساد أو خطأ في الثنائيات المرجعية. `audio_tests_audit.exe` و`audio_tests_san.exe` لا يظهر لهما target في CMakeLists/build.ninja ولا سجل تشغيل؛ الأول يحمل metadata GCC C++17 `-g -O1`، والثاني يعتمد Clang64/libc++ وDynamic ASan وبعض UBSan handlers. سجل `LastTest.log` شغّل صراحة executable الموجود تحت `build/windows-wasapi-diagnostic/audio_tests.exe`، لا نسخة الجذر المختلفة في Blob SHA؛ لذلك لا ننسب نتيجة 10,690 checks التاريخية إلى ثنائي الجذر أو إلى audit/san. تظهر Rev7 وRev8 GCC marker strings في ملفات الجذر وبعض executables المبنية حالياً، ولذلك لا تعد هذه السلاسل وحدها دليلاً على خلط compiler objects أو وجود ABI defect. النتيجة: سلامة المحتوى بالنسبة إلى manifests والتطابق بين نسخ الجذر/reference مثبتان؛ أما النقل من الأرشيف وسلسلة البناء والـ source/command line provenance والتشغيل الفعلي فما زالت غير مثبتة. هذا قيد جرد/provenance وليس finding برمجياً مؤكداً؛ نحافظ على الملفات كما هي ولا نحذفها أو نستبدلها قبل قرار أرشفة موثق.
 
 ## 20.28 مجموعة Engine — دورة حياة المحرك والأصوات والمستمعين والتوقيت
 
@@ -1436,8 +1436,8 @@
 - مجموع الملاحظات الفنية المسجلة عبر الملفات: **208** (96 خارج `.orig` + 112 في `.orig`).
 
 - الملفات الفريدة المدرجة: **148 / 148**.
-- ملفات مفحوصة وفق معيار نوعها: **140 / 148 (94.59%)**.
-- ملفات قيد الفحص: **8**.
+- ملفات مفحوصة وفق معيار نوعها: **148 / 148 (100%)**.
+- ملفات قيد الفحص: **0**.
 - ملفات لم تبدأ مراجعتها: **0**.
 - مراجعة مخرجات build/ المولّدة: **45 / 45 (100%)**؛ اكتملت المراجعة الساكنة لجميع العناصر المولّدة.
 - ملاحظات الجرد الأولية: **5**.
@@ -1502,9 +1502,10 @@
 | 2027-01-02 | ملفات patch/diff والبصمات والأصول المرجعية النصية | مراجعة V2 MinGW patch وREPAIR_CHANGES.diff وpatch.log وORIGINAL_ARCHIVE_SHA256 وPROJECT_SHA256SUMS وreference_artifacts README/SHA256SUMS. | اكتملت المراجعة النصية؛ تمت مطابقة إصلاحات التقرير الستة. بقي التحقق المستقل من archive entries والبصمات الفعلية للأصول الثنائية مفتوحاً؛ راجع CR-REPORT-0001 و0003 و0004 وINV-0004. |
 | 2027-01-02 | أدلة تشغيل WASAPI على main والفرع الحالي | مراجعة الملخصات المتاحة وملفات runtime الأساسية لجولات 184050 و190635 و195720 و200541 و203846 و203948 و204714 و205244. | خمس جولات لها summary مكتمل وثلاث محاولات غير مكتملة؛ النتائج والقيود مفصلة في القسم 30. بعض ملفات bundle والـ build artifacts الثنائية لم تُفحص سطراً بسطر ولا تُحتسب ضمن 27 ملفاً مكتملاً. |
 | 2027-01-02 | مخرجات CMake/Ninja المولّدة (الدفعة 1: 19 ملفاً) | مراجعة CMakeCache وcompiler/system metadata وCompilerId templates وConfigureLog وNinja graph وCTest/Dart/install metadata وسجل LastTest. | اكتملت مراجعة 19/45 ملفاً مولّداً؛ تأكدت إعدادات Windows x64 وGCC/G++ 16.2.0 وC11/C++17 الفعليين، ووجدت LastTest.log موثقاً 10,690 check دون فشل؛ لم تُشغّل اختبارات جديدة ولم تتغير ملفات المصدر. |
-| 2027-01-02 | Object/Executable في جذر MyProject (8 عناصر) | فحص COFF/PE headers وAMD64 architecture وsections/imports وبعض compiler/runtime strings؛ مقارنة Blob SHAs مع reference_artifacts وbuild outputs. | اكتمل الفحص الجنائي الأولي فقط؛ الثنائيات الثمانية قيد الفحص لغياب source commit/command line/verification SHA256. اكتُشف تكرار بايتياً مع reference_artifacts واختلاف عن بعض build outputs؛ لم يُشغّل أي ملف. |
+| 2027-01-02 | Object/Executable في جذر MyProject (8 عناصر) — الفحص الأولي | فحص COFF/PE headers وAMD64 architecture وsections/imports وبعض compiler/runtime strings؛ مقارنة Blob SHAs مع reference_artifacts وbuild outputs. | اكتمل الفحص الجنائي الأولي فقط في هذه الجلسة التاريخية؛ واستُكمل لاحقاً في المجموعة K/القسم 38، مع إبقاء قيد provenance في INV-0005. لم يُشغّل أي ملف. |
 | 2027-01-02 | reference_artifacts/ (10 ملفات) | قراءة README وmanifest وسحب الثنائيات الثمانية والتحقق الحسابي من SHA-256 لكل العناصر التسعة في القائمة، ومطابقة قيم README/manifest في PROJECT_SHA256SUMS. | اكتملت المجموعة 10/10؛ 9/9 إدخالات المرجع و10/10 إدخالات المشروع الخاصة بالمجموعة تطابقت؛ بقي provenance من MyProject.rar غير محسوم؛ لم تُشغّل أي ملفات. |
 | 2027-01-02 | نتائج الاختبارات الإضافية على main — الجولات 203846/203948/204714/205244 (33 ملفاً) | مراجعة البيئة وconfigure/build وCTest وruntime وPnP snapshots وbundles؛ فصل V2 وV3 والتحقق من Capture/property notifications وPeak Meter attribution. | اكتملت المجموعة J 33/33؛ أُضيف CR-AUTODIAG-0011 ووُسّع CR-AUTODIAG-0004؛ لم تُشغّل اختبارات جديدة ولم تتغير ملفات مصدر. |
+| 2027-01-02 | ثنائيات جذر MyProject — المجموعة K (8 ملفات) | إعادة فحص COFF/PE metadata وsymbols/imports/debug sections والـ timestamps؛ مراجعة Git histories للنسخ الجذرية والمرجعية والمصادر؛ مطابقة SHA-256 وBlob SHAs وتتبع CMake/build.ninja وLastTest.log. | اكتملت المراجعة الساكنة 8/8 وفق نوعها. ثبت تطابقها بايتياً مع reference_artifacts، لكن source/build provenance والأرشيف الأصلي غير مثبتين؛ بقي INV-0005 مفتوحاً. لم يتم تشغيل ملفات أو build/CTest جديدة ولم تتغير ملفات المصدر. |
 | 2027-01-02 | نتائج اختبارات branch V3 — الجولات 184050/190635/195720/200541 (27 ملفاً) | مراجعة البيئة وPnP وconfigure/build وCTest وV1 interactive runtime وV2 auto runtime وsummary/upload bundle؛ مطابقة المصادر ذات الصلة وتدفق مراحل D/S. | أُغلقت 27/27 ملفاً؛ أضيفت CR-DIAG-0005 حول السماح بتسجيل reconnect بعد skip disconnect؛ تم توثيق 2 build failures ونتيجتي V1/V2 غير حاسمتين للـ hotplug؛ لا اختبارات جديدة ولا تغييرات source. |
 | 2027-01-02 | مخرجات CMake/Ninja المولّدة (الدفعة 2: 26 ملفاً) | تحليل بقية ABI/CompilerId PE probes، وجميع COFF objects، وملفات قواعد Ninja والـ cache marker، ومكتبات GNU archives، وملفات PE النهائية. | اكتملت مراجعة 45/45 من build/؛ ثبت فصل native/headless وربط اختبارات audio_tests بمكتبة Headless؛ لم يتم تشغيل أي ملف أو اختبار ولم تتغير المصادر. |
 
@@ -1770,13 +1771,13 @@
 ### 31.3 الأعداد المعتمدة
 
 - الملفات والعناصر الفريدة في الجرد: 148.
-- ما اكتملت مراجعته وفق معيار نوعه: 140 (94.59%).
-- ما هو قيد الفحص: 8.
+- ما اكتملت مراجعته وفق معيار نوعه: 148 (100%).
+- ما هو قيد الفحص: 0.
 - ما لم تبدأ مراجعته: 0.
 - مخرجات البناء المولّدة التي تمت مراجعتها: 45 / 45 (100%).
 - الملاحظات الفنية: 208؛ منها 96 خارج miniaudio.h.orig و112 ضمن miniaudio.h.orig.
 - الملاحظات الجديدة في هذا التحديث: CR-V2CHANGE-0001 وCR-SCRIPT-0001..0003 وCR-DIAG-0005 وCR-AUTODIAG-0011.
-- تم توسيع CR-AUTODIAG-0004 وINV-0002 وINV-0003 وINV-0001، وإضافة INV-0004 وINV-0005 من دون تكرار جذور موجودة.
+- تم توسيع CR-AUTODIAG-0004 وINV-0002 وINV-0003 وINV-0001 وINV-0005، وإضافة INV-0004 من دون تكرار جذور موجودة.
 - لم يُصلح أو يُعدّل أي ملف مصدر في هذا التحديث. لا تُغلق الملاحظة لمجرد وجود patch أو نجاح اختبار عام؛ يجب تسجيل الإصلاح في المصدر ثم ربطه باختبار محدد ونتيجة محفوظة.
 
 ### 31.4 حقائق فنية متفق عليها حالياً
@@ -1897,7 +1898,7 @@
 
 - لكل واحد من الثنائيات الثمانية أعلاه، Git Blob SHA في جذر MyProject مطابق تماماً لـ Git Blob SHA للملف المناظر داخل reference_artifacts/. إذن النسختان متطابقتان بايتياً؛ وقد طابقت SHA-256 المحسوبة لكل reference artifact القيم المسجلة في القائمتين. لا يثبت ذلك وحده مصدر النقل من الأرشيف.
 - المخرجات المناظرة داخل `build/` تختلف في Blob SHA عن ملفات الجذر: `audio_dsp.cpp.obj`، `audio_engine.cpp.obj`، `audio_legacy.cpp.obj`، `audio_wasapi.cpp.obj`، `audio_tests.exe` و`wasapi_smoke_test.exe`. لا نعتبر النسخة الجذرية بديلة مباشرة لمخرجات build الحالية؛ قد تعود إلى عملية بناء/مصدر/flags مختلفة.
-- وجود GCC Rev7 وRev8 strings في بعض PE GCC binaries يدل على وجود metadata من أكثر من حزمة/مرحلة build في الصورة النهائية، لكنه لا يكفي لتحديد أي translation unit بُني بكل revision أو لإثبات خلل ABI؛ نحتاج ملفات object/build logs أو provenance لتحديده.
+- وجود GCC Rev7 وRev8 strings في بعض PE GCC binaries لا يكفي لإثبات أن وحدات الترجمة بُنيت بإصدارات مختلفة؛ فقد ظهرت العلامتان نفسيهما في بعض executables المولّدة حالياً من CMake. لا نعدّ ذلك finding أو دليل ABI defect من دون object-level provenance مستقل.
 - `audio_tests_san.exe` لا يطابق بيئة CMake Ninja المولدة التي تستخدم UCRT64 GCC؛ إنه بناء منفصل من CLANG64 باستخدام libc++ وDynamic ASan وبعض UBSan instrumentation. لا ننسبه إلى سجل LastTest أو إلى ادعاء Linux sanitizers.
 
 ### 33.4 ما يلزم لإغلاق الفحص
@@ -2136,3 +2137,65 @@
 أضيفت `CR-AUTODIAG-0011` إلى جدول ملاحظات `wasapi_auto_diagnostic_test.cpp`: `IAudioMeterInformation` يقيس نشاط endpoint ولا يعزل جلسة محرك الصوت نفسه. لا تستخدم `WINDOWS_ENDPOINT_SIGNAL_OBSERVED` كدليل على وصول نغمة الاختبار إلا بعد loopback/session attribution والتحقق من التردد أو التوقيع.
 
 **الخلاصة:** أضيف finding واحد `CR-AUTODIAG-0011`، ووُسّع CR-AUTODIAG-0004 بدليل Capture endpoint؛ لم تُشغّل اختبارات جديدة ولم تتغير ملفات المصدر.
+
+
+---
+
+## 38. إغلاق الفحص الساكن لثنائيات الجذر — المجموعة K (8/8)
+
+**النطاق وطريقة الفحص:** تمت مراجعة الملفات الثمانية في جذر `MyProject/` وفق معيار نوع الملف، باستخدام Git Blob SHA وGit commit history، وبيانات PE/COFF وsections/symbol tables/imports/debug metadata وبعض compiler/runtime strings، ومقارنتها بنظائرها في `reference_artifacts/` و`build/windows-wasapi-diagnostic/`. سُحبت البيانات الثنائية عبر GitHub بصيغة Base64 وحُللت كبيانات فقط. لم يُشغّل أي executable أو object، ولم يُنفذ build أو CTest أو runtime test، ولم تتغير أي ملفات مصدر أو إعدادات بناء.
+
+### 38.1 تاريخ الرفع وسلسلة المنشأ
+
+- ظهرت أصول `reference_artifacts/` أولاً في commit `461afd615f2ad4b5dc717dee6de0c428694d6c3f` بتاريخ `2027-01-01 18:22:57Z` ورسالة `Add files via upload`؛ ويضم commit نفسه README وSHA256SUMS والثنائيات الثمانية، إضافة إلى مخرجات build المولّدة.
+- ظهرت ملفات الجذر الثمانية مع ملفات المصدر الأساسية و`CMakeLists.txt` والتوثيق وسجلات التشغيل الأولى في commit واحد `422217b3c031df362df2be298ec43f3cda5b2241` بتاريخ `2027-01-01 18:24:41Z` ورسالة `Add files via upload`. يعرض تاريخ Git لكل من الملفات الثمانية ولكل ملفات المصدر الأساسية التي راجعناها هذا الرفع الأول، ولا يعرض commits مستقلة لاحقة لهذه المسارات.
+- يصف `reference_artifacts/README_AR.md` الملفات بأنها نُقلت من جذر الأرشيف الأصلي دون تعديل، ومخصصة للمقارنة، وتمثل مخرجات ما قبل الإصلاح. هذا وصف محفوظ في المستودع وليس إثباتاً مستقلاً لسلسلة الحيازة.
+- لا يوجد `MyProject.rar` في شجرة المستودع؛ الموجود هو بصمة معلنة فقط في `ORIGINAL_ARCHIVE_SHA256.txt`. لذلك لم نتمكن من التحقق من أن الثنائيات هي فعلاً محتويات ذلك الأرشيف أو من مطابقة بصمته.
+- لا يسجل Git commit أو manifest لكل ثنائي أمر البناء الدقيق أو compiler executable/version لكل translation unit أو source revision مستقل أو build log يربط الملف بالمدخلات. الرفع المشترك للمصدر والثنائيات في commit واحد لا يثبت بذاته علاقة البناء بينهما.
+
+### 38.2 مطابقة البصمات والتكرار
+
+- الملفات الثمانية في الجذر لها Git Blob SHA مطابق تماماً للملفات الثمانية المناظرة في `reference_artifacts/`؛ أي أن كل زوج متطابق بايتياً.
+- سبق التحقق الحسابي في القسم 35 من SHA-256 للثنائيات المرجعية الثمانية، وطابقت قيم `reference_artifacts/SHA256SUMS.txt` و`PROJECT_SHA256SUMS.txt`. وبما أن نسخ الجذر متطابقة بايتياً معها، فإن محتواها يحمل القيم نفسها.
+- `PROJECT_SHA256SUMS.txt` يسجل مسارات النسخ المرجعية ولا يسجل مسارات ملفات الجذر الثمانية مباشرةً. لا نخلط بين تطابق المحتوى وبين وجود إدخال manifest مستقل لكل مسار.
+- كل نظير متاح داخل `build/` مختلف في Git Blob SHA والحجم. وتحتوي أغلب مخرجات CMake على DWARF/debug data ومسارات محلية، في حين لا تحتوي ملفات COFF الجذرية على أقسام debug. هذه فروق متوقعة بين ملفات أرشيفية مرجعية وبين مخرجات build الحالية، ولا تثبت بمفردها فساد الأصل أو عدم مطابقته للمصدر.
+
+### 38.3 ملفات COFF object الأربعة
+
+| الملف | البنية التي تم التحقق منها | ما تدعمه البيانات |
+|---|---|---|
+| `audio_dsp.o` | COFF AMD64، 44 sections، 150 symbol-table entries، 20,382 bytes، timestamp=0، بلا DWARF/debug sections. | يحتوي رموز DSP مثل `buildSincTable` و`sampleChannel` و`sampleSincChannel` و`computeSpatialInternal` و`softLimitSample`. |
+| `audio_engine.o` | COFF AMD64، 41 sections، 266 symbol-table entries، 55,461 bytes، timestamp=0، بلا debug sections. | يحتوي رموز Engine/Impl للمزج وإدارة الأصوات والمستمع والـ ambient والتهيئة والإغلاق، إضافة إلى مراجع التزامن. |
+| `audio_legacy.o` | COFF AMD64، 19 sections، 110 symbol-table entries، 13,652 bytes، timestamp=0، بلا debug sections. | يحتوي أغلفة الواجهة القديمة مثل `InitAudioSystem` و`AudioStop` و`Audio_RenderFrames`، ويربطها برموز المحرك؛ وجود الاسم `InitDirectSound` في wrapper لا يثبت بحد ذاته استخدام DirectSound API. |
+| `audio_wasapi.o` | COFF AMD64، 35 sections، 192 symbol-table entries، 23,366 bytes، timestamp=0، بلا debug sections. | تظهر رموز COM/WASAPI مثل `IMMNotificationClient` و`IAudioClient` و`IAudioRenderClient` و`MMDeviceEnumerator`، مع استدعاءات COM/Windows اللازمة؛ هو object للمسار الأصلي وليس Headless stub. |
+
+جميع قيم COFF timestamp تساوي صفراً؛ لذلك لا يمكن استخدام هذه الحقول لتأريخ عملية البناء. ولا توجد نتيجة هنا تفحص صحة التعليمات الآلية أو سلامة تنفيذ الدوال؛ لا يمكن استنتاج ذلك دون تحليل كود ثنائي مخصص ثم اختبارات ملائمة.
+
+### 38.4 ملفات PE التنفيذية الأربعة
+
+| الملف | خصائص PE والاعتماديات | حدود الدليل |
+|---|---|---|
+| `audio_tests.exe` | PE32+ AMD64، Console، 9 sections، 159,156 bytes، timestamp `2027-01-01 15:42:34Z`، MinGW/GCC runtime imports، ولا يظهر `ole32.dll`. | يحتوي أسماء ملفات مصدر المحرك والاختبار، لكن لا توجد debug directory تربط كل وحدة بعملية البناء. وهو مختلف عن `build/.../audio_tests.exe` الذي شغّله سجل CTest. |
+| `audio_tests_audit.exe` | PE32+ AMD64، Console، 18 sections، 1,367,104 bytes، timestamp `2027-01-01 15:32:48Z`، DWARF/source paths تحت UCRT64، metadata `GNU C++17 16.2.0 -g -O1 -std=c++17`. | لا يوجد target بهذا الاسم في CMakeLists/build.ninja ولا سجل تشغيل معروف يثبت نتائج audit أو exit status. |
+| `audio_tests_san.exe` | PE32+ AMD64، Console، 14 sections، 1,139,200 bytes، timestamp `2027-01-01 15:33:00Z`، imports تشمل `libclang_rt.asan_dynamic-x86_64.dll` و`libc++.dll`، مع ASan وبعض UBSan handler symbols ومسارات Clang64. | artifact مبني عبر toolchain مختلف عن UCRT64 GCC. لا يوجد target CMake أو تشغيل موثق؛ لا يثبت binary وحده نجاح ASan/UBSan ولا تفعيل LeakSanitizer أو سلامة الذاكرة عند التنفيذ. |
+| `wasapi_smoke_test.exe` | PE32+ AMD64، Console، 9 sections، 169,072 bytes، timestamp `2027-01-01 15:42:47Z`، imports تشمل `ole32.dll` وMinGW/GCC runtime. | metadata متوافقة مع اختبار native WASAPI؛ لكنها لا تثبت تشغيل هذا binary بعينه أو نجاح smoke test له. |
+
+حقول PE timestamp metadata وليست دليلاً موثوقاً مستقلاً على زمن الإنشاء أو source snapshot. كما ظهرت GCC Rev7 وRev8 marker strings معاً في بعض executables الجذرية وبعض executables المولّدة حالياً من CMake؛ لذا لا نعدّ هذا وحده دليلاً على خلط compiler objects أو مشكلة ABI.
+
+### 38.5 علاقتها بأهداف البناء وسجلات الاختبار
+
+- يعرّف `CMakeLists.txt` أهداف `audio_tests` و`wasapi_smoke_test`، لكنه لا يعرّف `audio_tests_audit` أو `audio_tests_san`. ولا يظهر لهذين الاسمين target معروف في `build.ninja`؛ لذلك نحتفظ بهما كـ artifacts منفصلة لا ننسبها إلى CMake build الحالي.
+- يربط build graph الحالي `audio_tests` بمكتبة `audio_engine_headless`، بينما تربط أهداف WASAPI مثل `wasapi_smoke_test` بالمكتبة الأصلية `audio_engine`. أما `audio_wasapi.o` الجذري فيحتوي فعلياً رموز WASAPI، ولا يشبه Headless stub المولّد.
+- يختلف `MyProject/audio_tests.exe` عن `MyProject/build/windows-wasapi-diagnostic/audio_tests.exe` في Blob SHA والحجم. ويظهر `Testing/Temporary/LastTest.log` مسار التنفيذ صراحةً كـ `C:/Users/Mr Kalthen Roy Man/Desktop/MyProject/build/windows-wasapi-diagnostic/audio_tests.exe`؛ لذلك لا ننسب نتيجة 10,690 checks التاريخية إلى ملف الجذر أو إلى `audio_tests_audit.exe` أو `audio_tests_san.exe`.
+- لا توجد في المواد المحفوظة log/exit status موثقة لكل واحد من executables الجذرية الثمانية، ولا نملك دليلاً على تشغيل audit أو sanitizer binary. لا تخلط بين وجود runtime imports/handlers وبين أن الأداة نُفذت بنجاح.
+- ملفات GCC التنفيذية تعتمد على MinGW runtime DLLs مثل `libstdc++-6.dll` و`libgcc_s_seh-1.dll` و`libwinpthread-1.dll`؛ ونسخة sanitizer تعتمد على Clang libc++ وDynamic ASan runtime. هذا قيد بيئة/توزيع يجب أخذه في الحسبان عند تشغيلها مستقبلاً خارج بيئة MSYS2 المناسبة، وليس عيباً برمجياً مؤكداً في سياق حفظها كأصول مرجعية.
+
+### 38.6 القرار وإغلاق المجموعة K
+
+1. تمت مراجعة **8/8** من ملفات الجذر وفق نوعها: أربعة COFF objects وأربعة PE executables. لذلك تتحول علامات الجرد في القسم F إلى `[x]` ويصبح إجمالي الجرد **148/148 (100%)**.
+2. هذا الإغلاق يخص الفحص البنيوي/الجنائي للـ artifacts فقط. لا يثبت مصدرها من `MyProject.rar` ولا أوامر بنائها أو أنها نُفذت؛ تبقى هذه القيود مفتوحة تحت `INV-0005`، ولا تُغلق إلا بتوفير الأرشيف الأصلي أو manifest استخراج موثوق وbuild commands/logs تربط كل artifact بالـ source/toolchain.
+3. لا نضيف finding برمجياً جديداً من هذه المجموعة؛ إجمالي findings يبقى **208** (96 خارج `.orig` و112 داخل `.orig`). و`INV-0005` قيد provenance/أرشفة وليس عيباً تقنياً مؤكداً.
+4. لا نحذف أو نستبدل أو نعيد تسمية أي من الثنائيات الجذرية أو المرجعية. قرار الاحتفاظ بها أو نقلها يجب أن يكون تغيير أرشفة منفصلاً بعد حفظ provenance.
+5. لم يُشغّل build أو CTest أو أي executable أو sanitizer، ولم تتغير ملفات source أو CMake أو tests. ستتم اختبارات Windows الموجهة لاحقاً بعد انتهاء المراجعة الشاملة.
+
+**الخلاصة:** اكتملت المجموعة K بمراجعة 8/8، واكتمل جرد العناصر الـ148 وفق معيار نوع كل عنصر. تبقى الملاحظات الفنية الـ208 مفتوحة وقيد المعالجة اللاحقة، ويبقى إثبات منشأ الثنائيات الجذرية قيداً مفتوحاً في `INV-0005`.
