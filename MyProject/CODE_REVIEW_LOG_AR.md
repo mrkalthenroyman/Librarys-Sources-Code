@@ -3669,3 +3669,87 @@ std::atomic<uint64_t> الحالي يكتب من render وقد لا يكون loc
 - اختبارات التزامن الجديدة في `audio_tests.cpp` لم تُشغّل.
 - لم يتم CMake configure أو Build أو CTest أو executable أو sanitizer.
 - حالة RP-01: **اختبارات إضافية أُنشئت؛ تصحيح typed POSIX semaphore في miniaudio.h ما زال غير مطبق؛ الحزمة مفتوحة.**
+
+
+## 48. RP-01 — عدادات Ambient المنفصلة وواجهات قبول الأوامر غير المتزامنة
+
+**تاريخ التنفيذ:** 2027-01-02  
+**الفرع:** `comprehensive-code-review`  
+**Commits المصدرية:**
+- Ambient statistics: `5853347870073cc3905c46d9f3239202a08f80c4`
+- Asynchronous try APIs: `8b637fe6c5029b76e15b261af551d4a792891245`
+
+### 48.1 فصل إحصاءات Ambient عن الأصوات العادية
+
+عُدلت الملفات `audio.h` و`audio_internal.h` و`audio_engine.cpp` و`audio_tests.cpp` لإضافة:
+- `EngineStats::activeAmbient2D`
+- `EngineStats::activeAmbient3D`
+- عدادين ذريين داخليين من نوع `uint32_t`.
+- حساب أعداد القنوات النشطة في خيط المزج فقط، ثم نشرها في العدادات الذرية.
+- قراءة القيم من `getStats()`، وتصفيـرها عند initialize وshutdown.
+
+**المحافظة على العقد القديم:** ظل `activeVoices` يحصي الأصوات العادية فقط ولا يضم أصوات Ambient. بذلك أضيفت الإحصاءات دون تغيير معنى العداد الموجود.
+
+أضيف الاختبار `testAmbientStatsSeparateFromRegularVoices()` للتحقق من أن تشغيل Ambient 2D و3D يرفع العدادات المنفصلة، بينما يبقى `activeVoices == 0`، ثم تعود عدادات Ambient إلى الصفر بعد clear/stop الفوري.
+
+### 48.2 واجهات try* لقبول الأوامر غير المتزامنة
+
+عُدلت الملفات الأربعة نفسها في Commit لاحق لإظهار نتيجة قبول الطلب بدلاً من إخفائها خلف واجهات `void`.
+
+أضيفت واجهات:
+- `tryStopAll()`
+- `trySetResampleQuality()`
+- `trySetSpatialMode()`
+- `trySetAirAbsorption()`
+- `trySetListener()` overloads
+- `trySetAmbient2D()` و`trySetAmbient3D()` overloads
+- `tryClearAmbient2D()` و`tryClearAmbient3D()`
+
+وأصبحت واجهات `void` القديمة wrappers تستدعي واجهة `try*` المقابلة وتتجاهل النتيجة صراحةً للحفاظ على التوافق.
+
+**معنى القيمة المرجعة:**
+- `true` يعني أن الطلب قُبل ووُضع في command queue أو سُجل عبر emergency path عند امتلاء الطابور.
+- لا تعني `true` أن خيط المزج عالج الأمر بالفعل أو أن تأثيره أصبح مسموعاً.
+- `false` تعني أن الطلب غير صالح أو لم يُقبل، مثل عدم تهيئة المحرك أو امتلاء الطابور لأمر لا يملك emergency path.
+
+الطلب الذي يحفظ أحدث قيمة للمستمع يستعمل مسار `listenerPending` المحمي، وتُرجع واجهته `true` عند حفظ القيم في حالة الانتظار.
+
+### 48.3 التحقق من الإعدادات والمدخلات
+
+- أضيفت `isValidResampleQuality()` و`isValidSpatialMode()` للتحقق من القيم العددية الفعلية للـenum، بدلاً من قبول أي قيمة cast.
+- ترفض `initialize()` الآن قيم enum غير الصحيحة و`masterVolume` غير المحدود finite.
+- ترفض واجهات `trySetListener` الموضع/الزوايا غير finite.
+- تتحقق `trySetAmbient3D` من صلاحية الموضع.
+- تعيد واجهات Ambient القيمة false عند غياب المالك أو فساد العرض أو فشل قبول الأمر.
+- لا يؤدي تمرير `SoundBufferPtr{}` أو `SoundBufferView` غير صالح إلى مسح صوت Ambient الحالي؛ المسح الصريح يظل عبر `tryClearAmbient2D/3D` أو الدوال القديمة المناظرة.
+
+### 48.4 الاختبارات المصدرية الجديدة
+
+أضيفت إلى `audio_tests.cpp`:
+- `testTryApiAcceptanceAndValidation()`: قبول قيم enum الصحيحة، رفض قيم enum غير المعرفة، قبول/رفض تحديث المستمع، وقبول stop.
+- `testInvalidAmbientDoesNotClearExistingVoice()`: تشغيل Ambient، ثم التحقق من أن view غير صالح والمالك الفارغ والموضع غير الصالح لا تمسح الصوت الحالي.
+- `testEmergencyCommandAcceptance()`: ملء طابور الأوامر، والتحقق من رفض أمر عادي إضافي، مع قبول `tryStopAll` و`tryClearAmbient2D` عبر emergency path.
+
+جميع هذه الاختبارات أضيفت إلى ملف المصدر فقط ولم تُشغّل.
+
+### 48.5 مراجعة ساكنة بعد النشر
+
+أُعيد جلب الملفات من الفرع بعد Commit واجهات `try*` وتأكدنا من:
+- وجود التصريحات والتنفيذات الجديدة في المواضع المقصودة.
+- تطابق نوع الإرجاع بين `Engine::Impl` وواجهات `Engine` العامة.
+- إرجاع `submit()` مباشرةً في مسارات قبول الأوامر.
+- بقاء واجهات التوافق القديمة وتوجيهها إلى `try*`.
+- عدم اعتبار المالك الفارغ طلب clear ضمنياً.
+- وجود اختبارات القيم غير الصالحة وامتلاء الطابور.
+- وجود عدادات Ambient المستقلة وفصلها عن `activeVoices`.
+
+هذه مراجعة ساكنة وليست دليلاً على أن الشيفرة تُترجم أو أن سلوك الطوابير والتزامن صحيح تنفيذياً.
+
+### 48.6 الحالة والقيود المتبقية
+
+- لم يتم تشغيل CMake configure أو Build أو CTest أو أي executable أو sanitizer.
+- لم تُسجل اختبارات Semaphore في CMake بعد؛ ذلك ضمن RP-08.
+- لم يُنفذ بعد تغيير typed POSIX semaphore داخل `miniaudio.h`؛ قيد تحديث الملف الكبير وخطوات الإصلاح المفتوحة موثقة في القسم 47.
+- لا تزال مراجعة بقية عقود RP-01 وملكية الذاكرة وmemory ordering مطلوبة قبل إعلان إغلاق الحزمة.
+
+الحالة: **عدادات Ambient وواجهات try* مطبقة وموثقة؛ الاختبارات مضافة ولم تُشغّل؛ RP-01 ما زالت مفتوحة.**
