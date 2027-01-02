@@ -319,7 +319,7 @@ struct Engine::Impl {
     bool reclaimOwner(detail::OwnerToken token, SoundBufferPtr& out) noexcept;
     detail::HandleToken allocateHandle() noexcept;
     std::uint32_t handleStatus(detail::HandleToken token) const noexcept;
-    void publishListener(const Vec3& pos, float yaw, float pitch);
+    bool publishListener(const Vec3& pos, float yaw, float pitch);
     void releaseHandle(detail::HandleToken token) noexcept;
     bool requestStop(detail::HandleToken token, bool immediate) noexcept;
     bool requestStop(VoiceHandle handle, bool immediate) noexcept;
@@ -337,6 +337,6 @@ struct Engine::Impl {
     void mixVoice(detail::Voice& v, float* out, std::size_t count, double hz) noexcept;
     void mix(float* out, std::size_t count) noexcept;
     VoiceHandle play(const SoundBufferPtr& b, Vec3 pos, float volume, float pitch, bool spatial, bool loop);
-    void ambient(detail::Type type, const SoundBufferPtr& b, Vec3 pos, float volume, const void* identity);
+    bool ambient(detail::Type type, const SoundBufferPtr& b, Vec3 pos, float volume, const void* identity);
 };
 } // namespace audio

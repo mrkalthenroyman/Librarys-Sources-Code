@@ -618,6 +618,78 @@ void testAmbientStatsSeparateFromRegularVoices() {
     engine.shutdown();
 }
 
+
+void testTryApiAcceptanceAndValidation() {
+    Engine engine;
+    AudioConfig config;
+    config.useOsBackend = false;
+    CHECK(engine.initialize(config));
+
+    CHECK(engine.trySetResampleQuality(ResampleQuality::Bandlimited));
+    CHECK(!engine.trySetResampleQuality(static_cast<ResampleQuality>(255)));
+    CHECK(engine.trySetSpatialMode(SpatialMode::TrueForwardBack));
+    CHECK(!engine.trySetSpatialMode(static_cast<SpatialMode>(255)));
+    CHECK(engine.trySetAirAbsorption(false));
+    CHECK(engine.trySetListener(1.0f, 2.0f, 3.0f, 0.25f));
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    CHECK(!engine.trySetListener(nan, 0.0f, 0.0f, 0.0f));
+    CHECK(engine.tryStopAll(true));
+
+    std::array<float, 128> output{};
+    engine.renderFramesFloat(output.data(), output.size() / 2);
+    engine.shutdown();
+}
+
+void testInvalidAmbientDoesNotClearExistingVoice() {
+    Engine engine;
+    AudioConfig config;
+    config.useOsBackend = false;
+    CHECK(engine.initialize(config));
+
+    const std::int16_t pcm[] = {1000, -1000, 2000, -2000};
+    auto buffer = SoundBuffer::create(pcm, 4, 48000, 1);
+    CHECK(static_cast<bool>(buffer));
+    CHECK(engine.trySetAmbient2D(buffer, 0.5f));
+
+    std::array<float, 128> output{};
+    engine.renderFramesFloat(output.data(), output.size() / 2);
+    CHECK(engine.getStats().activeAmbient2D == 1);
+
+    SoundBufferView invalid{};
+    CHECK(!engine.trySetAmbient2D(invalid, 1.0f));
+    CHECK(!engine.trySetAmbient2D(SoundBufferPtr{}, 1.0f));
+    CHECK(!engine.trySetAmbient3D(buffer,
+        {std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f}, 1.0f));
+
+    engine.renderFramesFloat(output.data(), output.size() / 2);
+    CHECK(engine.getStats().activeAmbient2D == 1);
+
+    CHECK(engine.tryClearAmbient2D());
+    CHECK(engine.tryStopAll(true));
+    engine.renderFramesFloat(output.data(), output.size() / 2);
+    CHECK(engine.getStats().activeAmbient2D == 0);
+    engine.shutdown();
+}
+
+void testEmergencyCommandAcceptance() {
+    Engine engine;
+    AudioConfig config;
+    config.useOsBackend = false;
+    CHECK(engine.initialize(config));
+
+    for (std::size_t i = 0; i < kCommands; ++i) {
+        CHECK(engine.trySetSpatialMode((i & 1u) ? SpatialMode::LegacySymmetric : SpatialMode::TrueForwardBack));
+    }
+    CHECK(!engine.trySetSpatialMode(SpatialMode::LegacySymmetric));
+    CHECK(engine.tryStopAll(true));
+    CHECK(engine.tryClearAmbient2D());
+
+    std::array<float, 128> output{};
+    engine.renderFramesFloat(output.data(), output.size() / 2);
+    CHECK(engine.getStats().activeVoices == 0);
+    engine.shutdown();
+}
+
 void testEngineLifecycleAndPlayback() {
     Engine eng;
     AudioConfig cfg;
@@ -721,6 +793,9 @@ int main() {
     testFrameCounterConcurrentSnapshots();
     testBackendErrorConcurrentWritersAndReader();
     testAmbientStatsSeparateFromRegularVoices();
+    testTryApiAcceptanceAndValidation();
+    testInvalidAmbientDoesNotClearExistingVoice();
+    testEmergencyCommandAcceptance();
     testEngineLifecycleAndPlayback();
     testLegacyApi();
 

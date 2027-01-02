@@ -158,10 +158,10 @@ std::uint32_t Engine::Impl::handleStatus(detail::HandleToken token) const noexce
     return slotStatus(word);
 }
 
-void Engine::Impl::publishListener(const Vec3& pos, float yaw, float pitch) {
-    if (!finite(pos) || !std::isfinite(yaw) || !std::isfinite(pitch)) return;
+bool Engine::Impl::publishListener(const Vec3& pos, float yaw, float pitch) {
+    if (!finite(pos) || !std::isfinite(yaw) || !std::isfinite(pitch)) return false;
     std::lock_guard<std::mutex> lock(commandMutex);
-    if (!initialized.load(std::memory_order_acquire)) return;
+    if (!initialized.load(std::memory_order_acquire)) return false;
     pendingListenerPos = pos;
     pendingListenerYaw = yaw;
     pendingListenerPitch = pitch;
@@ -170,6 +170,7 @@ void Engine::Impl::publishListener(const Vec3& pos, float yaw, float pitch) {
     pendingListenerBasis.cosPitch = std::cos(pitch);
     pendingListenerBasis.sinPitch = std::sin(pitch);
     listenerPending = true;
+    return true;
 }
 
 void Engine::Impl::releaseHandle(detail::HandleToken token) noexcept {
@@ -685,11 +686,11 @@ VoiceHandle Engine::Impl::play(const SoundBufferPtr& b, Vec3 pos, float volume, 
     return submit(std::move(c), b, &handle) ? handle : VoiceHandle{};
 }
 
-void Engine::Impl::ambient(Type type, const SoundBufferPtr& b, Vec3 pos, float volume, const void* identity) {
-    if (!b || !b->valid() || !finite(pos) || !std::isfinite(volume)) return;
+bool Engine::Impl::ambient(Type type, const SoundBufferPtr& b, Vec3 pos, float volume, const void* identity) {
+    if (!b || !b->valid() || !finite(pos) || !std::isfinite(volume)) return false;
     Command c; c.type = type; c.pos = pos; c.volume = bounded(volume, 0, 4);
     c.identity = reinterpret_cast<std::uintptr_t>(identity);
-    submit(std::move(c), b);
+    return submit(std::move(c), b);
 }
 
 Engine::Engine() : impl_(std::make_unique<Impl>()) {}
@@ -704,6 +705,9 @@ bool Engine::initialize(const AudioConfig& config) {
     }
     if (config.outputSampleRate < 8000 || config.outputSampleRate > 192000 ||
         config.maxVoices < 1 || config.maxVoices > 256 ||
+        !isValidResampleQuality(config.resampleQuality) ||
+        !isValidSpatialMode(config.spatialMode) ||
+        !std::isfinite(config.masterVolume) ||
         !std::isfinite(config.minRadius) || config.minRadius < 0.0f ||
         !std::isfinite(config.fadeStartDistance) || config.fadeStartDistance < 0.0f ||
         !std::isfinite(config.fadeRange) || config.fadeRange <= 0.0f ||
@@ -777,8 +781,10 @@ void Engine::shutdown() {
 }
 
 bool Engine::isInitialized() const noexcept { return impl_->initialized.load(std::memory_order_acquire) != 0; }
-void Engine::stopAll(bool immediate) {
-    Command c; c.type = Type::StopAll; c.immediate = immediate; impl_->submit(std::move(c));
+void Engine::stopAll(bool immediate) { (void)tryStopAll(immediate); }
+bool Engine::tryStopAll(bool immediate) {
+    Command c; c.type = Type::StopAll; c.immediate = immediate;
+    return impl_->submit(std::move(c));
 }
 void Engine::setMasterVolume(float v) {
     impl_->masterBits.store(detail::floatToBits(bounded(v, 0, 4)), std::memory_order_relaxed);
@@ -786,14 +792,22 @@ void Engine::setMasterVolume(float v) {
 float Engine::getMasterVolume() const noexcept {
     return detail::floatFromBits(impl_->masterBits.load(std::memory_order_relaxed));
 }
-void Engine::setResampleQuality(ResampleQuality q) {
-    Command c; c.type = Type::Quality; c.quality = q; impl_->submit(std::move(c));
+void Engine::setResampleQuality(ResampleQuality q) { (void)trySetResampleQuality(q); }
+bool Engine::trySetResampleQuality(ResampleQuality q) {
+    if (!isValidResampleQuality(q)) return false;
+    Command c; c.type = Type::Quality; c.quality = q;
+    return impl_->submit(std::move(c));
 }
-void Engine::setSpatialMode(SpatialMode m) {
-    Command c; c.type = Type::Spatial; c.mode = m; impl_->submit(std::move(c));
+void Engine::setSpatialMode(SpatialMode m) { (void)trySetSpatialMode(m); }
+bool Engine::trySetSpatialMode(SpatialMode m) {
+    if (!isValidSpatialMode(m)) return false;
+    Command c; c.type = Type::Spatial; c.mode = m;
+    return impl_->submit(std::move(c));
 }
-void Engine::setAirAbsorption(bool enabled) {
-    Command c; c.type = Type::AirAbsorption; c.flag = enabled; impl_->submit(std::move(c));
+void Engine::setAirAbsorption(bool enabled) { (void)trySetAirAbsorption(enabled); }
+bool Engine::trySetAirAbsorption(bool enabled) {
+    Command c; c.type = Type::AirAbsorption; c.flag = enabled;
+    return impl_->submit(std::move(c));
 }
 void Engine::setEnvironmentLowPass(float cutoffHz) {
     const float value = std::isfinite(cutoffHz) && cutoffHz > 0.0f ? cutoffHz : 0.0f;
@@ -801,10 +815,16 @@ void Engine::setEnvironmentLowPass(float cutoffHz) {
 }
 std::size_t Engine::collectGarbage() { return impl_->collect(); }
 void Engine::setListener(float x, float y, float z, float yaw) {
-    impl_->publishListener({x, y, z}, yaw, 0.0f);
+    (void)trySetListener(x, y, z, yaw);
 }
 void Engine::setListener(float x, float y, float z, float yaw, float pitch) {
-    impl_->publishListener({x, y, z}, yaw, pitch);
+    (void)trySetListener(x, y, z, yaw, pitch);
+}
+bool Engine::trySetListener(float x, float y, float z, float yaw) {
+    return impl_->publishListener({x, y, z}, yaw, 0.0f);
+}
+bool Engine::trySetListener(float x, float y, float z, float yaw, float pitch) {
+    return impl_->publishListener({x, y, z}, yaw, pitch);
 }
 VoiceHandle Engine::play2D(const SoundBufferView& b, float v, float p, bool loop) {
     return play2D(impl_->resolve(b), v, p, loop);
@@ -848,30 +868,46 @@ void Engine::clearLegacySounds() {
     impl_->assets.clear();
 }
 void Engine::setAmbient2D(const SoundBufferView& b, float v) {
-    if (!b.valid()) return;
-    auto owner = impl_->resolve(b);
-    if (!owner) return;
-    impl_->ambient(Type::Ambient2, owner, {}, v, b.samples);
+    (void)trySetAmbient2D(b, v);
 }
 void Engine::setAmbient2D(const SoundBufferPtr& b, float v) {
-    if (!b) { clearAmbient2D(); return; }
-    impl_->ambient(Type::Ambient2, b, {}, v, b->data());
+    (void)trySetAmbient2D(b, v);
 }
-void Engine::clearAmbient2D() {
-    Command c; c.type = Type::Clear2; impl_->submit(std::move(c));
+bool Engine::trySetAmbient2D(const SoundBufferView& b, float v) {
+    if (!b.valid()) return false;
+    auto owner = impl_->resolve(b);
+    if (!owner) return false;
+    return impl_->ambient(Type::Ambient2, owner, {}, v, b.samples);
+}
+bool Engine::trySetAmbient2D(const SoundBufferPtr& b, float v) {
+    if (!b) return false;
+    return impl_->ambient(Type::Ambient2, b, {}, v, b->data());
+}
+void Engine::clearAmbient2D() { (void)tryClearAmbient2D(); }
+bool Engine::tryClearAmbient2D() {
+    Command c; c.type = Type::Clear2;
+    return impl_->submit(std::move(c));
 }
 void Engine::setAmbient3D(const SoundBufferView& b, const Vec3& pos, float v) {
-    if (!b.valid()) return;
-    auto owner = impl_->resolve(b);
-    if (!owner) return;
-    impl_->ambient(Type::Ambient3, owner, pos, v, b.samples);
+    (void)trySetAmbient3D(b, pos, v);
 }
 void Engine::setAmbient3D(const SoundBufferPtr& b, const Vec3& pos, float v) {
-    if (!b) { clearAmbient3D(); return; }
-    impl_->ambient(Type::Ambient3, b, pos, v, b->data());
+    (void)trySetAmbient3D(b, pos, v);
 }
-void Engine::clearAmbient3D() {
-    Command c; c.type = Type::Clear3; impl_->submit(std::move(c));
+bool Engine::trySetAmbient3D(const SoundBufferView& b, const Vec3& pos, float v) {
+    if (!b.valid() || !finite(pos)) return false;
+    auto owner = impl_->resolve(b);
+    if (!owner) return false;
+    return impl_->ambient(Type::Ambient3, owner, pos, v, b.samples);
+}
+bool Engine::trySetAmbient3D(const SoundBufferPtr& b, const Vec3& pos, float v) {
+    if (!b) return false;
+    return impl_->ambient(Type::Ambient3, b, pos, v, b->data());
+}
+void Engine::clearAmbient3D() { (void)tryClearAmbient3D(); }
+bool Engine::tryClearAmbient3D() {
+    Command c; c.type = Type::Clear3;
+    return impl_->submit(std::move(c));
 }
 void Engine::renderFramesFloat(float* out, std::size_t count) {
     if (!out || !count || count > SIZE_MAX / 2) return;

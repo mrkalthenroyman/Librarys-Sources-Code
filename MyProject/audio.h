@@ -22,6 +22,15 @@ constexpr float kLegacy2DGainScale = 180.0f / 256.0f;
 
 enum class ResampleQuality : std::uint8_t { Linear, CubicHermite, Bandlimited };
 enum class SpatialMode : std::uint8_t { LegacySymmetric, TrueForwardBack };
+constexpr bool isValidResampleQuality(ResampleQuality value) noexcept {
+    return value == ResampleQuality::Linear ||
+           value == ResampleQuality::CubicHermite ||
+           value == ResampleQuality::Bandlimited;
+}
+constexpr bool isValidSpatialMode(SpatialMode value) noexcept {
+    return value == SpatialMode::LegacySymmetric ||
+           value == SpatialMode::TrueForwardBack;
+}
 struct Vec3 { float x = 0, y = 0, z = 0; };
 struct ListenerState {
     Vec3 position{};
@@ -141,11 +150,16 @@ public:
     void shutdown();
     bool isInitialized() const noexcept;
     void stopAll(bool immediate = false);
+    // true means the request was accepted by the command queue or its emergency path.
+    [[nodiscard]] bool tryStopAll(bool immediate = false);
     void setMasterVolume(float);
     float getMasterVolume() const noexcept;
     void setResampleQuality(ResampleQuality);
+    [[nodiscard]] bool trySetResampleQuality(ResampleQuality);
     void setSpatialMode(SpatialMode);
+    [[nodiscard]] bool trySetSpatialMode(SpatialMode);
     void setAirAbsorption(bool enabled);
+    [[nodiscard]] bool trySetAirAbsorption(bool enabled);
     // Pass <= 0 or >= 0.45 * the current output sample rate to bypass; e.g. 650.0f for underwater muffling.
     void setEnvironmentLowPass(float cutoffHz);
     // Call regularly on a game/control thread. Owners are released here.
@@ -153,13 +167,15 @@ public:
     // Listener and voice updates retain only the latest value per render block.
     void setListener(float x, float y, float z, float yawRadians);
     void setListener(float x, float y, float z, float yawRadians, float pitchRadians);
+    [[nodiscard]] bool trySetListener(float x, float y, float z, float yawRadians);
+    [[nodiscard]] bool trySetListener(float x, float y, float z, float yawRadians, float pitchRadians);
     VoiceHandle play2D(const SoundBufferView&, float volume = 1, float pitch = 1, bool loop = false);
     VoiceHandle play3D(const SoundBufferView&, const Vec3&, float volume = 1, float pitch = 1, bool loop = false);
     VoiceHandle play2D(const SoundBufferPtr&, float volume = 1, float pitch = 1, bool loop = false);
     VoiceHandle play3D(const SoundBufferPtr&, const Vec3&, float volume = 1, float pitch = 1, bool loop = false);
     void stopVoice(VoiceHandle, bool immediate = false);
-    // Returns whether the handle was live when the stop was requested.
-    bool tryStopVoice(VoiceHandle, bool immediate = false) noexcept;
+    // true means this generation matched and the requested stop state was recorded (or already stronger).
+    [[nodiscard]] bool tryStopVoice(VoiceHandle, bool immediate = false) noexcept;
     // Returns false if the handle is no longer live or the values are invalid.
     bool updateVoice(VoiceHandle, const Vec3&, float volume, float pitch = 1);
     // Optional cache for legacy PCM. Unregister before reusing the source address.
@@ -170,12 +186,20 @@ public:
     // Note: View overloads match active ambient identity using the source pointer
     // (plus size/rate/channels). Avoid reusing a temporary buffer address for
     // distinct sounds; prefer SoundBufferPtr when buffers are dynamically replaced.
+    // trySet* returns true when the asynchronous command is accepted, not when it is rendered.
+    // Invalid/null inputs return false and leave the current ambient voice unchanged.
     void setAmbient2D(const SoundBufferView&, float targetVolume = 1);
     void setAmbient2D(const SoundBufferPtr&, float targetVolume = 1);
+    [[nodiscard]] bool trySetAmbient2D(const SoundBufferView&, float targetVolume = 1);
+    [[nodiscard]] bool trySetAmbient2D(const SoundBufferPtr&, float targetVolume = 1);
     void clearAmbient2D();
+    [[nodiscard]] bool tryClearAmbient2D();
     void setAmbient3D(const SoundBufferView&, const Vec3&, float volume = 1);
     void setAmbient3D(const SoundBufferPtr&, const Vec3&, float volume = 1);
+    [[nodiscard]] bool trySetAmbient3D(const SoundBufferView&, const Vec3&, float volume = 1);
+    [[nodiscard]] bool trySetAmbient3D(const SoundBufferPtr&, const Vec3&, float volume = 1);
     void clearAmbient3D();
+    [[nodiscard]] bool tryClearAmbient3D();
     void renderFramesFloat(float* interleavedStereo, std::size_t frames);
     void renderFramesInt16(std::int16_t* interleavedStereo, std::size_t frames);
     EngineStats getStats() const noexcept;
