@@ -666,9 +666,13 @@ void Engine::Impl::mix(float* out, std::size_t count) noexcept {
         out[2 * i]     = config.softLimiter ? softLimitSample(l) : bounded(l, -1, 1);
         out[2 * i + 1] = config.softLimiter ? softLimitSample(r) : bounded(r, -1, 1);
     }
-    std::size_t n = 0;
+    std::size_t n = 0, nAmbient2D = 0, nAmbient3D = 0;
     for (const auto& v : voices) n += v.active;
+    for (const auto& v : ambient2) nAmbient2D += v.active;
+    for (const auto& v : ambient3) nAmbient3D += v.active;
     active.store(static_cast<std::uint32_t>(n), std::memory_order_relaxed);
+    activeAmbient2D.store(static_cast<std::uint32_t>(nAmbient2D), std::memory_order_relaxed);
+    activeAmbient3D.store(static_cast<std::uint32_t>(nAmbient3D), std::memory_order_relaxed);
     frames.add(static_cast<std::uint64_t>(count));
 }
 
@@ -727,7 +731,11 @@ bool Engine::initialize(const AudioConfig& config) {
     impl_->flushOneShotsPending.store(0u, std::memory_order_relaxed);
     impl_->rate.store(config.outputSampleRate);
     impl_->masterBits.store(detail::floatToBits(bounded(config.masterVolume, 0, 4)), std::memory_order_relaxed);
-    impl_->active.store(0u); impl_->stolen.store(0u); impl_->frames.reset();
+    impl_->active.store(0u);
+    impl_->activeAmbient2D.store(0u);
+    impl_->activeAmbient3D.store(0u);
+    impl_->stolen.store(0u);
+    impl_->frames.reset();
     impl_->dropped.store(0u); impl_->recoveries.store(0u);
     impl_->initialized.store(1u, std::memory_order_release);
     if (config.useOsBackend) {
@@ -761,6 +769,8 @@ void Engine::shutdown() {
     impl_->collect();
     clearLegacySounds();
     impl_->active.store(0u);
+    impl_->activeAmbient2D.store(0u);
+    impl_->activeAmbient3D.store(0u);
     impl_->envCutoffBits.store(0u, std::memory_order_relaxed);
     impl_->envAlpha = 1.0f; impl_->envStateL = 0.0f; impl_->envStateR = 0.0f;
     impl_->flushOneShotsPending.store(0u, std::memory_order_relaxed);
@@ -886,6 +896,8 @@ EngineStats Engine::getStats() const noexcept {
     s.deviceRecoveries = impl_->recoveries.load(std::memory_order_relaxed); s.initialized = isInitialized();
     s.backendRunning = impl_->running.load(std::memory_order_relaxed) != 0;
     s.droppedCommands = static_cast<std::uint64_t>(impl_->dropped.load(std::memory_order_relaxed));
+    s.activeAmbient2D = static_cast<std::size_t>(impl_->activeAmbient2D.load(std::memory_order_relaxed));
+    s.activeAmbient3D = static_cast<std::size_t>(impl_->activeAmbient3D.load(std::memory_order_relaxed));
     return s;
 }
 BackendError Engine::getBackendError() const noexcept {

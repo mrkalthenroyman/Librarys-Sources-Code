@@ -106,11 +106,13 @@ struct AudioConfig {
     float attenuationRef = kAttenuationRef;
 };
 struct EngineStats {
+    // activeVoices excludes ambient channels; ambient activity is reported separately below.
     std::size_t activeVoices = 0, stolenVoices = 0, pendingReclaims = 0;
     std::uint64_t renderedFrames = 0;
     std::uint32_t outputSampleRate = kDefaultOutputSampleRate, deviceRecoveries = 0;
     bool initialized = false, backendRunning = false;
     std::uint64_t droppedCommands = 0;
+    std::size_t activeAmbient2D = 0, activeAmbient3D = 0;
 };
 
 enum class BackendStage : std::uint8_t {
