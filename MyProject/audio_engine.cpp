@@ -23,6 +23,12 @@ SoundBufferPtr Engine::Impl::resolve(const SoundBufferView& v) {
 }
 
 namespace {
+bool validPlayParameters(float volume, float pitch, bool loop) noexcept {
+    return std::isfinite(volume) && std::isfinite(pitch) &&
+           pitch >= kMinVoicePitch && pitch <= kMaxVoicePitch &&
+           !(volume <= 0.0f && !loop);
+}
+
 std::atomic<std::uint64_t> gNextEngineCookie{1};
 
 std::uint64_t allocateEngineCookie() noexcept {
@@ -681,8 +687,7 @@ void Engine::Impl::mix(float* out, std::size_t count) noexcept {
 }
 
 VoiceHandle Engine::Impl::play(const SoundBufferPtr& b, Vec3 pos, float volume, float pitch, bool spatial, bool loop) {
-    if (!b || !b->valid() || !finite(pos) || !std::isfinite(volume) ||
-        !std::isfinite(pitch) || pitch < kMinVoicePitch || pitch > kMaxVoicePitch || (volume <= 0 && !loop)) return {};
+    if (!b || !b->valid() || !finite(pos) || !validPlayParameters(volume, pitch, loop)) return {};
     Command c; c.type = Type::Play; c.pos = pos;
     c.volume = bounded(volume, 0.0f, kMaxAudioGain); c.pitch = pitch; c.spatial = spatial; c.loop = loop;
     VoiceHandle handle{};
@@ -834,9 +839,13 @@ bool Engine::trySetListener(float x, float y, float z, float yaw, float pitch) {
     return impl_->publishListener({x, y, z}, yaw, pitch);
 }
 VoiceHandle Engine::play2D(const SoundBufferView& b, float v, float p, bool loop) {
+    if (!impl_->initialized.load(std::memory_order_acquire) ||
+        !b.valid() || !validPlayParameters(v, p, loop)) return {};
     return play2D(impl_->resolve(b), v, p, loop);
 }
 VoiceHandle Engine::play3D(const SoundBufferView& b, const Vec3& pos, float v, float p, bool loop) {
+    if (!impl_->initialized.load(std::memory_order_acquire) ||
+        !b.valid() || !finite(pos) || !validPlayParameters(v, p, loop)) return {};
     return play3D(impl_->resolve(b), pos, v, p, loop);
 }
 VoiceHandle Engine::play2D(const SoundBufferPtr& b, float v, float p, bool loop) {

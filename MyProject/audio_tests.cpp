@@ -696,6 +696,44 @@ void testTryApiAcceptanceAndValidation() {
     engine.shutdown();
 }
 
+
+void testPlayViewRejectsInvalidRequestBeforeAcceptance() {
+    Engine engine;
+    AudioConfig config;
+    config.useOsBackend = false;
+    CHECK(engine.initialize(config));
+
+    const std::int16_t pcm[] = {1000, -1000, 2000, -2000};
+    auto buffer = SoundBuffer::create(pcm, 4, 48000, 1);
+    CHECK(static_cast<bool>(buffer));
+    const auto validView = buffer->view();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float infinity = std::numeric_limits<float>::infinity();
+
+    CHECK(!static_cast<bool>(engine.play2D(SoundBufferView{}, 1.0f, 1.0f, false)));
+    CHECK(!static_cast<bool>(engine.play2D(validView, nan, 1.0f, false)));
+    CHECK(!static_cast<bool>(engine.play2D(validView, 1.0f, infinity, false)));
+    CHECK(!static_cast<bool>(engine.play2D(validView, 0.0f, 1.0f, false)));
+    CHECK(!static_cast<bool>(engine.play3D(validView,
+        {nan, 0.0f, 0.0f}, 1.0f, 1.0f, false)));
+    CHECK(!static_cast<bool>(engine.play3D(validView,
+        {0.0f, 0.0f, 0.0f}, 1.0f, 0.0f, false)));
+
+    /* A silent looping voice remains valid by contract. */
+    const auto loopingSilent = engine.play2D(validView, 0.0f, 1.0f, true);
+    CHECK(static_cast<bool>(loopingSilent));
+    CHECK(engine.tryStopVoice(loopingSilent, true));
+
+    std::array<float, 128> output{};
+    engine.renderFramesFloat(output.data(), output.size() / 2);
+    CHECK(engine.getStats().activeVoices == 0);
+    engine.shutdown();
+
+    Engine uninitialized;
+    CHECK(!static_cast<bool>(uninitialized.play2D(validView)));
+    CHECK(!static_cast<bool>(uninitialized.play3D(validView, {0.0f, 0.0f, 0.0f})));
+}
+
 void testInvalidAmbientDoesNotClearExistingVoice() {
     Engine engine;
     AudioConfig config;
@@ -1091,6 +1129,7 @@ int main() {
     testAmbientStatsSeparateFromRegularVoices();
     testEngineImplFootprintMetric();
     testTryApiAcceptanceAndValidation();
+    testPlayViewRejectsInvalidRequestBeforeAcceptance();
     testInvalidAmbientDoesNotClearExistingVoice();
     testEmergencyCommandAcceptance();
     testAudioConfigTargetDefaultsAndLimits();
