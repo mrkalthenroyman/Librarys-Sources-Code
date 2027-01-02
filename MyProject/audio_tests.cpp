@@ -627,19 +627,29 @@ void testAmbientStatsSeparateFromRegularVoices() {
     auto buffer = SoundBuffer::create(pcm, sizeof(pcm) / sizeof(pcm[0]), 48000, 1);
     CHECK(static_cast<bool>(buffer));
 
+    std::array<float, 256> output{};
+
+    /* Ambient-only: the legacy activeVoices count excludes these channels. */
+    CHECK(engine.trySetAmbient2D(buffer, 0.5f));
+    CHECK(engine.trySetAmbient3D(buffer, {10.0f, 0.0f, 0.0f}, 0.5f));
+    engine.renderFramesFloat(output.data(), 32);
+
+    auto stats = engine.getStats();
+    CHECK(stats.activeVoices == 0);
+    CHECK(stats.activeAmbient2D == 1);
+    CHECK(stats.activeAmbient3D == 1);
+    CHECK(stats.activeAmbientVoices == 2);
+    CHECK(stats.activeTotalVoices == 2);
+
     /* The second regular play steals the first into a fading tail. */
     const auto first = engine.play2D(buffer, 0.5f, 1.0f, true);
     const auto second = engine.play2D(buffer, 0.5f, 1.0f, true);
     CHECK(static_cast<bool>(first));
     CHECK(static_cast<bool>(second));
-    CHECK(engine.trySetAmbient2D(buffer, 0.5f));
-    CHECK(engine.trySetAmbient3D(buffer, {10.0f, 0.0f, 0.0f}, 0.5f));
-
-    std::array<float, 256> output{};
     engine.renderFramesFloat(output.data(), 32);
 
-    auto stats = engine.getStats();
-    CHECK(stats.activeVoices >= 1);
+    stats = engine.getStats();
+    CHECK(stats.activeVoices >= 2); /* Main voice plus its fading stolen tail. */
     CHECK(stats.activeAmbient2D == 1);
     CHECK(stats.activeAmbient3D == 1);
     CHECK(stats.activeAmbientVoices == stats.activeAmbient2D + stats.activeAmbient3D);
@@ -987,6 +997,10 @@ void testEngineLifecycleAndPlayback() {
     float peak = 0.0f;
     for (float s : out) peak = std::max(peak, std::fabs(s));
     CHECK(peak > 0.05f);
+    const auto regularOnly = eng.getStats();
+    CHECK(regularOnly.activeVoices > 0);
+    CHECK(regularOnly.activeAmbientVoices == 0);
+    CHECK(regularOnly.activeTotalVoices == regularOnly.activeVoices);
 
     CHECK(eng.updateVoice(h, {100.0f, 0.0f, 0.0f}, 0.5f, 1.2f));
     CHECK(eng.tryStopVoice(h, true));
