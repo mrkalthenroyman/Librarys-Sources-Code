@@ -4337,3 +4337,73 @@ python MyProject/tools/apply_rp01_posix_semaphore_fix.py
 لم يتم Build أو compile-only check لهذا الشرط؛ التغيير مصدرّي ومضاف إلى بوابة التحقق اللاحقة.
 
 الحالة: **شرط نوع Legacy PCM أصبح مثبتاً وقت الترجمة؛ RP-01 لا تزال مفتوحة بسبب D-10 والمراجعة الساكنة التكاملية النهائية.**
+
+
+
+
+## 60. RP-01 — فرض single-render-consumer في واجهات المزج اليدوي
+
+**تاريخ التنفيذ:** 2027-01-02  
+**الفرع:** `comprehensive-code-review`  
+**Commit المصدر:** `53152d80699795d0109b6ebc44f53fe9a758a829`
+
+### 60.1 المشكلة التي عالجها التغيير
+
+كان عقد `audio.h` يطلب:
+- عدم استدعاء `renderFramesFloat/Int16` عند استخدام native OS backend.
+- عدم وجود أكثر من render consumer واحد لأن command drain وطابور تقاعد OwnerPool يعتمدان على مستهلك واحد.
+
+لكن الواجهتين العامتين كانتا تستدعيان `Impl::mix()` مباشرة، دون فرض الشرط برمجياً. وكان ذلك يسمح باستدعاء يدوي غير صحيح مع WASAPI، أو باستدعاءين يدويين متداخلين من خيطين مختلفين، ما قد يسبب وصولاً متزامناً إلى voice arrays والـcommand drain وطابور retirement.
+
+### 60.2 التنفيذ
+
+أضيفت `detail::ManualRenderLease`:
+- تستخدم `atomic_flag.test_and_set(memory_order_acquire)` لمحاولة أخذ lease واحدة دون انتظار أو spin.
+- تعيد `acquired() == false` فوراً إذا كان مستهلك آخر يملك lease.
+- يحرر destructor العلم باستخدام `memory_order_release` عند خروج الاستدعاء.
+- لا تنفذ أي تخصيص أو قفل mutex أو انتظار.
+
+أضيف داخل `Engine::Impl` علم واحد مشترك `manualRenderInProgress`، وتستخدمه دالتا:
+- `renderFramesFloat()`
+- `renderFramesInt16()`
+
+قبل المزج تتحقق كل دالة من صحة المخرج والحجم ومن أن `config.useOsBackend == false`، ثم تحاول أخذ lease. إذا كان native backend مفعلاً أو تعذر أخذ lease، تعود الدالة فوراً دون لمس buffer الإخراج. ويظل lease محجوزاً طوال تحويل PCM16 بالكامل، بما في ذلك كل دفعات scratch الداخلية، لا لكل chunk منفرداً.
+
+### 60.3 الاختبار المصدرّي
+
+أضيف `testManualRenderLeaseRejectsOverlappingConsumers()` إلى `audio_tests.cpp`:
+- أول lease تحصل على العلم.
+- lease ثانية وثالثة أثناء امتلاكه ترفضان فوراً.
+- بعد خروج المالك الأول، تنجح lease جديدة.
+
+هذا الاختبار يتحقق من primitive التزامن نفسها. كما أُعيد جلب مصدر الاختبارات للتأكد من بقاء اختبارات `testHandleStopReleaseRace()` و`testOwnerPoolConcurrentSpscRetireCollect()` السابقة.
+
+### 60.4 مراجعة ساكنة بعد النشر
+
+أُعيد جلب الملفات الأربعة من الفرع وتأكدنا من:
+- وجود helper وعضو العلم الواحد في `Engine::Impl`.
+- استخدام lease نفسها داخل كل من float وPCM16 render entrypoints.
+- رفض الاستدعاء عندما `useOsBackend` صحيح.
+- رفض الاستدعاء المتداخل دون انتظار.
+- عدم كتابة أي بيانات إلى output buffer في مسار الرفض.
+- وجود تعليق API يصف الرفض وعدم تغيير المخرج.
+- تسجيل اختبار lease في `main()` مع بقاء اختبارات OwnerPool وHandle race.
+- بقاء تغيير `SoundBufferView::valid()` الأخير الذي يضيف `std::vector<int16_t>::max_size()` مع اختباره.
+
+هذه مراجعة مصدرية؛ لم يتم compile أو تشغيل الاختبار، ولا تثبت وحدها سلوك كل backend فعلياً. يجب اختبار native-backend rejection وتداخل المستهلكين لاحقاً ضمن بوابة الاختبارات المتكاملة.
+
+### 60.5 الملفات وبصماتها
+
+| الملف | Blob SHA |
+|---|---|
+| `audio.h` | `5ce996135a1c7c4f6a576095b0c19599e0b60f9f` |
+| `audio_internal.h` | `23a80f78f451dab3842f83a82c3a87085dc964f1` |
+| `audio_engine.cpp` | `994dc4020fc6a885df863ae4c94ae799cf7cb9ff` |
+| `audio_tests.cpp` | `3de4a09c4193865a8f1c534bf66fd1b3d0a4dd2f` |
+
+### 60.6 الحالة
+
+- لم يتم CMake configure أو Build أو CTest أو تشغيل executable أو sanitizer.
+- لم تتغير `miniaudio.h` أو `miniaudio.h.orig`.
+- D-10 ما زال يعتمد على تشغيل أداة التطبيق المحلية المحروسة الموثقة في القسم 56 على نسخة المستودع المحلية، ثم مراجعة diff وبصمة الملف.
+- الحالة: **single-render-consumer أصبح مفروضاً في واجهات المزج اليدوي؛ RP-01 ما زالت مفتوحة بسبب D-10 والمراجعة الساكنة التكاملية النهائية.**
