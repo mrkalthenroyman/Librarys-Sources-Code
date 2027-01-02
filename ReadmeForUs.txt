@@ -15464,10 +15464,11 @@ Version-to-version delta:
   restored or an explicit replacement is identified.
 
 Review classifications:
-- Confirmed source-level compatibility defects:
+- High-confidence static source-level compatibility defects (compiler
+  branches identified by preprocessing logic; not compile-tested here):
   MAFORK12-0001 and MAFORK12-0002.
 - Test/CI false-success and coverage risks:
-  MAFORK12-0003 through MAFORK12-0007 and MAFORK12-0016.
+  MAFORK12-0003 through MAFORK12-0007 and MAFORK12-0016..0017.
 - Inherited design, portability and extension risks:
   MAFORK12-0008 through MAFORK12-0012.
 - Explicitly unresolved behavior and platform validation:
