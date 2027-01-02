@@ -3893,3 +3893,61 @@ std::atomic<uint64_t> الحالي يكتب من render وقد لا يكون loc
 - لم تُغيّر حزم RP-02 إلى RP-08.
 - ما زال typed POSIX semaphore في `miniaudio.h` غير مطبق، كما هو موثق في القسم 47.
 - الحالة: **D-06 target defaults والحدود الرقمية مطبقة وموثقة؛ RP-01 ما زالت مفتوحة بسبب D-10 وبوابة المراجعة الساكنة التكاملية.**
+
+
+## 51. RP-01 — استكمال D-06: توحيد كسب DSP وفصل معدل WASAPI الفعلي عن حد AudioConfig
+
+**تاريخ التنفيذ:** 2027-01-02  
+**الفرع:** `comprehensive-code-review`  
+**Commit المصدر:** `2a54ac2a3e20bc7556b206054a06b2a3ea7beb9d`
+
+### 51.1 توحيد حد الكسب
+
+- استُبدل الحد الثابت `bounded(volume, 0, 4)` في `audio_dsp.cpp` بالثابت `kMaxAudioGain`.
+- أصبح مسار spatial وnon-spatial يستخدم سقف الكسب نفسه الذي تستخدمه play/ambient/master في `audio_engine.cpp`.
+- صحح تعليق `AudioConfig::masterVolume` ليذكر أن القيمة يجب أن تكون finite، وأنها تُقص إلى المجال الكامل `[0, kMaxAudioGain]`؛ وليس فقط أن القيم الأعلى من الحد تُقص.
+
+### 51.2 التمييز بين المعدل المطلوب ومعدل endpoint
+
+- أصبح تعليق `AudioConfig::outputSampleRate` يصف المجال `[kMinOutputSampleRate, kMaxOutputSampleRate]` بوصفه مجال المعدل المطلوب/offline.
+- أضيف `detail::kMaxWasapiMixSampleRate = 384000` لتمثيل سقف صيغة الخرج التي يقبلها parser في WASAPI بصورة مستقلة عن حد الطلب العام `kMaxOutputSampleRate = 192000`.
+- استعمل `parseFormat()` الآن `kMinOutputSampleRate` و`kMaxWasapiMixSampleRate` بدلاً من أرقام literals.
+- يبقى WASAPI قادراً على اعتماد mix format الفعلي للـendpoint، ويحدث `EngineStats::outputSampleRate` عبر `setOutputSampleRate()` بعد بدء الـstream. لذلك قد تكون القيمة الفعلية أعلى من سقف المعدل الذي يطلبه المستخدم عبر إعداد offline/manual.
+
+هذا الفصل مقصود: حد التهيئة الذي يختاره التطبيق ليس هو نفسه حد صيغة الجهاز التي يكتشفها backend native.
+
+### 51.3 توسيع الاختبارات المصدرية
+
+وُسّع `testAudioConfigTargetDefaultsAndLimits()` ليغطي:
+- رفض `minRadius` عندما تكون NaN أو سالبة.
+- رفض `fadeStartDistance` عندما تكون NaN أو سالبة.
+- رفض `fadeRange` عندما تكون صفراً أو NaN.
+- رفض `attenuationRef` عندما تكون صفراً أو سالبة أو لا نهائية.
+- رفض `masterVolume` عندما تكون لا نهائية.
+- قبول `masterVolume` finite فوق الحد مع قص القيمة الفعلية إلى `kMaxAudioGain`.
+- قبول `masterVolume` finite سالبة مع قص القيمة الفعلية إلى الصفر.
+- رفض طلب `useOsBackend=true` في البناء الذي لا يوفّر native backend.
+
+**لم تُشغّل هذه الاختبارات ولم تُترجم.** هي إضافات مصدرية أُعدت لبوابة الاختبارات المتكاملة اللاحقة.
+
+### 51.4 الملفات وبصماتها بعد النشر
+
+| الملف | Blob SHA |
+|---|---|
+| `audio.h` | `996ab21a516230ff885ae52c9d694e999cb10ed2` |
+| `audio_internal.h` | `0a9f13f98d95ce449d8bc7f41dc53428a224ade7` |
+| `audio_dsp.cpp` | `3f808c0d3d5c70078e3dca413dba7c9e2a0ca377` |
+| `audio_wasapi.cpp` | `398666c73f1133557522ba39a352ba68fa37fa6c` |
+| `audio_tests.cpp` | `2a74d238a537669b34245832925d18f361b0943e` |
+
+### 51.5 المراجعة الساكنة والحالة
+
+أُعيد جلب الملفات الخمسة من الفرع وتأكدنا من:
+- استخدام `kMaxAudioGain` في DSP بدلاً من الحد الرقمي المتكرر.
+- استخدام سقف WASAPI المسمى داخل `parseFormat()`.
+- بقاء الحد العام لمعدل `AudioConfig` منفصلاً عن معدل mix الفعلي للـendpoint.
+- وجود حالات اختبار لمجالات الهندسة والكسب والقيم غير المنتهية وتوفر backend.
+
+لم يتم CMake configure أو Build أو CTest أو تشغيل executable أو sanitizer. لم تتغير حزم RP-02 إلى RP-08 في هذا الـCommit.
+
+الحالة: **اكتمل توحيد حدود D-06 على مستوى المصدر والاختبارات المعدة؛ RP-01 ما زالت مفتوحة بسبب D-10 ومراجعة الإغلاق الساكنة التكاملية.**
