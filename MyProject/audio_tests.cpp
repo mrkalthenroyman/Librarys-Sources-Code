@@ -1145,6 +1145,22 @@ void testOwnerPoolConcurrentSpscRetireCollect() {
     CHECK(impl.ownerFreeCount == kOwners);
 }
 
+void testManualRenderLeaseRejectsOverlappingConsumers() {
+    std::atomic_flag flag = ATOMIC_FLAG_INIT;
+    {
+        ManualRenderLease first(flag);
+        CHECK(first.acquired());
+        {
+            ManualRenderLease second(flag);
+            CHECK(!second.acquired());
+        }
+        ManualRenderLease third(flag);
+        CHECK(!third.acquired());
+    }
+    ManualRenderLease afterRelease(flag);
+    CHECK(afterRelease.acquired());
+}
+
 void testEngineLifecycleAndPlayback() {
     Engine eng;
     AudioConfig cfg;
@@ -1257,6 +1273,7 @@ int main() {
     testOwnerPoolConcurrentSpscRetireCollect();
     testFrameCounterConcurrentSnapshots();
     testBackendErrorConcurrentWritersAndReader();
+    testManualRenderLeaseRejectsOverlappingConsumers();
     testAmbientStatsSeparateFromRegularVoices();
     testEngineImplFootprintMetric();
     testTryApiAcceptanceAndValidation();

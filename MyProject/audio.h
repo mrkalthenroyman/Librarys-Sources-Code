@@ -230,7 +230,9 @@ public:
     Offline/manual rendering contract:
     - Use only when initialized with AudioConfig::useOsBackend == false.
     - Exactly one thread may call these render entrypoints at a time.
-    - Do not call either entrypoint concurrently with the native backend renderer.
+    - A non-blocking guard rejects overlapping manual calls.
+    - Calls are rejected while the native backend owns the render consumer.
+    - Rejected calls leave the supplied output buffer unchanged.
     The command drain and owner-retirement pipeline use a single render consumer.
     */
     void renderFramesFloat(float* interleavedStereo, std::size_t frames);

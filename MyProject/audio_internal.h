@@ -131,6 +131,21 @@ inline void saturatingIncrement(std::atomic<std::uint32_t>& counter) noexcept {
     }
 }
 
+class ManualRenderLease {
+public:
+    explicit ManualRenderLease(std::atomic_flag& flag) noexcept
+        : flag_(flag), acquired_(!flag_.test_and_set(std::memory_order_acquire)) {}
+    ~ManualRenderLease() {
+        if (acquired_) flag_.clear(std::memory_order_release);
+    }
+    ManualRenderLease(const ManualRenderLease&) = delete;
+    ManualRenderLease& operator=(const ManualRenderLease&) = delete;
+    bool acquired() const noexcept { return acquired_; }
+private:
+    std::atomic_flag& flag_;
+    bool acquired_;
+};
+
 // Single render-thread writer. All shared payload fields are atomic.
 // The version protocol assumes fewer than 2^31 complete publications in one read attempt.
 struct FrameCounter {
@@ -297,6 +312,7 @@ struct Engine::Impl {
     detail::FrameCounter frames{};
     std::atomic<std::uint32_t> dropped{0};
     detail::BackendErrorState backendError{};
+    std::atomic_flag manualRenderInProgress = ATOMIC_FLAG_INIT;
 
     AudioConfig config{};
     ListenerState listener{};

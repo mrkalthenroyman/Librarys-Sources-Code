@@ -932,11 +932,15 @@ bool Engine::tryClearAmbient3D() {
     return impl_->submit(std::move(c));
 }
 void Engine::renderFramesFloat(float* out, std::size_t count) {
-    if (!out || !count || count > SIZE_MAX / 2) return;
+    if (!out || !count || count > SIZE_MAX / 2 || impl_->config.useOsBackend) return;
+    detail::ManualRenderLease renderLease(impl_->manualRenderInProgress);
+    if (!renderLease.acquired()) return;
     impl_->mix(out, count);
 }
 void Engine::renderFramesInt16(std::int16_t* out, std::size_t count) {
-    if (!out || !count || count > SIZE_MAX / 2) return;
+    if (!out || !count || count > SIZE_MAX / 2 || impl_->config.useOsBackend) return;
+    detail::ManualRenderLease renderLease(impl_->manualRenderInProgress);
+    if (!renderLease.acquired()) return;
     std::array<float, 1024> scratch{};
     while (count) {
         const auto n = std::min(count, scratch.size() / 2);
