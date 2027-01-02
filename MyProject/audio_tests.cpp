@@ -1023,6 +1023,87 @@ void testEngineImplFootprintMetric() {
     CHECK(bytes > 0);
 }
 
+
+void testHandleStopReleaseRace() {
+    EngineTestAccess::Impl impl;
+    HandleToken token{};
+    {
+        std::lock_guard<std::mutex> lock(impl.commandMutex);
+        token = impl.allocateHandle();
+    }
+    CHECK(static_cast<bool>(token));
+
+    std::atomic<bool> start{false};
+    std::atomic<std::uint32_t> accepted{0};
+    std::atomic<std::uint32_t> rejected{0};
+    std::thread stopper([&] {
+        while (!start.load(std::memory_order_acquire)) std::this_thread::yield();
+        for (std::uint32_t i = 0; i < 50000; ++i) {
+            if (impl.requestStop(token, (i & 1u) != 0)) {
+                accepted.fetch_add(1, std::memory_order_relaxed);
+            } else {
+                rejected.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+    });
+    std::thread releaser([&] {
+        start.store(true, std::memory_order_release);
+        for (std::uint32_t i = 0; i < 50000; ++i) {
+            impl.releaseHandle(token);
+        }
+    });
+
+    stopper.join();
+    releaser.join();
+    CHECK(impl.handleStatus(token) == static_cast<std::uint32_t>(HandleSlotStatus::Free));
+    CHECK(!impl.requestStop(token, true));
+    CHECK(accepted.load(std::memory_order_relaxed) +
+          rejected.load(std::memory_order_relaxed) == 50000u);
+}
+
+void testOwnerPoolConcurrentSpscRetireCollect() {
+    EngineTestAccess::Impl impl;
+    const std::int16_t pcm[] = {100, -100, 200, -200};
+    auto buffer = SoundBuffer::create(pcm, 4, 22050, 1);
+    CHECK(static_cast<bool>(buffer));
+
+    std::vector<OwnerToken> tokens;
+    tokens.reserve(kOwners);
+    {
+        std::lock_guard<std::mutex> lock(impl.commandMutex);
+        for (std::size_t i = 0; i < kOwners; ++i) {
+            auto owner = buffer;
+            const auto token = impl.allocateOwner(owner);
+            CHECK(static_cast<bool>(token));
+            CHECK(!owner);
+            tokens.push_back(token);
+        }
+    }
+
+    std::atomic<bool> producerDone{false};
+    std::atomic<std::uint32_t> retiredCount{0};
+    std::thread producer([&] {
+        for (auto& token : tokens) {
+            impl.retire(token);
+            retiredCount.fetch_add(1, std::memory_order_relaxed);
+        }
+        producerDone.store(true, std::memory_order_release);
+    });
+    std::thread collector([&] {
+        while (!producerDone.load(std::memory_order_acquire) ||
+               impl.pendingReclaims.load(std::memory_order_relaxed) != 0) {
+            if (impl.collect() == 0) std::this_thread::yield();
+        }
+    });
+
+    producer.join();
+    collector.join();
+    CHECK(retiredCount.load(std::memory_order_relaxed) == kOwners);
+    CHECK(impl.pendingReclaims.load(std::memory_order_relaxed) == 0);
+    CHECK(impl.collect() == 0);
+    CHECK(impl.ownerFreeCount == kOwners);
+}
+
 void testEngineLifecycleAndPlayback() {
     Engine eng;
     AudioConfig cfg;
@@ -1130,6 +1211,8 @@ int main() {
     testOwnerInvariantCounterSaturates();
     testOwnerPoolFullAndRetiredScan();
     testSlotGenerationExhaustion();
+    testHandleStopReleaseRace();
+    testOwnerPoolConcurrentSpscRetireCollect();
     testFrameCounterConcurrentSnapshots();
     testBackendErrorConcurrentWritersAndReader();
     testAmbientStatsSeparateFromRegularVoices();
