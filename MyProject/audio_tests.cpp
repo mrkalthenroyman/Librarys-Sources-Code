@@ -739,6 +739,93 @@ void testOwnerInvariantCounterSaturates() {
           std::numeric_limits<std::uint32_t>::max());
 }
 
+
+void testOwnerPoolFullAndRetiredScan() {
+    Engine::Impl impl;
+    const std::int16_t pcm[] = {100, -100, 200, -200};
+    auto buffer = SoundBuffer::create(pcm, 4, 22050, 1);
+    CHECK(static_cast<bool>(buffer));
+
+    std::vector<OwnerToken> tokens;
+    tokens.reserve(kOwners);
+    {
+        std::lock_guard<std::mutex> lock(impl.commandMutex);
+        for (std::size_t i = 0; i < kOwners; ++i) {
+            auto copy = buffer;
+            const auto token = impl.allocateOwner(copy);
+            CHECK(static_cast<bool>(token));
+            CHECK(!copy);
+            tokens.push_back(token);
+        }
+        auto extra = buffer;
+        const auto rejected = impl.allocateOwner(extra);
+        CHECK(!rejected);
+        CHECK(extra == buffer);
+        CHECK(impl.ownerFreeCount == 0);
+    }
+
+    for (auto& token : tokens) impl.retire(token);
+    CHECK(impl.pendingReclaims.load(std::memory_order_relaxed) ==
+          static_cast<std::uint32_t>(kOwners));
+    CHECK(impl.collect() == kOwners);
+    CHECK(impl.pendingReclaims.load(std::memory_order_relaxed) == 0);
+    CHECK(impl.ownerFreeCount == kOwners);
+
+    /* Exercise the collector's defensive scan path without fabricating ring entries. */
+    auto scanOwner = buffer;
+    OwnerToken scanToken{};
+    {
+        std::lock_guard<std::mutex> lock(impl.commandMutex);
+        scanToken = impl.allocateOwner(scanOwner);
+    }
+    CHECK(static_cast<bool>(scanToken));
+    auto& slot = impl.ownerSlots[scanToken.slot];
+    slot.state.store(makeSlotWord(scanToken.generation,
+                                  static_cast<std::uint32_t>(OwnerSlotStatus::RetiredScan)),
+                     std::memory_order_release);
+    impl.pendingReclaims.store(1u, std::memory_order_relaxed);
+    impl.scanPending.store(1u, std::memory_order_release);
+
+    CHECK(impl.collect() == 1);
+    CHECK(impl.pendingReclaims.load(std::memory_order_relaxed) == 0);
+    CHECK(impl.scanPending.load(std::memory_order_acquire) == 0u);
+    CHECK(impl.ownerData(scanToken) == nullptr);
+}
+
+void testSlotGenerationExhaustion() {
+    Engine::Impl impl;
+
+    HandleToken handle{};
+    {
+        std::lock_guard<std::mutex> lock(impl.commandMutex);
+        impl.handles[0].store(
+            makeSlotWord(kMaxSlotGeneration, static_cast<std::uint32_t>(HandleSlotStatus::Free)),
+            std::memory_order_relaxed);
+        impl.nextHandleHint = 0;
+        handle = impl.allocateHandle();
+    }
+    CHECK(static_cast<bool>(handle));
+    CHECK(handle.slot != 0);
+    CHECK(slotStatus(impl.handles[0].load(std::memory_order_relaxed)) ==
+          static_cast<std::uint32_t>(HandleSlotStatus::Exhausted));
+    impl.releaseHandle(handle);
+
+    const std::int16_t pcm[] = {1, 2, 3, 4};
+    auto buffer = SoundBuffer::create(pcm, 4, 22050, 1);
+    CHECK(static_cast<bool>(buffer));
+    auto owner = buffer;
+    impl.ownerFreeCount = 1;
+    impl.ownerFreeStack[0] = 0;
+    impl.ownerSlots[0].state.store(
+        makeSlotWord(kMaxSlotGeneration, static_cast<std::uint32_t>(OwnerSlotStatus::Free)),
+        std::memory_order_relaxed);
+    const auto exhausted = impl.allocateOwner(owner);
+    CHECK(!exhausted);
+    CHECK(owner == buffer);
+    CHECK(slotStatus(impl.ownerSlots[0].state.load(std::memory_order_relaxed)) ==
+          static_cast<std::uint32_t>(OwnerSlotStatus::Exhausted));
+}
+
 void testEngineLifecycleAndPlayback() {
     Engine eng;
     AudioConfig cfg;
@@ -840,6 +927,8 @@ int main() {
     testRealtimeCounterPrimitives();
     testBackendErrorSnapshot();
     testOwnerInvariantCounterSaturates();
+    testOwnerPoolFullAndRetiredScan();
+    testSlotGenerationExhaustion();
     testFrameCounterConcurrentSnapshots();
     testBackendErrorConcurrentWritersAndReader();
     testAmbientStatsSeparateFromRegularVoices();
