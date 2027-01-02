@@ -212,9 +212,15 @@ void computeSpatialGains(const ListenerState&, const Vec3&, float, bool,
 float softLimitSample(float) noexcept;
 } // namespace audio
 
+#ifndef MAX_CHANNEL
 #define MAX_CHANNEL static_cast<int>(audio::kMaxVoices)
+#endif
+#ifndef MAX_RADIUS
 #define MAX_RADIUS 6000
+#endif
+#ifndef MIN_RADIUS
 #define MIN_RADIUS 512
+#endif
 #ifdef _WIN32
 struct HWND__;
 void InitAudioSystem(HWND__*);

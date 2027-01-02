@@ -4,7 +4,20 @@
 #ifndef AUDIO_EXTERNAL_BACKEND
 #define AUDIO_EXTERNAL_BACKEND
 #endif
+#ifndef MAX_CHANNEL
+#define MAX_CHANNEL 17
+#endif
+#ifndef MAX_RADIUS
+#define MAX_RADIUS 1700
+#endif
+#ifndef MIN_RADIUS
+#define MIN_RADIUS 170
+#endif
 #include "audio_internal.h"
+
+static_assert(MAX_CHANNEL == 17, "audio.h must not override an application MAX_CHANNEL macro");
+static_assert(MAX_RADIUS == 1700, "audio.h must not override an application MAX_RADIUS macro");
+static_assert(MIN_RADIUS == 170, "audio.h must not override an application MIN_RADIUS macro");
 
 #include <algorithm>
 #include <cmath>
