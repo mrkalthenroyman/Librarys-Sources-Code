@@ -11,8 +11,21 @@ namespace detail { struct EngineTestAccess; }
 constexpr std::uint32_t kDefaultSourceSampleRate = 22050;
 constexpr std::uint32_t kDefaultOutputSampleRate = 48000;
 constexpr std::uint32_t kMaxSourceSampleRate = 384000;
+constexpr std::uint32_t kMinOutputSampleRate = 8000;
+constexpr std::uint32_t kMaxOutputSampleRate = 192000;
 constexpr std::size_t kOutputChannels = 2;
-constexpr std::size_t kMaxVoices = 64;
+constexpr std::size_t kMaxVoices = 64;       /* Default voice count. */
+constexpr std::size_t kMinConfiguredVoices = 1;
+constexpr std::size_t kMaxConfiguredVoices = 256;
+constexpr float kMaxAudioGain = 4.0f;
+constexpr float kMinVoicePitch = 0.01f;
+constexpr float kMaxVoicePitch = 16.0f;
+constexpr float kLowPassBypassNyquistRatio = 0.45f;
+#if defined(_WIN32) && !defined(AUDIO_EXTERNAL_BACKEND)
+constexpr bool kDefaultUseOsBackend = true;
+#else
+constexpr bool kDefaultUseOsBackend = false;
+#endif
 constexpr std::size_t kMaxAmbientFadeOuts = 3;
 constexpr float kMinRadius = 512.0f;
 constexpr float kFadeStartDistance = 6000.0f;
@@ -102,13 +115,17 @@ private:
     std::uint8_t channels_ = 1;
 };
 struct AudioConfig {
+    // Valid range is [kMinOutputSampleRate, kMaxOutputSampleRate].
     std::uint32_t outputSampleRate = kDefaultOutputSampleRate;
+    // Defaults to kMaxVoices; configurable range is [kMinConfiguredVoices, kMaxConfiguredVoices].
     std::size_t maxVoices = kMaxVoices;
+    // Must be finite; values above kMaxAudioGain are clamped during initialization.
     float masterVolume = 1;
     bool softLimiter = true;
     ResampleQuality resampleQuality = ResampleQuality::CubicHermite;
     SpatialMode spatialMode = SpatialMode::LegacySymmetric;
-    bool useOsBackend = true;
+    // Native backend defaults on only for a Windows build that has not selected the external/headless backend.
+    bool useOsBackend = kDefaultUseOsBackend;
     bool airAbsorption = true;
     float minRadius = kMinRadius;
     float fadeStartDistance = kFadeStartDistance;

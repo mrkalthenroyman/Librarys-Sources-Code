@@ -831,6 +831,55 @@ void testSlotGenerationExhaustion() {
           static_cast<std::uint32_t>(OwnerSlotStatus::Exhausted));
 }
 
+
+void testAudioConfigTargetDefaultsAndLimits() {
+    const AudioConfig defaults{};
+    CHECK(defaults.useOsBackend == kDefaultUseOsBackend);
+#if defined(_WIN32) && !defined(AUDIO_EXTERNAL_BACKEND)
+    CHECK(kDefaultUseOsBackend);
+#else
+    CHECK(!kDefaultUseOsBackend);
+#endif
+    CHECK(defaults.outputSampleRate == kDefaultOutputSampleRate);
+    CHECK(defaults.maxVoices == kMaxVoices);
+
+    Engine engine;
+    AudioConfig config{};
+    config.useOsBackend = false;
+
+    config.outputSampleRate = kMinOutputSampleRate - 1u;
+    CHECK(!engine.initialize(config));
+    config.outputSampleRate = kMaxOutputSampleRate + 1u;
+    CHECK(!engine.initialize(config));
+
+    config.outputSampleRate = kDefaultOutputSampleRate;
+    config.maxVoices = kMinConfiguredVoices - 1u;
+    CHECK(!engine.initialize(config));
+    config.maxVoices = kMaxConfiguredVoices + 1u;
+    CHECK(!engine.initialize(config));
+
+    config.maxVoices = kMaxVoices;
+    config.masterVolume = std::numeric_limits<float>::quiet_NaN();
+    CHECK(!engine.initialize(config));
+    config.masterVolume = 1.0f;
+    config.resampleQuality = static_cast<ResampleQuality>(255);
+    CHECK(!engine.initialize(config));
+    config.resampleQuality = ResampleQuality::CubicHermite;
+    config.spatialMode = static_cast<SpatialMode>(255);
+    CHECK(!engine.initialize(config));
+
+    config.spatialMode = SpatialMode::LegacySymmetric;
+    config.outputSampleRate = kMinOutputSampleRate;
+    config.maxVoices = kMinConfiguredVoices;
+    CHECK(engine.initialize(config));
+    engine.shutdown();
+
+    config.outputSampleRate = kMaxOutputSampleRate;
+    config.maxVoices = kMaxConfiguredVoices;
+    CHECK(engine.initialize(config));
+    engine.shutdown();
+}
+
 void testEngineLifecycleAndPlayback() {
     Engine eng;
     AudioConfig cfg;
@@ -940,6 +989,7 @@ int main() {
     testTryApiAcceptanceAndValidation();
     testInvalidAmbientDoesNotClearExistingVoice();
     testEmergencyCommandAcceptance();
+    testAudioConfigTargetDefaultsAndLimits();
     testEngineLifecycleAndPlayback();
     testLegacyApi();
 

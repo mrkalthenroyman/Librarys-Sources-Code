@@ -648,7 +648,7 @@ void Engine::Impl::mix(float* out, std::size_t count) noexcept {
     for (auto& v : ambient3) mixVoice(v, out, count, hz);
     const float cutoff = detail::floatFromBits(envCutoffBits.load(std::memory_order_relaxed));
     float targetAlpha = 1.0f;
-    if (cutoff > 0.0f && cutoff < static_cast<float>(hz) * 0.45f) {
+    if (cutoff > 0.0f && cutoff < static_cast<float>(hz) * kLowPassBypassNyquistRatio) {
         targetAlpha = std::clamp(1.0f - std::exp(-2.0f * kPi * cutoff / static_cast<float>(hz)), 0.005f, 1.0f);
     }
     const float alphaRamp = static_cast<float>(std::min(1.0, 1.0 / (hz * 0.02)));
@@ -679,16 +679,16 @@ void Engine::Impl::mix(float* out, std::size_t count) noexcept {
 
 VoiceHandle Engine::Impl::play(const SoundBufferPtr& b, Vec3 pos, float volume, float pitch, bool spatial, bool loop) {
     if (!b || !b->valid() || !finite(pos) || !std::isfinite(volume) ||
-        !std::isfinite(pitch) || pitch < 0.01f || pitch > 16 || (volume <= 0 && !loop)) return {};
+        !std::isfinite(pitch) || pitch < kMinVoicePitch || pitch > kMaxVoicePitch || (volume <= 0 && !loop)) return {};
     Command c; c.type = Type::Play; c.pos = pos;
-    c.volume = bounded(volume, 0, 4); c.pitch = pitch; c.spatial = spatial; c.loop = loop;
+    c.volume = bounded(volume, 0.0f, kMaxAudioGain); c.pitch = pitch; c.spatial = spatial; c.loop = loop;
     VoiceHandle handle{};
     return submit(std::move(c), b, &handle) ? handle : VoiceHandle{};
 }
 
 bool Engine::Impl::ambient(Type type, const SoundBufferPtr& b, Vec3 pos, float volume, const void* identity) {
     if (!b || !b->valid() || !finite(pos) || !std::isfinite(volume)) return false;
-    Command c; c.type = type; c.pos = pos; c.volume = bounded(volume, 0, 4);
+    Command c; c.type = type; c.pos = pos; c.volume = bounded(volume, 0.0f, kMaxAudioGain);
     c.identity = reinterpret_cast<std::uintptr_t>(identity);
     return submit(std::move(c), b);
 }
@@ -703,8 +703,8 @@ bool Engine::initialize(const AudioConfig& config) {
         impl_->recordError(BackendStage::Resource);
         return false;
     }
-    if (config.outputSampleRate < 8000 || config.outputSampleRate > 192000 ||
-        config.maxVoices < 1 || config.maxVoices > 256 ||
+    if (config.outputSampleRate < kMinOutputSampleRate || config.outputSampleRate > kMaxOutputSampleRate ||
+        config.maxVoices < kMinConfiguredVoices || config.maxVoices > kMaxConfiguredVoices ||
         !isValidResampleQuality(config.resampleQuality) ||
         !isValidSpatialMode(config.spatialMode) ||
         !std::isfinite(config.masterVolume) ||
@@ -734,7 +734,7 @@ bool Engine::initialize(const AudioConfig& config) {
     impl_->envAlpha = 1.0f; impl_->envStateL = 0.0f; impl_->envStateR = 0.0f;
     impl_->flushOneShotsPending.store(0u, std::memory_order_relaxed);
     impl_->rate.store(config.outputSampleRate);
-    impl_->masterBits.store(detail::floatToBits(bounded(config.masterVolume, 0, 4)), std::memory_order_relaxed);
+    impl_->masterBits.store(detail::floatToBits(bounded(config.masterVolume, 0.0f, kMaxAudioGain)), std::memory_order_relaxed);
     impl_->active.store(0u);
     impl_->activeAmbient2D.store(0u);
     impl_->activeAmbient3D.store(0u);
@@ -787,7 +787,7 @@ bool Engine::tryStopAll(bool immediate) {
     return impl_->submit(std::move(c));
 }
 void Engine::setMasterVolume(float v) {
-    impl_->masterBits.store(detail::floatToBits(bounded(v, 0, 4)), std::memory_order_relaxed);
+    impl_->masterBits.store(detail::floatToBits(bounded(v, 0.0f, kMaxAudioGain)), std::memory_order_relaxed);
 }
 float Engine::getMasterVolume() const noexcept {
     return detail::floatFromBits(impl_->masterBits.load(std::memory_order_relaxed));
@@ -841,8 +841,8 @@ VoiceHandle Engine::play3D(const SoundBufferPtr& b, const Vec3& pos, float v, fl
 void Engine::stopVoice(VoiceHandle h, bool immediate) { impl_->requestStop(h, immediate); }
 bool Engine::tryStopVoice(VoiceHandle h, bool immediate) noexcept { return impl_->requestStop(h, immediate); }
 bool Engine::updateVoice(VoiceHandle h, const Vec3& pos, float volume, float pitch) {
-    if (!h || !finite(pos) || !std::isfinite(volume) || !std::isfinite(pitch) || pitch < 0.01f || pitch > 16) return false;
-    return impl_->publishUpdate(h, pos, bounded(volume, 0, 4), pitch);
+    if (!h || !finite(pos) || !std::isfinite(volume) || !std::isfinite(pitch) || pitch < kMinVoicePitch || pitch > kMaxVoicePitch) return false;
+    return impl_->publishUpdate(h, pos, bounded(volume, 0.0f, kMaxAudioGain), pitch);
 }
 bool Engine::registerLegacySound(const SoundBufferView& v) {
     if (!v.valid()) return false;
