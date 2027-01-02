@@ -3727,7 +3727,7 @@ std::atomic<uint64_t> الحالي يكتب من render وقد لا يكون loc
 
 أضيفت إلى `audio_tests.cpp`:
 - `testTryApiAcceptanceAndValidation()`: قبول قيم enum الصحيحة، رفض قيم enum غير المعرفة، قبول/رفض تحديث المستمع، وقبول stop.
-- `testInvalidAmbientDoesNotClearExistingVoice()`: تشغيل Ambient، ثم التحقق من أن view غير صالح والمالك الفارغ والموضع غير الصالح لا تمسح الصوت الحالي.
+- `testInvalidAmbientDoesNotClearExistingVoice()`: يشغل Ambient ثم يتحقق من أن view غير صالح أو مالكاً فارغاً عبر `trySet*` أو موضعاً غير صالح لا يمسح الصوت الحالي؛ كما يتحقق من أن overload القديم `void` مع `SoundBufferPtr{}` ينفذ clear متوافقاً مع السلوك التاريخي.
 - `testEmergencyCommandAcceptance()`: ملء طابور الأوامر، والتحقق من رفض أمر عادي إضافي، مع قبول `tryStopAll` و`tryClearAmbient2D` عبر emergency path.
 
 جميع هذه الاختبارات أضيفت إلى ملف المصدر فقط ولم تُشغّل.
@@ -3753,3 +3753,77 @@ std::atomic<uint64_t> الحالي يكتب من render وقد لا يكون loc
 - لا تزال مراجعة بقية عقود RP-01 وملكية الذاكرة وmemory ordering مطلوبة قبل إعلان إغلاق الحزمة.
 
 الحالة: **عدادات Ambient وواجهات try* مطبقة وموثقة؛ الاختبارات مضافة ولم تُشغّل؛ RP-01 ما زالت مفتوحة.**
+
+
+## 49. RP-01 — إخفاء Engine::Impl واستكمال عقد الواجهة العامة (D-09)
+
+**تاريخ التنفيذ:** 2027-01-02  
+**الفرع:** `comprehensive-code-review`  
+**Commits المرتبطة:**
+- Guard legacy audio compatibility macros: `0ec7ccfd2bd604f995ef7bd4546a24d1c2018949`
+- Private implementation / nodiscard / PCM contract: `8746cc3b1fc50089ae7d0dbc5a2c9c3415b0b19f`
+**الرابط:** https://github.com/mrkalthenroyman/Librarys-Sources-Code/commit/8746cc3b1fc50089ae7d0dbc5a2c9c3415b0b19f
+
+### 49.1 إخفاء Implementation عن الواجهة العامة
+
+- أزيل تصريح `Engine::Impl` من القسم العام في `audio.h` ونُقل إلى القسم الخاص من `Engine`.
+- أضيف `detail::EngineTestAccess` كصديق محدود، ويعرّف في `audio_internal.h` alias داخلياً إلى النوع الخاص.
+- أصبح تصريح factory الخاص بـ WASAPI، وتنفيذ WASAPI، واختبارات `audio_tests.cpp` تستخدم `EngineTestAccess::Impl` بدلاً من تسمية `Engine::Impl` مباشرة.
+- بقي تعريف النوع وتنفيذ أعضائه في `audio_engine.cpp`، ولم يتغير عضو التخزين الفعلي للمحرك: ما زال `std::unique_ptr<Impl>`.
+
+هذا تغيير في إمكانية الوصول والتغليف وليس إعادة تصميم لتخطيط كائن `Engine` أو تغييراً مقصوداً في حجم/موضع عضو pImpl.
+
+### 49.2 تقوية إهمال النتائج
+
+أضيفت `[[nodiscard]]` إلى:
+- `SoundBuffer::create()`
+- `Engine::initialize()`
+- `Engine::collectGarbage()`
+- جميع overloads الخاصة بـ `Engine::play2D()/play3D()`
+- `Engine::registerLegacySound()`
+
+وكانت `try*` و`updateVoice()` موسومة مسبقاً بـ `[[nodiscard]]`. عُدّل اختبار تشغيل 3D الذي كان يتجاهل المقبض ليستهلك النتيجة صراحةً.
+
+### 49.3 توثيق PCM القديم واختبارات نوع المحرك
+
+أضيف إلى `audio.h` توثيق للواجهات القديمة:
+- `lengthBytes` يجب أن يكون موجباً وزوجياً.
+- البيانات Signed 16-bit mono بمعدل المصدر الافتراضي 22050 Hz.
+- `AddVoice*` ينسخ PCM أثناء الاستدعاء؛ يجب أن تبقى الذاكرة قابلة للقراءة حتى عودة الاستدعاء.
+- `SetAmbient*` يحتفظ بنسخ PCM في cache يستخدم عنوان المصدر وعدد البايتات كهوية؛ يجب عدم تغيير البيانات أو إعادة استخدام العنوان لمقطع مختلف قبل مسح cache عبر `ShutdownAudioSystem()`.
+
+أضيفت static assertions في `audio_tests.cpp` لتأكيد أن `Engine` غير قابل للنسخ أو النقل أو الإسناد بالنقل. ظلت اختبارات OwnerPool الكامل ومسار `RetiredScan` واستنفاد generation موجودة بعد هذا التعديل.
+
+### 49.4 حماية macros التوافق القديمة
+
+في Commit `0ec7ccfd2bd604f995ef7bd4546a24d1c2018949` أصبحت تعريفات `MAX_CHANNEL` و`MAX_RADIUS` و`MIN_RADIUS` في `audio.h` محاطة بـ `#ifndef`، بحيث لا تستبدل macros التي يعرّفها التطبيق مسبقاً.
+
+أضيفت إلى `audio_tests.cpp` تعريفات مسبقة بقيم مختلفة ثم `static_assert` للتحقق من أن تضمين الترويسة لا يغيّرها.
+
+### 49.5 مراجعة ساكنة بعد النشر
+
+أُعيد جلب الملفات الأربعة من الفرع والتحقق من:
+- عدم وجود تصريح عام لـ `Engine::Impl` في `audio.h`.
+- وجود تعريف `EngineTestAccess` الصديق في internal header.
+- عدم بقاء استعمال مباشر لـ `Engine::Impl` في `audio_wasapi.cpp` أو `audio_tests.cpp`.
+- انتقال تصريحات factory وWASAPI إلى alias الداخلي.
+- وجود `[[nodiscard]]` على واجهات النتائج والمقابض المحددة.
+- بقاء اختبارات OwnerPool-full وgeneration-exhaustion، واختبار عدم تحريك `Engine`.
+- وجود فحوص macros التي يعرّفها التطبيق قبل تضمين الترويسة.
+
+هذه مراجعة مصدرية فقط؛ لم يُثبت بعد أن جميع وحدات C++ تترجم مع private nested type، ولم تُشغّل اختبارات أو أدوات بناء.
+
+### 49.6 توضيح null-as-clear في الواجهة القديمة
+
+صُححت صياغة القسم 48 لتفصل عقدين مختلفين:
+- `trySetAmbient2D/3D(SoundBufferPtr{})` يرفض الطلب ويترك الصوت الحالي كما هو.
+- overloads القديمة `void setAmbient2D/3D(const SoundBufferPtr&)` تحافظ على sentinel التاريخي: المالك الفارغ يعني طلب clear صريحاً.
+
+لا ينطبق هذا الاستثناء على `SoundBufferView` غير الصالح أو على واجهات `trySet*`.
+
+### 49.7 الحالة
+
+- لم يتم CMake configure أو Build أو CTest أو تشغيل executable أو sanitizer.
+- لم تتغير `miniaudio.h` أو `miniaudio.h.orig` في هذا الـCommit.
+- تصحيح typed POSIX semaphore ما زال مفتوحاً بسبب تعذر تحديث الملف الكبير عبر واجهة GitHub الحالية.
+- الحالة: **تغليف Impl وعقد nodiscard وحماية macros وتوثيق PCM مطبقة؛ المراجعة الساكنة الأولية تمت؛ RP-01 ما زالت مفتوحة وتحتاج مراجعة تكاملية واختبارات لاحقة.**
