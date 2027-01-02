@@ -1,6 +1,6 @@
 # السجل الرئيسي الموحد والمعتمد للمشروع — MyProject
 
-> **حالة السجل:** هذا الملف هو المرجع الرئيسي الموحد والمعتمد للمشروع، والمصدر الوحيد لحالة الملاحظات والقرارات وخطة العمل. اكتملت مراجعة 27 ملفاً/وثيقة/أداة من أصل 148 (18.24%) وفق معيار كل نوع؛ بقي 121 عنصراً لم تكتمل مراجعته. مجموع الملاحظات الفنية 206 (94 خارج miniaudio.h.orig و112 داخله)، ولا تُعد أي ملاحظة مغلقة دون دليل إصلاح وتحقق موثق هنا. الوثائق الأخرى محفوظة كمصادر تاريخية وأدلة، وليست مراجع مستقلة للحالة الحالية.
+> **حالة السجل:** هذا الملف هو المرجع الرئيسي الموحد والمعتمد للمشروع، والمصدر الوحيد لحالة الملاحظات والقرارات وخطة العمل. اكتملت مراجعة 46 عنصراً من أصل 148 (31.08%) وفق معيار نوع كل عنصر؛ بقي 102 عنصراً لم تكتمل مراجعته. مجموع الملاحظات الفنية 206 (94 خارج miniaudio.h.orig و112 داخله)، ولا تُعد أي ملاحظة مغلقة دون دليل إصلاح وتحقق موثق هنا. الوثائق الأخرى محفوظة كمصادر تاريخية وأدلة، وليست مراجع مستقلة للحالة الحالية.
 
 ## 1. هدف السجل وقاعدة الاكتمال
 
@@ -59,11 +59,11 @@
 | أدوات التشغيل | 1 | 1 ملف مكتمل (100%) — راجع القسم 29 |
 | ملفات الإصلاح والبصمات والتاريخ | 5 | 5 ملفات مكتملة من ناحية المراجعة النصية والمنشأ الموثق؛ لم تُعد حساب كل بصمات الملفات الثنائية |
 | ملفات Object/Executable في جذر المشروع | 8 | 0% — غير مفحوص |
-| نواتج البناء المولّدة داخل build/ | 45 | 0% — غير مفحوص |
+| نواتج البناء المولّدة داخل build/ | 45 | 19 ملفاً راجعناها (42.22%)؛ 26 لم تبدأ |
 | الأصول المرجعية | 10 | ملفا README وSHA256SUMS مكتملان؛ 8 ملفات ثنائية لم تبدأ مراجعتها |
 | نتائج الاختبارات الموجودة على فرع V3 | 27 | 0% — غير مفحوص |
 | نتائج إضافية على main | 33 | 0% — غير مفحوص |
-| **الإجمالي الفريد عبر اللقطتين** | **148** | **27 مكتملاً (18.24%)؛ 121 لم يبدأ فحصها أو لم تكتمل مراجعته** |
+| **الإجمالي الفريد عبر اللقطتين** | **148** | **46 مكتملاً (31.08%)؛ 102 لم يبدأ فحصها أو لم تكتمل مراجعته** |
 
 > بعض العناصر ملفات ثنائية أو مولّدة؛ تُغلق مراجعتها وفق معيار مناسب لنوعها، ولا تُحتسب قراءة سطرية لها. الملفات الأربعة ذات المحتوى المختلف تمثل نسختين يجب مقارنتهما، لا مسارين منفصلين.
 
@@ -137,21 +137,21 @@
 
 ملفات CMake/Ninja وملفات object وexecutables وسجلات CTest المولّدة. تخضع لمراجعة مصدرها وقابليتها لإعادة التوليد، لا لتدقيق سطر برمجي يدوي.
 
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeCache.txt` — **غير مفحوص** (0%) — Blob: `c0264c564eba`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CMakeCCompiler.cmake` — **غير مفحوص** (0%) — Blob: `f45ddeb6869b`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CMakeCXXCompiler.cmake` — **غير مفحوص** (0%) — Blob: `aca52a59b825`
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeCache.txt` — **مفحوص كبيانات إعداد مولّدة** — Blob: `c0264c564eba` — مسارات مطلقة مرتبطة بالنسخة المحلية؛ راجع القسم 32.
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CMakeCCompiler.cmake` — **مفحوص كبيانات compiler مولّدة** — Blob: `f45ddeb6869b`.
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CMakeCXXCompiler.cmake` — **مفحوص كبيانات compiler مولّدة** — Blob: `aca52a59b825`.
 - [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CMakeDetermineCompilerABI_C.bin` — **غير مفحوص** (0%) — Blob: `87cffb74b27e`
 - [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CMakeDetermineCompilerABI_CXX.bin` — **غير مفحوص** (0%) — Blob: `78d33a143ecf`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CMakeRCCompiler.cmake` — **غير مفحوص** (0%) — Blob: `f0b371e7e9bd`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CMakeSystem.cmake` — **غير مفحوص** (0%) — Blob: `4a4b1fe93e5e`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CompilerIdC/CMakeCCompilerId.c` — **غير مفحوص** (0%) — Blob: `baf4c90096dd`
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CMakeRCCompiler.cmake` — **مفحوص كبيانات RC compiler مولّدة** — Blob: `f0b371e7e9bd`.
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CMakeSystem.cmake` — **مفحوص كبيانات نظام مولّدة** — Blob: `4a4b1fe93e5e`.
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CompilerIdC/CMakeCCompilerId.c` — **مفحوص كقالب CMake مولّد لتحديد المترجم** — Blob: `baf4c90096dd`.
 - [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CompilerIdC/a.exe` — **غير مفحوص** (0%) — Blob: `f397d962e908`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CompilerIdCXX/CMakeCXXCompilerId.cpp` — **غير مفحوص** (0%) — Blob: `5f5d4357e092`
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CompilerIdCXX/CMakeCXXCompilerId.cpp` — **مفحوص كقالب CMake مولّد لتحديد المترجم** — Blob: `5f5d4357e092`.
 - [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CompilerIdCXX/a.exe` — **غير مفحوص** (0%) — Blob: `574f54028264`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/CMakeConfigureLog.yaml` — **غير مفحوص** (0%) — Blob: `e46d87863733`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/CTestScript.cmake` — **غير مفحوص** (0%) — Blob: `1f6449560de3`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/InstallScripts.json` — **غير مفحوص** (0%) — Blob: `54f1ddf880c3`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/TargetDirectories.txt` — **غير مفحوص** (0%) — Blob: `f199a2c9e5f1`
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/CMakeConfigureLog.yaml` — **مفحوص** — Blob: `e46d87863733` — compiler identification وABI checks موثقة.
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/CTestScript.cmake` — **مفحوص** — Blob: `1f6449560de3` — dashboard script مولّد ولم يثبت تشغيله.
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/InstallScripts.json` — **مفحوص** — Blob: `54f1ddf880c3`.
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/TargetDirectories.txt` — **مفحوص** — Blob: `f199a2c9e5f1` — targets الفعلية مميزة عن CTest dashboard targets.
 - [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/audio_engine.dir/audio_dsp.cpp.obj` — **غير مفحوص** (0%) — Blob: `5e3ac568628a`
 - [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/audio_engine.dir/audio_engine.cpp.obj` — **غير مفحوص** (0%) — Blob: `7a20572dac7f`
 - [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/audio_engine.dir/audio_legacy.cpp.obj` — **غير مفحوص** (0%) — Blob: `216751cddb69`
@@ -167,15 +167,15 @@
 - [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/wasapi_auto_diagnostic_test.dir/wasapi_auto_diagnostic_test.cpp.obj` — **غير مفحوص** (0%) — Blob: `f613bca15dc1`
 - [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/wasapi_diagnostic_test.dir/wasapi_diagnostic_test.cpp.obj` — **غير مفحوص** (0%) — Blob: `7dd53b8d4431`
 - [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/wasapi_smoke_test.dir/wasapi_smoke_test.cpp.obj` — **غير مفحوص** (0%) — Blob: `2480d3dcb0fd`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CTestTestfile.cmake` — **غير مفحوص** (0%) — Blob: `86af6d4feaba`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/DartConfiguration.tcl` — **غير مفحوص** (0%) — Blob: `cf79df38b176`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/Testing/Temporary/CTestCostData.txt` — **غير مفحوص** (0%) — Blob: `d4060b2261d1`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/Testing/Temporary/LastTest.log` — **غير مفحوص** (0%) — Blob: `4a1181f0b9e5`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/Testing/Temporary/LastTestRun/cdc50d26bb4b89118d998b5f5d843a21.stamp` — **غير مفحوص** (0%) — Blob: `e69de29bb2d1`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/Testing/Temporary/LastTestRun/da37b6489af27208cf42a614be224afc.stamp` — **غير مفحوص** (0%) — Blob: `e69de29bb2d1`
+- [x] `MyProject/build/windows-wasapi-diagnostic/CTestTestfile.cmake` — **مفحوص** — Blob: `86af6d4feaba` — يسجل اختبارين فقط.
+- [x] `MyProject/build/windows-wasapi-diagnostic/DartConfiguration.tcl` — **مفحوص** — Blob: `cf79df38b176` — dashboard metadata محلي.
+- [x] `MyProject/build/windows-wasapi-diagnostic/Testing/Temporary/CTestCostData.txt` — **مفحوص** — Blob: `d4060b2261d1`.
+- [x] `MyProject/build/windows-wasapi-diagnostic/Testing/Temporary/LastTest.log` — **مفحوص** — Blob: `4a1181f0b9e5` — سجل CTest تاريخي؛ 10,690 فحص محرك وfader PASS.
+- [x] `MyProject/build/windows-wasapi-diagnostic/Testing/Temporary/LastTestRun/cdc50d26bb4b89118d998b5f5d843a21.stamp` — **مفحوص** — Blob الفارغ `e69de29bb2d1`.
+- [x] `MyProject/build/windows-wasapi-diagnostic/Testing/Temporary/LastTestRun/da37b6489af27208cf42a614be224afc.stamp` — **مفحوص** — Blob الفارغ `e69de29bb2d1`.
 - [ ] `MyProject/build/windows-wasapi-diagnostic/audio_tests.exe` — **غير مفحوص** (0%) — Blob: `97e4b3f0b6d3`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/build.ninja` — **غير مفحوص** (0%) — Blob: `f7218829489e`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/cmake_install.cmake` — **غير مفحوص** (0%) — Blob: `4274b39a8c41`
+- [x] `MyProject/build/windows-wasapi-diagnostic/build.ninja` — **مفحوص** — Blob: `f7218829489e` — compile graph/flags/link targets موثقة.
+- [x] `MyProject/build/windows-wasapi-diagnostic/cmake_install.cmake` — **مفحوص** — Blob: `4274b39a8c41` — لا تظهر file(INSTALL) directives.
 - [ ] `MyProject/build/windows-wasapi-diagnostic/libaudio_engine.a` — **غير مفحوص** (0%) — Blob: `d19aaad90b31`
 - [ ] `MyProject/build/windows-wasapi-diagnostic/libaudio_engine_headless.a` — **غير مفحوص** (0%) — Blob: `4de6c0e1d6d0`
 - [ ] `MyProject/build/windows-wasapi-diagnostic/miniaudio_fader_tests.exe` — **غير مفحوص** (0%) — Blob: `4ab0ab791d1a`
@@ -1371,7 +1371,7 @@
 
 ### الملاحظات الأولية الناتجة عن الجرد فقط
 
-- **INV-0001 — ملفات بناء مولّدة متتبعة داخل المستودع:** يوجد 45 ملفاً تحت `MyProject/build/windows-wasapi-diagnostic/` في لقطة V3، إضافة إلى ملفات object/executable في جذر المشروع وأصول مرجعية ثنائية. هذه ملاحظة جرد وليست حكماً نهائياً بأنها خطأ؛ سنفحص الحاجة إليها، وسياسة .gitignore، وقابلية إعادة البناء، وحجم المستودع قبل اقتراح أي حذف.
+- **INV-0001 — ملفات بناء مولّدة متتبعة داخل المستودع:** يوجد 45 ملفاً تحت `MyProject/build/windows-wasapi-diagnostic/` في لقطة V3، إضافة إلى ملفات object/executable في جذر المشروع وأصول مرجعية ثنائية. تمت مراجعة 19 من ملفات build/، وأظهرت ملفات CMake/Ninja أنها تحتوي مسارات Windows مطلقة إلى `C:/Users/.../Desktop/MyProject` وأدوات MSYS2 UCRT64، ولذلك لا تصلح كبيئة بناء قابلة للنقل بين checkout أو أجهزة مختلفة؛ كما فسرت CMakeCache القديم فشل 203846 بعد نقل المجلد. بقيت 26 من ملفات build/ والملفات الثنائية في الجذر/الأصول دون مراجعة. نحتاج لاحقاً قراراً موثقاً بشأن .gitignore وحفظ manifests/سجلات النتائج فقط، ولا نحذف شيئاً الآن.
 - **INV-0002 — انقسام V2/V3 بين الفروع وربط نتائج التشغيل بمصدرها:** مصدر V2 في main Blob SHA=03221f7893a8، ومصدر V3 في comprehensive-code-review Blob SHA=162355022b35. سجلات 200541 و203948 و204714 تحمل WASAPI_AUTO_DIAGNOSTIC_V2؛ وسجل 205244 يحمل WASAPI_AUTO_DIAGNOSTIC_V3 ومسار تشغيله يشير إلى نسخة مشروع V3 منفصلة. لا يُنسب أي سجل إلى إصدار آخر اعتماداً على branch الرفع وحده. نتيجة 205244 دليل V3 على مستوى banner ومخرجات البرنامج، لكن commit المصدر الدقيق وhash الملف التنفيذي غير مضمنين في الملخص. ينبغي مستقبلاً تسجيل source commit وsource Blob SHA وexecutable SHA256 مع كل تشغيل.
 - **INV-0003 — محاولة 203846 توقفت عند CMake configure بسبب cache من مجلد مشروع مختلف:** تحتوي الجولة على ملفات البيئة ولقطة الأجهزة قبل التشغيل وملف configure فقط. يذكر configure أن CMakeCache سبق إنشاؤه تحت Desktop/MyProject بينما أُعيد تشغيل المشروع من Desktop/MyProjects، وأن مسار source لا يطابق CMakeLists الحالي. لذلك لم تصل الجولة إلى build أو CTest أو WASAPI، ولم تُنشأ لقطة بعد التشغيل أو summary أو upload bundle. هذا فشل تهيئة بسبب cache/نقل مجلد البناء، وليس فشلاً في compile أو WASAPI.
 - **INV-0004 — لا يتوفر تاريخ كافٍ لإثبات ما قبل إصلاح DeviceNotifier:** المصدر الحالي في audio_wasapi.cpp يحتوي OnDeviceStateChanged وOnDeviceRemoved لاستدعاء signalIfCurrent، ويعالج OnDefaultDeviceChanged حالة eRender/eConsole. هذا يثبت وجود السلوك في النسخة الحالية، لكنه لا يثبت وحده متى أُضيف أو شكل التنفيذ السابق؛ تاريخ Git المتاح للملف لا يعرض سوى commit رفع أولي. يلزم patch تاريخي أو نسخة مصدر سابقة أو commit تفصيلي لحسم provenance.
@@ -1433,9 +1433,10 @@
 - مجموع الملاحظات الفنية المسجلة عبر الملفات: **206** (94 خارج `.orig` + 112 في `.orig`).
 
 - الملفات الفريدة المدرجة: **148 / 148**.
-- ملفات مفحوصة وفق معيار نوعها: **27 / 148 (18.24%)**.
+- ملفات مفحوصة وفق معيار نوعها: **46 / 148 (31.08%)**.
 - ملفات قيد الفحص: **0**.
-- ملفات لم يبدأ فحصها أو لم تكتمل مراجعتها: **121**.
+- ملفات لم يبدأ فحصها أو لم تكتمل مراجعتها: **102**.
+- مراجعة مخرجات build/ المولّدة: **19 / 45 (42.22%)**؛ بقي 26.
 - ملاحظات الجرد الأولية: **4**.
 - ملاحظات التدقيق الفني في CMakeLists.txt: **7**.
 - ملاحظات التدقيق الفني في audio.h: **20**.
@@ -1497,6 +1498,7 @@
 | 2027-01-02 | tools/README_WINDOWS_TEST_AR.md وtools/run-windows-wasapi-diagnostic.sh | مراجعة دليل Windows كاملاً (116 سطراً) وسكربت التشغيل (158 سطراً)، ومطابقة الأوامر والـ targets والـ CTest والملخص مع سجلات Windows. | اكتملت المراجعة؛ أضيفت CR-SCRIPT-0001..0003، وتم توسيع CR-README-0001 لتوثيق التباس الاختبار التفاعلي مقابل الآلي. |
 | 2027-01-02 | ملفات patch/diff والبصمات والأصول المرجعية النصية | مراجعة V2 MinGW patch وREPAIR_CHANGES.diff وpatch.log وORIGINAL_ARCHIVE_SHA256 وPROJECT_SHA256SUMS وreference_artifacts README/SHA256SUMS. | اكتملت المراجعة النصية؛ تمت مطابقة إصلاحات التقرير الستة. بقي التحقق المستقل من archive entries والبصمات الفعلية للأصول الثنائية مفتوحاً؛ راجع CR-REPORT-0001 و0003 و0004 وINV-0004. |
 | 2027-01-02 | أدلة تشغيل WASAPI على main والفرع الحالي | مراجعة الملخصات المتاحة وملفات runtime الأساسية لجولات 184050 و190635 و195720 و200541 و203846 و203948 و204714 و205244. | خمس جولات لها summary مكتمل وثلاث محاولات غير مكتملة؛ النتائج والقيود مفصلة في القسم 30. بعض ملفات bundle والـ build artifacts الثنائية لم تُفحص سطراً بسطر ولا تُحتسب ضمن 27 ملفاً مكتملاً. |
+| 2027-01-02 | مخرجات CMake/Ninja المولّدة (الدفعة 1: 19 ملفاً) | مراجعة CMakeCache وcompiler/system metadata وCompilerId templates وConfigureLog وNinja graph وCTest/Dart/install metadata وسجل LastTest. | اكتملت مراجعة 19/45 ملفاً مولّداً؛ تأكدت إعدادات Windows x64 وGCC/G++ 16.2.0 وC11/C++17 الفعليين، ووجدت LastTest.log موثقاً 10,690 check دون فشل؛ لم تُشغّل اختبارات جديدة ولم تتغير ملفات المصدر. |
 
 ## 24. قواعد الحفاظ على السجل
 
@@ -1575,7 +1577,7 @@
 |---|---|---|---|---|---|
 | CR-REPORT-0001 | التقرير السطر 81؛ PROJECT_SHA256SUMS.txt السطر 1؛ شجرة Git للمستودع على comprehensive-code-review وwasapi-auto-v3-jack-capability وmain | ادعاء CI غير موجود في المراجعة الحالية / متوسطة إلى عالية / مؤكدة بالنسبة إلى الفروع المفحوصة | يقول التقرير إن GitHub Actions workflow أُضيف على Ubuntu وWindows لتشغيل البناء والاختبارات. لكن فحص شجرة Git الكاملة للفروع الثلاثة المذكورة لا يُظهر .github/workflows/ci.yml في جذر المستودع أو MyProject/.github/workflows/ci.yml، ولا يظهر ملف workflow بديل. في الوقت نفسه يسجل PROJECT_SHA256SUMS.txt مسار .github/workflows/ci.yml وبصمة له، ما يوحي بأن manifest يعود إلى حالة أخرى أو أن الملف لم يُرفع/أُزيل لاحقاً. لذلك لا نستطيع اعتبار وجود CI فعال على هذين النظامين حقيقة مثبتة في الفرع الحالي، ولا يوجد في هذا الفرع ملف workflow يمكن تدقيقه أو ربطه بنتائج Actions. هذا لا يثبت أن الملف لم يوجد في أي نسخة تاريخية؛ احتمال وجوده في snapshot سابق يبقى مفتوحاً. | استرجع workflow المطابق للبصمة أو أنشئ واحداً موثقاً، ثم تأكد من وجوده في شجرة Git الحالية، وأضف رابط/معرف تشغيل workflow وcommit SHA إلى سجل النتائج. إذا لم يعد workflow موجوداً، صحح التقرير ليقول إنه كان مخططاً أو موجوداً في snapshot سابق، وحدّث PROJECT_SHA256SUMS.txt بعد حسم النطاق. لا نعتبر مجرد CMake target دليلاً على CI. | مفتوحة — يلزم حسم حالة CI ومطابقة manifest. |
 | CR-REPORT-0002 | التقرير السطر 88؛ audio.h تعليق SoundBufferView؛ audio_engine.cpp resolve()/View overloads؛ audio_dsp.cpp SoundBuffer::create؛ مع CR-README-0002 | وصف واسع أكثر من عقد عمر PCM الفعلي / منخفضة / مؤكدة | يقول التقرير إن المؤشرات في SoundBufferView وlegacy cache تعتمد على بقاء المصدر ثابتاً أثناء تشغيله. هذا يجمع حالتين مختلفتين: تعليق audio.h يوضح أن View overloads تنسخ PCM على خيط المستدعي قبل الرجوع، وresolve() يستدعي SoundBuffer::create الذي ينسخ العناصر إلى vector مملوكة؛ لذلك لا يلزم أن يظل مصدر View العادي ثابتاً طوال عمر الصوت بعد عودة الاستدعاء. الخطر الحقيقي المتبقي يخص مفاتيح cache التي تستخدم عنوان المصدر وأبعاده، وإعادة استخدام العنوان لمحتوى مختلف؛ وهو موثق في CR-AUDIOH-0017 وCR-LEGACY-0002/0003 وCR-README-0002. | استبدل النص بتقسيم صريح: مصدر View يجب أن يكون صالحاً للقراءة طوال استدعاء API الذي ينسخه؛ بعد ذلك يعتمد تشغيل الصوت على SoundBuffer المملوك. أما التسجيل وcache فيحتاجان عقد هوية/invalidation منفصلاً، مع منع إعادة استخدام pointer key لمحتوى مختلف قبل إبطال الإدخال. احتفظ بالإحالات إلى الملاحظات السابقة، ولا تكرر إصلاحها كأنها مشكلة واحدة غير محددة. | مفتوحة — تصحيح دقة التوثيق. |
-| CR-REPORT-0003 | التقرير الأسطر 63–75 و103–105؛ ملفات MyProject/test-results؛ audio_tests.cpp اختبارات recovery والـ ambient | نتائج اختبار لا يمكن إعادة التحقق منها بالكامل من الآثار المحفوظة / متوسطة / مؤكدة كفجوة توثيق، لا كدليل فشل | يذكر التقرير تجميع Linux C11/C++17، وعدم وجود تحذيرات مع مجموعة flags محددة، و10,680 فحصاً بلا إخفاق، ونجاح ASan+UBSan+LeakSanitizer، ونجاح اختبار fader. لكن مجلد test-results المحفوظ في الفرع الحالي يحتوي جولات Windows WASAPI فقط؛ ولا توجد فيه سجلات Linux للبناء أو CTest أو sanitizers أو الأمر الدقيق المستخدم لتجميع الترويسة. سجلات Windows المتاحة توثق CTest 2/2، ولا تثبت رقم 10,680 أو نتائج Linux ASan/UBSan/LSan. كذلك الاختباران المسميان في إصلاحي recovery وnull ambient يستعملان Engine::Impl مباشرةً ولا يشغّلان WASAPI. لا أقول إن النتائج لم تحدث؛ أقول فقط إن التقرير وحده لا يوفر ما يكفي لإعادة إنتاجها أو تدقيق بيئتها ونسخة المصدر. | أرفق logs أصلية للبناء والاختبارات وsanitizers، مع commit SHA وBlob SHA للملفات والمترجم وإصداره وOS/architecture وخيارات البناء وأمر التشغيل وملخص exit status. افصل نتائج unit/internal invariants عن integration/hardware tests، وأضف fault-injection للاختبارات التي تدعي تغطية مسارات OOM. لا تُسقط أو تستبدل أي نتيجة تاريخية قبل توثيق أصلها. | مفتوحة — حفظ الأدلة وإمكانية إعادة الإنتاج. |
+| CR-REPORT-0003 | التقرير الأسطر 63–75 و103–105؛ ملفات MyProject/test-results؛ audio_tests.cpp اختبارات recovery والـ ambient | نتائج اختبار لا يمكن إعادة التحقق منها بالكامل من الآثار المحفوظة / متوسطة / مؤكدة كفجوة توثيق، لا كدليل فشل | يذكر التقرير تجميع Linux C11/C++17، وعدم وجود تحذيرات مع مجموعة flags محددة، و10,680 فحصاً بلا إخفاق، ونجاح ASan+UBSan+LeakSanitizer، ونجاح اختبار fader. لكن مجلد test-results المحفوظ في الفرع الحالي يحتوي جولات Windows WASAPI فقط؛ ولا توجد فيه سجلات Linux للبناء أو CTest أو sanitizers أو الأمر الدقيق المستخدم لتجميع الترويسة. توجد الآن `Testing/Temporary/LastTest.log` في شجرة build، Blob `4a1181f0b9e59b33cef2c78c34a65f1b38a03678`، وتعرض تشغيل Windows مؤرخاً في 2027-01-01 الساعة 20:05 مع `Tests: 10690, Failures: 0` لاختبارات audio_engine، ونجاح miniaudio_fader_tests. هذه نتيجة Windows منفصلة عن ادعاء Linux البالغ 10,680؛ لا تثبت ذلك الادعاء ولا تناقضه مباشرةً ما دام التشغيل والبيئة مختلفين. ولا تزال سجلات Linux/ASan/UBSan/LSan وأمر البناء الدقيق غير متاحة. كذلك الاختباران المسميان في إصلاحي recovery وnull ambient يستعملان Engine::Impl مباشرةً ولا يشغّلان WASAPI. لا أقول إن النتائج لم تحدث؛ أقول فقط إن التقرير وحده لا يوفر ما يكفي لإعادة إنتاجها أو تدقيق بيئتها ونسخة المصدر. | أرفق logs أصلية للبناء والاختبارات وsanitizers، مع commit SHA وBlob SHA للملفات والمترجم وإصداره وOS/architecture وخيارات البناء وأمر التشغيل وملخص exit status. افصل نتائج unit/internal invariants عن integration/hardware tests، وأضف fault-injection للاختبارات التي تدعي تغطية مسارات OOM. لا تُسقط أو تستبدل أي نتيجة تاريخية قبل توثيق أصلها. | مفتوحة — حفظ الأدلة وإمكانية إعادة الإنتاج. |
 | CR-REPORT-0004 | التقرير السطر 7؛ ORIGINAL_ARCHIVE_SHA256.txt؛ PROJECT_SHA256SUMS.txt؛ شجرة Git الحالية | عدد مدخلات الأرشيف لا يمكن تدقيقه من الأدلة المرفقة / معلوماتية / غير محسومة | يقول التقرير إنه استخرج 19 مدخلاً من RAR5. يوجد ملف ORIGINAL_ARCHIVE_SHA256.txt يذكر SHA-256 للأرشيف باسم MyProject.rar، لكن ملف RAR نفسه غير موجود في شجرة المستودع الحالية، ولا توجد قائمة ناتجة من unrar/7z تسجل أسماء المدخلات وأحجامها أو تربط كل مدخل بالملف الناتج. البصمة تثبت هوية بايتات ملف إذا توفر للمقارنة، لكنها لا تعرض قائمة محتوياته. لذلك لا أستطيع تأكيد عدد 19 أو نفيه من هذه الجولة. | أضف سجل استخراج غير قابل للالتباس: اسم الأرشيف وبصمته، أداة وإصدار الاستخراج، قائمة الملفات الأصلية، الأحجام والبصمات، وما إذا كانت هناك مجلدات/إدخالات متداخلة. اربط كل ملف مصدر مستخرج بنظيره الحالي أو سجل سبب استبعاده. يمكن إبقاء الأرشيف خارج Git إذا كانت هناك اعتبارات حجم/ملكية، لكن يجب حفظ manifest قابل للتحقق. | مفتوحة — provenance يحتاج سجل استخراج. |
 | CR-REPORT-0005 | التقرير السطر 55؛ REPAIR_CHANGES.diff الأسطر 211–226؛ wasapi_smoke_test.cpp الدالتان makeStereoPingPong() وmakeMonoPulse() | تعميم جزئي في وصف حراس معدل العينة وحجم البيانات / منخفضة / مؤكدة في نطاق الكود الحالي | وصف التقرير الرفض المبكر بأنه يشمل معدل/حجم بيانات غير صالح. فعلياً makeStereoPingPong() يرفض rate=0 وframes<2 وframes>SIZE_MAX/2، بينما makeMonoPulse() يرفض rate=0 وframes=0 فقط. كلاهما يمرر المعدل إلى SoundBuffer::create() بعد إنشاء vector؛ وهذا المصنع يرفض معدل العينة الأعلى من kMaxSourceSampleRate، لكن بعد أن تكون ذاكرة بيانات الاختبار قد خُصصت. الدالتان static داخليتان وتستعملان حالياً قيمتين ثابتتين 48000 و22050 وعدد إطارات ثابتاً؛ لذلك لا يوجد دليل على خلل تشغيل حالي من هذه النقطة، لكن لا ينبغي وصفهما كحراس شاملين لأي معدل/حجم عشوائي. | ضيّق وصف التقرير إلى الحالات التي تفحصها الدوال فعلياً، أو وسّع الحراس لاحقاً إلى sample-rate range وvector::max_size/حد عملي للذاكرة ومعالجة bad_alloc/length_error قبل إنشاء PCM. إن بقيت helpers داخلية ثابتة المعاملات، وثّق أن مدخلاتها محددة من داخل الاختبار وليست API عامة. تحقق بمدخلات حدية عبر اختبار helper قابل للاستدعاء، دون تخصيصات ضخمة فعلية. | مفتوحة — نطاق الوصف والحراسة. |
 
@@ -1760,8 +1762,9 @@
 ### 31.3 الأعداد المعتمدة
 
 - الملفات والعناصر الفريدة في الجرد: 148.
-- ما اكتملت مراجعته وفق معيار نوعه: 27 (18.24%).
-- ما لم تبدأ مراجعته أو لم تكتمل: 121.
+- ما اكتملت مراجعته وفق معيار نوعه: 46 (31.08%).
+- ما لم تبدأ مراجعته أو لم تكتمل: 102.
+- مخرجات البناء المولّدة التي تمت مراجعتها: 19 / 45 (42.22%).
 - الملاحظات الفنية: 206؛ منها 94 خارج miniaudio.h.orig و112 ضمن miniaudio.h.orig.
 - الملاحظات الجديدة في هذا التحديث: CR-V2CHANGE-0001 وCR-SCRIPT-0001..0003.
 - تم توسيع CR-AUTODIAG-0004 وINV-0002 وINV-0003، وإضافة INV-0004 من دون تكرار جذور موجودة.
@@ -1802,3 +1805,57 @@
 - commit خاص بالسجل أو الإصلاح، والتحقق من الملفات التي تغيرت فعلياً.
 
 لا تعتبر عبارة PASS كافية لإغلاق قضية؛ يجب أن يثبت الاختبار السلوك المطلوب نفسه. لا تحذف أدلة الفشل السابقة، ولا تستبدل سجل تشغيل قديم بنتيجة أحدث، ولا تدمج V2 وV3 في نتيجة واحدة.
+---
+
+## 32. مراجعة الدفعة الأولى من مخرجات CMake/Ninja المولّدة
+
+**النطاق:** 19 ملفاً نصياً/تعريفياً من أصل 45 ملفاً في `MyProject/build/windows-wasapi-diagnostic/`. لا تشمل هذه الدفعة ملفات Object أو Executable أو مكتبات static؛ تلك الملفات تبقى عناصر منفصلة غير مفحوصة.
+
+### 32.1 ملفات ومخرجات تمت مراجعتها
+
+| الملف | Blob SHA المختصر | نتيجة الفحص |
+|---|---|---|
+| CMakeCache.txt | c0264c564eba | إعداد Debug، Generator=Ninja، اسم المشروع MyProjectAudio، ومسارات source/build مطلقة إلى `Desktop/MyProject`، وأدوات CMake/MSYS2 UCRT64 محددة محلياً. `CMAKE_C_COMPILER` و`CMAKE_CXX_COMPILER` مخزنان كـ UNINITIALIZED=gcc/g++، لكن ملفات compiler المولّدة وسجل configure يثبتان أن CMake حلّهما إلى gcc.exe/g++.exe الفعليين؛ لا نعتبر نوع UNINITIALIZED وحده فشل مترجم. |
+| CMakeCCompiler.cmake | f45ddeb6869b | C compiler GNU 16.2.0؛ منصة MinGW؛ target x86_64؛ 8-byte pointers وLittle Endian. C23 هو computed default للمترجم وليس معيار build الفعلي. |
+| CMakeCXXCompiler.cmake | aca52a59b825 | C++ compiler GNU 16.2.0؛ منصة MinGW؛ target x86_64؛ 8-byte pointers وLittle Endian. C++20 هو computed default للمترجم وليس معيار build الفعلي. |
+| CMakeRCCompiler.cmake | f0b371e7e9bd | resource compiler هو windres من MSYS2 UCRT64؛ بيانات تعريف مولّدة ولا تظهر مشكلة مستقلة. |
+| CMakeSystem.cmake | 4a4b1fe93e5e | Host/System Windows 10.0.19045، AMD64، وCMAKE_CROSSCOMPILING=FALSE؛ هذا بناء Windows native x64 وليس cross-compilation من Linux. |
+| CompilerIdC/CMakeCCompilerId.c | baf4c90096dd | قالب تحديد المترجم القياسي المولّد من CMake 4.5.2؛ لا يحتوي منطق مشروع مخصصاً. |
+| CompilerIdCXX/CMakeCXXCompilerId.cpp | 5f5d4357e092 | قالب تحديد المترجم القياسي المولّد من CMake 4.5.2؛ لا يحتوي منطق مشروع مخصصاً. |
+| CMakeConfigureLog.yaml | e46d87863733 | 2,052 سطراً من سجل configure؛ توثّق نجاح compiler identification وABI checks، ووجود gcc 16.2.0 وg++ 16.2.0 وwindres والهدف x86_64-w64-mingw32. لا يحتوي هذا السجل وحده نتيجة بناء targets الخاصة بالمشروع. |
+| CTestScript.cmake | 1f6449560de3 | سكربت dashboard قياسي مولّد؛ يحتوي مسارات source/build مطلقة. يحدد CTEST_CONFIGURATION_TYPE=Release بينما CMakeCache/build.ninja يستخدمان Debug؛ لم نجد دليلاً على تشغيل هذا dashboard script في إجراءات التشغيل المسجلة، فلا نعامل الاختلاف كفشل في تشغيل CTest المباشر، لكن يجب ضبطه إن استُخدم Dashboard مستقبلاً. |
+| InstallScripts.json | 54f1ddf880c3 | يشير إلى cmake_install.cmake بمسار مطلق محلي. |
+| TargetDirectories.txt | f199a2c9e5f1 | يسرد targets الفعلية للمشروع، إضافة إلى targets CTest القياسية مثل Experimental/Nightly/Continuous؛ الأخيرة ليست اختبارات WASAPI منفصلة. |
+| CTestTestfile.cmake | 86af6d4feaba | يسجل اختبارين فقط: audio_engine_tests وminiaudio_fader_tests. لا يسجل wasapi_auto_diagnostic_test أو wasapi_diagnostic_test أو wasapi_smoke_test. |
+| DartConfiguration.tcl | cf79df38b176 | إعدادات dashboard محلية: source/build path وMSYS2 tool paths وCompilerVersion 16.2.0 وTimeOut 1500؛ BuildName=Win32-ninja اسم dashboard ولا يغير معمارية x86_64 المثبتة في Compiler/System files. |
+| CTestCostData.txt | d4060b2261d1 | يسجل زمناً تقديرياً لاختبارين (0.167751 و0.0110381)؛ لا يقدم بنفسه عدد assertions أو نتيجة نجاح مستقلة. |
+| LastTest.log | 4a1181f0b9e5 | سجل CTest بتاريخ 2027-01-01 20:05. خرج audio_engine_tests يعرض `Tests: 10690, Failures: 0`، وminiaudio_fader_tests يعرض PASS و0 failures. هذه نتيجة Windows محفوظة مرتبطة ببناء هذه اللقطة؛ لا تثبت ادعاء Linux المنفصل 10,680 ولا نتائج sanitizer. |
+| LastTestRun/*.stamp (ملفان) | e69de29bb2d1 | ملفا stamp فارغان (Git empty blob)؛ لا يحملان بيانات اختبار إضافية. |
+| cmake_install.cmake | 4274b39a8c41 | سكربت تثبيت قياسي مرتبط بمسارات مطلقة، ويحدد install prefix الافتراضي `C:/Program Files (x86)/MyProjectAudio`. لا تظهر في النص أوامر file(INSTALL) فعلية، لذلك لا يثبت وجود ملفات تثبيت مهيأة. |
+| build.ninja | f7218829489e | 869 سطراً من build graph مولّد؛ المسارات مطلقة إلى checkout القديم. يثبت أن compile flags الفعلية لهذه اللقطة كانت C++ `-std=c++17 -Wall -Wextra -Wpedantic`، وC `-std=c11 -Wall -Wextra -Wpedantic -O0`. كما يوضح أن `audio_tests.exe` يرتبط بـ `libaudio_engine_headless.a`، وأن `wasapi_auto_diagnostic_test.exe` يرتبط بـ `libaudio_engine.a` و`propsys`، وأن smoke/interactive/auto targets موجودة للبناء لكنها ليست مسجلة في CTest. |
+
+### 32.2 استنتاجات البناء والاختبار
+
+1. لا يوجد تناقض بين computed default C23/C++20 في compiler metadata وبين C11/C++17 في المشروع؛ ملفات build.ninja تعرض خيارات `-std=c11` و`-std=c++17` صراحةً. يجب عدم الاستدلال على standard الفعلي من CMAKE_C*_STANDARD_COMPUTED_DEFAULT.
+2. ملفات CMakeCache وbuild.ninja وCTest/Dart/Install references مرتبطة بمسار checkout محلي قديم؛ نقل المجلد أو نسخ مجلد build إلى مسار آخر يعيد مشكلة 203846. هذا يؤكد CR-SCRIPT-0003 وINV-0001 ولا يحتاج معرف issue جديداً.
+3. ملفات build المولّدة تظهر compiler path ثابتاً إلى MSYS2 UCRT64 وإصدار GCC/G++ 16.2.0؛ لذلك لا يمكن استعمال هذه المخرجات كإعداد بناء عام أو cross-platform toolchain.
+4. سجل LastTest.log يقدم دليلاً تاريخياً أدق من ملخص CTest: 10,690 assertion/check من audio_engine_tests دون فشل، وfader PASS. هذه الجولة لا تختبر WASAPI hot-plug لأن CTestTestfile.cmake لا يسجل سوى الاختبارين offline.
+5. مجموعة flags في هذه اللقطة تقتصر على Wall/Wextra/Wpedantic وO0 لملف C الاختباري؛ لا تشمل كامل strict-warning profile الذي نحتاج اعتماده لاحقاً، ولا sanitizer. لم ننفذ build أو test أثناء هذه المراجعة.
+6. CTestScript/DartConfiguration ملفات dashboard المولّدة، ولا يوجد دليل في السجلات على تشغيلها. اختلاف Release فيها عن Debug في build cache يسجل كتحفظ عند استخدام Dashboard مستقبلاً، وليس كفشل مرصود في CTest المباشر.
+7. `cmake_install.cmake` لا يحتوي أوامر INSTALL فعلية في هذه اللقطة؛ install prefix وحده لا يثبت وجود packaging/install target منتج.
+
+### 32.3 حدود الدفعة
+
+- لم نفحص بعد 26 من 45 ملفاً مولّداً في build/: تتضمن ABI probe executables، Object files، static libraries، main test executables، وبعض metadata الإضافية.
+- لم نعد حساب SHA-256 للملفات الثنائية ولم نستخرج PE/COFF headers لهذه الدفعة؛ لا يوجد ادعاء بأنها متطابقة مع المصدر الحالي دون هذا الفحص.
+- لم نشغّل CMake أو Ninja أو CTest في هذه الجولة؛ النتائج أعلاه قراءة لمخرجات محفوظة في المستودع.
+- لم يطرأ أي تعديل على ملفات المصدر أو إعدادات البناء. لا نوصي بحذف build/ حتى نحسم سياسة حفظ logs/manifest ثم نسجل قراراً منفصلاً.
+
+### 32.4 تحديث الملاحظات المرتبطة
+
+- تم توسيع INV-0001 لذكر أن 19/45 من ملفات build تمت مراجعتها وأن المسارات المطلقة تمنع نقل هذه المخرجات كما هي.
+- تدعم هذه الدفعة CR-SCRIPT-0003 بمثال CMakeCache الفعلي، ولا تنشئ ملاحظة مكررة.
+- تم تحديث CR-REPORT-0003 في القسم 26 لربط `LastTest.log` بنتيجة Windows المسجلة 10,690، مع إبقاء ادعاءات Linux وsanitizer غير قابلة لإعادة التحقق حتى توفير سجلاتها.
+- لا توجد ملاحظات فنية جديدة؛ عدد الملاحظات يبقى 206.
+
+---
