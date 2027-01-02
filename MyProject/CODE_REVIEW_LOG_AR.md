@@ -57,13 +57,13 @@
 | إعداد البناء | 1 | 100% — مفحوص بالكامل |
 | التوثيق وسجلات القرارات السابقة | 5 | 5 ملفات مكتملة (100%)؛ شملت README والتقرير وسجلي V2/V3 ودليل Windows |
 | أدوات التشغيل | 1 | 1 ملف مكتمل (100%) — راجع القسم 29 |
-| ملفات الإصلاح والبصمات والتاريخ | 5 | 5 ملفات مكتملة من ناحية المراجعة النصية والمنشأ الموثق؛ لم تُعد حساب كل بصمات الملفات الثنائية |
+| ملفات الإصلاح والبصمات والتاريخ | 5 | 5 ملفات مفحوصة؛ تم التحقق من 10 إدخالات مرجعية في PROJECT_SHA256SUMS، وباقي إدخالات manifest غير متحقق منها بعد |
 | ملفات Object/Executable في جذر المشروع | 8 | 8 قيد الفحص؛ فحصنا النوع والمعمارية وبعض بيانات toolchain، وبقي ربط provenance/مصدر البناء |
 | نواتج البناء المولّدة داخل build/ | 45 | 45 ملفاً تمت مراجعتها وفق نوعها (100%) |
-| الأصول المرجعية | 10 | ملفا README وSHA256SUMS مكتملان؛ 8 ملفات ثنائية لم تبدأ مراجعتها |
+| الأصول المرجعية | 10 | 10 ملفات مكتملة (100%)؛ تم التحقق الحسابي من SHA-256 لجميع العناصر التسعة في reference SHA256SUMS ومن بصمة ملف القائمة في PROJECT_SHA256SUMS |
 | نتائج الاختبارات الموجودة على فرع V3 | 27 | 0% — غير مفحوص |
 | نتائج إضافية على main | 33 | 0% — غير مفحوص |
-| **الإجمالي الفريد عبر اللقطتين** | **148** | **72 مكتملاً (48.65%)؛ 8 قيد الفحص؛ 68 لم تبدأ مراجعتها** |
+| **الإجمالي الفريد عبر اللقطتين** | **148** | **80 مكتملاً (54.05%)؛ 8 قيد الفحص؛ 60 لم تبدأ مراجعتها** |
 
 > بعض العناصر ملفات ثنائية أو مولّدة؛ تُغلق مراجعتها وفق معيار مناسب لنوعها، ولا تُحتسب قراءة سطرية لها. الملفات الأربعة ذات المحتوى المختلف تمثل نسختين يجب مقارنتهما، لا مسارين منفصلين.
 
@@ -116,7 +116,7 @@
 
 - [x] `MyProject/MyProject_WASAPI_V2_MinGW_Build_Fix_v2.patch` — **مفحوص نصياً** — Blob: `73cd991b4897` — راجع القسم 30؛ قورنت التغييرات مع مصدر V2 وسجلات البناء.
 - [x] `MyProject/ORIGINAL_ARCHIVE_SHA256.txt` — **مفحوص نصياً** — Blob: `d5a0d8dce147` — راجع القسم 30؛ يحتوي بصمة الأرشيف فقط، ولا يحتوي الأرشيف أو manifest مدخلاته.
-- [x] `MyProject/PROJECT_SHA256SUMS.txt` — **مفحوص نصياً** — Blob: `88532399b73f` — راجع القسم 30؛ لم تُعد حساب كل SHA-256 للملفات الثنائية.
+- [x] `MyProject/PROJECT_SHA256SUMS.txt` — **مفحوص ومتحقق جزئياً حسابياً** — Blob: `88532399b73f` — راجع القسم 35؛ 10 إدخالات تخص reference_artifacts تطابقت، وباقي manifest لم يُعاد حسابه بعد.
 - [x] `MyProject/REPAIR_CHANGES.diff` — **مفحوص 100% نصياً** — Blob: `ef2b5045f9ab` — راجع القسم 30؛ طوبقت الإصلاحات الستة مع التقرير والمصدر.
 - [x] `MyProject/patch.log` — **مفحوص 100% نصياً** — Blob: `796b560f7cb0` — راجع القسم 30؛ سجل أداة تاريخي وليس patch قابلاً لإعادة التطبيق.
 
@@ -187,16 +187,16 @@
 
 ملفات محفوظة للمقارنة المرجعية، بما فيها artifacts ثنائية وملف تعريف/بصمات.
 
-- [x] `MyProject/reference_artifacts/README_AR.md` — **مفحوص 100% توثيقياً** — Blob: `9f674db8ef53` — منشأ الأصول المشار إليه لم يُتحقق منه مستقلاً.
-- [x] `MyProject/reference_artifacts/SHA256SUMS.txt` — **مفحوص نصياً** — Blob: `8ae675cdbf6b` — يسجل بصمات 8 أصول ثنائية لم تُعد حساب بصماتها.
-- [ ] `MyProject/reference_artifacts/audio_dsp.o` — **غير مفحوص** (0%) — Blob: `93c812a4a4a6`
-- [ ] `MyProject/reference_artifacts/audio_engine.o` — **غير مفحوص** (0%) — Blob: `d02fb1d4b649`
-- [ ] `MyProject/reference_artifacts/audio_legacy.o` — **غير مفحوص** (0%) — Blob: `b90c4d0e2c16`
-- [ ] `MyProject/reference_artifacts/audio_tests.exe` — **غير مفحوص** (0%) — Blob: `029fb964c45e`
-- [ ] `MyProject/reference_artifacts/audio_tests_audit.exe` — **غير مفحوص** (0%) — Blob: `6c268acd3d4a`
-- [ ] `MyProject/reference_artifacts/audio_tests_san.exe` — **غير مفحوص** (0%) — Blob: `82e7a20c45c7`
-- [ ] `MyProject/reference_artifacts/audio_wasapi.o` — **غير مفحوص** (0%) — Blob: `9c6faec25b8f`
-- [ ] `MyProject/reference_artifacts/wasapi_smoke_test.exe` — **غير مفحوص** (0%) — Blob: `c8d1426e4e8e`
+- [x] `MyProject/reference_artifacts/README_AR.md` — **مفحوص 100% توثيقياً وبصمةً** — Blob: `9f674db8ef53` — SHA-256 مطابق لـ PROJECT_SHA256SUMS؛ منشأ النقل من الأرشيف لم يُتحقق منه.
+- [x] `MyProject/reference_artifacts/SHA256SUMS.txt` — **مفحوص ومتحقق حسابياً** — Blob: `8ae675cdbf6b` — العناصر التسعة (README + 8 binaries) تطابق جميع SHA-256 المحسوبة؛ بصمة ملف القائمة نفسها مطابقة في PROJECT_SHA256SUMS.
+- [x] `MyProject/reference_artifacts/audio_dsp.o` — **مفحوص ومتحقق حسابياً** — Blob مطابق لنسخة الجذر؛ COFF AMD64؛ SHA-256 مطابق للـ reference manifest وPROJECT_SHA256SUMS؛ نسخة الجذر مطابقة بايتياً.
+- [x] `MyProject/reference_artifacts/audio_engine.o` — **مفحوص ومتحقق حسابياً** — Blob مطابق لنسخة الجذر؛ COFF AMD64؛ SHA-256 مطابق للـ reference manifest وPROJECT_SHA256SUMS؛ نسخة الجذر مطابقة بايتياً.
+- [x] `MyProject/reference_artifacts/audio_legacy.o` — **مفحوص ومتحقق حسابياً** — Blob مطابق لنسخة الجذر؛ COFF AMD64؛ SHA-256 مطابق للـ reference manifest وPROJECT_SHA256SUMS؛ نسخة الجذر مطابقة بايتياً.
+- [x] `MyProject/reference_artifacts/audio_tests.exe` — **مفحوص ومتحقق حسابياً** — Blob مطابق لنسخة الجذر؛ PE32+ AMD64؛ SHA-256 مطابق للـ reference manifest وPROJECT_SHA256SUMS؛ نسخة الجذر مطابقة بايتياً.
+- [x] `MyProject/reference_artifacts/audio_tests_audit.exe` — **مفحوص ومتحقق حسابياً** — Blob مطابق لنسخة الجذر؛ PE32+ AMD64؛ SHA-256 مطابق للـ reference manifest وPROJECT_SHA256SUMS؛ نسخة الجذر مطابقة بايتياً.
+- [x] `MyProject/reference_artifacts/audio_tests_san.exe` — **مفحوص ومتحقق حسابياً** — Blob مطابق لنسخة الجذر؛ PE32+ AMD64؛ SHA-256 مطابق للـ reference manifest وPROJECT_SHA256SUMS؛ نسخة الجذر مطابقة بايتياً.
+- [x] `MyProject/reference_artifacts/audio_wasapi.o` — **مفحوص ومتحقق حسابياً** — Blob مطابق لنسخة الجذر؛ COFF AMD64؛ SHA-256 مطابق للـ reference manifest وPROJECT_SHA256SUMS؛ نسخة الجذر مطابقة بايتياً.
+- [x] `MyProject/reference_artifacts/wasapi_smoke_test.exe` — **مفحوص ومتحقق حسابياً** — Blob مطابق لنسخة الجذر؛ PE32+ AMD64؛ SHA-256 مطابق للـ reference manifest وPROJECT_SHA256SUMS؛ نسخة الجذر مطابقة بايتياً.
 
 ### I. نتائج الاختبارات الموجودة على فرع V3
 
@@ -1375,7 +1375,7 @@
 - **INV-0002 — انقسام V2/V3 بين الفروع وربط نتائج التشغيل بمصدرها:** مصدر V2 في main Blob SHA=03221f7893a8، ومصدر V3 في comprehensive-code-review Blob SHA=162355022b35. سجلات 200541 و203948 و204714 تحمل WASAPI_AUTO_DIAGNOSTIC_V2؛ وسجل 205244 يحمل WASAPI_AUTO_DIAGNOSTIC_V3 ومسار تشغيله يشير إلى نسخة مشروع V3 منفصلة. لا يُنسب أي سجل إلى إصدار آخر اعتماداً على branch الرفع وحده. نتيجة 205244 دليل V3 على مستوى banner ومخرجات البرنامج، لكن commit المصدر الدقيق وhash الملف التنفيذي غير مضمنين في الملخص. ينبغي مستقبلاً تسجيل source commit وsource Blob SHA وexecutable SHA256 مع كل تشغيل.
 - **INV-0003 — محاولة 203846 توقفت عند CMake configure بسبب cache من مجلد مشروع مختلف:** تحتوي الجولة على ملفات البيئة ولقطة الأجهزة قبل التشغيل وملف configure فقط. يذكر configure أن CMakeCache سبق إنشاؤه تحت Desktop/MyProject بينما أُعيد تشغيل المشروع من Desktop/MyProjects، وأن مسار source لا يطابق CMakeLists الحالي. لذلك لم تصل الجولة إلى build أو CTest أو WASAPI، ولم تُنشأ لقطة بعد التشغيل أو summary أو upload bundle. هذا فشل تهيئة بسبب cache/نقل مجلد البناء، وليس فشلاً في compile أو WASAPI.
 - **INV-0004 — لا يتوفر تاريخ كافٍ لإثبات ما قبل إصلاح DeviceNotifier:** المصدر الحالي في audio_wasapi.cpp يحتوي OnDeviceStateChanged وOnDeviceRemoved لاستدعاء signalIfCurrent، ويعالج OnDefaultDeviceChanged حالة eRender/eConsole. هذا يثبت وجود السلوك في النسخة الحالية، لكنه لا يثبت وحده متى أُضيف أو شكل التنفيذ السابق؛ تاريخ Git المتاح للملف لا يعرض سوى commit رفع أولي. يلزم patch تاريخي أو نسخة مصدر سابقة أو commit تفصيلي لحسم provenance.
-- **INV-0005 — ثنائيات الجذر مكررة بايتياً في reference_artifacts مع provenance غير مكتمل:** ملفات الجذر الثمانية (`audio_dsp.o` و`audio_engine.o` و`audio_legacy.o` و`audio_tests.exe` و`audio_tests_audit.exe` و`audio_tests_san.exe` و`audio_wasapi.o` و`wasapi_smoke_test.exe`) تحمل Git Blob SHA مطابقاً تماماً للملف المناظر داخل reference_artifacts/. لكن جميع ملفات المصدر والثنائيات وسجلات المشروع الأولى أُضيفت في commit واحد `422217b3c031df362df2be298ec43f3cda5b2241` بتاريخ 2027-01-01 18:24:41Z برسالة عامة `Add files via upload`؛ فلا يوجد تاريخ منفصل يثبت مصدر البناء أو command line أو source revision لكل binary. كما أن PROJECT_SHA256SUMS.txt يسجل reference_artifacts/* ولا يسجل مسارات الثنائيات الثمانية في جذر MyProject مباشرةً. ملفات build/ المقابلة لها Blob SHA مختلف. هذه الوقائع تثبت التكرار داخل Git وفجوة provenance فقط؛ ولا تثبت أن الملفات غير صحيحة أو أنها لا تطابق المصدر. نحتفظ بها حتى نحسم سياسة الأرشفة والمنشأ ولا نحذفها تلقائياً.
+- **INV-0005 — ثنائيات الجذر مكررة بايتياً في reference_artifacts مع provenance غير مكتمل:** ملفات الجذر الثمانية (`audio_dsp.o` و`audio_engine.o` و`audio_legacy.o` و`audio_tests.exe` و`audio_tests_audit.exe` و`audio_tests_san.exe` و`audio_wasapi.o` و`wasapi_smoke_test.exe`) تحمل Git Blob SHA مطابقاً تماماً للملف المناظر داخل reference_artifacts/. تم التحقق حسابياً من SHA-256 للنسخ الثماني، وطابقت كل القيم manifest الخاص بـ reference_artifacts كما طابقت إدخالات PROJECT_SHA256SUMS؛ وبما أن ملفات الجذر مطابقة بايتياً لنسخ reference، فإن محتواها يطابق نفس البصمات المحسوبة. لكن جميع ملفات المصدر والثنائيات وسجلات المشروع الأولى أُضيفت في commit واحد `422217b3c031df362df2be298ec43f3cda5b2241` بتاريخ 2027-01-01 18:24:41Z برسالة عامة `Add files via upload`؛ فلا يوجد تاريخ منفصل يثبت مصدر البناء أو command line أو source revision لكل binary. كما أن PROJECT_SHA256SUMS.txt يسجل مسارات reference_artifacts/* ولا يسجل مسارات الثنائيات الثمانية في جذر MyProject مباشرةً. ملفات build/ المقابلة لها Blob SHA مختلف. النتيجة: تحققنا من سلامة البايتات نسبةً إلى manifests، لكن provenance/الارتباط بالمصدر وتبرير التكرار ما زالا غير محسومين؛ لا يثبت ذلك أن الملفات غير صحيحة أو أنها لا تطابق المصدر. نحتفظ بها حتى نحسم سياسة الأرشفة والمنشأ ولا نحذفها تلقائياً.
 
 ## 20.28 مجموعة Engine — دورة حياة المحرك والأصوات والمستمعين والتوقيت
 
@@ -1434,9 +1434,9 @@
 - مجموع الملاحظات الفنية المسجلة عبر الملفات: **206** (94 خارج `.orig` + 112 في `.orig`).
 
 - الملفات الفريدة المدرجة: **148 / 148**.
-- ملفات مفحوصة وفق معيار نوعها: **72 / 148 (48.65%)**.
+- ملفات مفحوصة وفق معيار نوعها: **80 / 148 (54.05%)**.
 - ملفات قيد الفحص: **8**.
-- ملفات لم تبدأ مراجعتها: **68**.
+- ملفات لم تبدأ مراجعتها: **60**.
 - مراجعة مخرجات build/ المولّدة: **45 / 45 (100%)**؛ اكتملت المراجعة الساكنة لجميع العناصر المولّدة.
 - ملاحظات الجرد الأولية: **5**.
 - ملاحظات التدقيق الفني في CMakeLists.txt: **7**.
@@ -1501,6 +1501,7 @@
 | 2027-01-02 | أدلة تشغيل WASAPI على main والفرع الحالي | مراجعة الملخصات المتاحة وملفات runtime الأساسية لجولات 184050 و190635 و195720 و200541 و203846 و203948 و204714 و205244. | خمس جولات لها summary مكتمل وثلاث محاولات غير مكتملة؛ النتائج والقيود مفصلة في القسم 30. بعض ملفات bundle والـ build artifacts الثنائية لم تُفحص سطراً بسطر ولا تُحتسب ضمن 27 ملفاً مكتملاً. |
 | 2027-01-02 | مخرجات CMake/Ninja المولّدة (الدفعة 1: 19 ملفاً) | مراجعة CMakeCache وcompiler/system metadata وCompilerId templates وConfigureLog وNinja graph وCTest/Dart/install metadata وسجل LastTest. | اكتملت مراجعة 19/45 ملفاً مولّداً؛ تأكدت إعدادات Windows x64 وGCC/G++ 16.2.0 وC11/C++17 الفعليين، ووجدت LastTest.log موثقاً 10,690 check دون فشل؛ لم تُشغّل اختبارات جديدة ولم تتغير ملفات المصدر. |
 | 2027-01-02 | Object/Executable في جذر MyProject (8 عناصر) | فحص COFF/PE headers وAMD64 architecture وsections/imports وبعض compiler/runtime strings؛ مقارنة Blob SHAs مع reference_artifacts وbuild outputs. | اكتمل الفحص الجنائي الأولي فقط؛ الثنائيات الثمانية قيد الفحص لغياب source commit/command line/verification SHA256. اكتُشف تكرار بايتياً مع reference_artifacts واختلاف عن بعض build outputs؛ لم يُشغّل أي ملف. |
+| 2027-01-02 | reference_artifacts/ (10 ملفات) | قراءة README وmanifest وسحب الثنائيات الثمانية والتحقق الحسابي من SHA-256 لكل العناصر التسعة في القائمة، ومطابقة قيم README/manifest في PROJECT_SHA256SUMS. | اكتملت المجموعة 10/10؛ 9/9 إدخالات المرجع و10/10 إدخالات المشروع الخاصة بالمجموعة تطابقت؛ بقي provenance من MyProject.rar غير محسوم؛ لم تُشغّل أي ملفات. |
 | 2027-01-02 | مخرجات CMake/Ninja المولّدة (الدفعة 2: 26 ملفاً) | تحليل بقية ABI/CompilerId PE probes، وجميع COFF objects، وملفات قواعد Ninja والـ cache marker، ومكتبات GNU archives، وملفات PE النهائية. | اكتملت مراجعة 45/45 من build/؛ ثبت فصل native/headless وربط اختبارات audio_tests بمكتبة Headless؛ لم يتم تشغيل أي ملف أو اختبار ولم تتغير المصادر. |
 
 ## 24. قواعد الحفاظ على السجل
@@ -1716,8 +1717,8 @@
 | REPAIR_CHANGES.diff، Blob ef2b5045f9ab، 279 سطراً | فحصت تغييرات audio_dsp.cpp وaudio_engine.cpp وaudio_tests.cpp وwasapi_smoke_test.cpp، وطوبقت الإصلاحات الستة في REVIEW_REPORT_AR.md مع المصدر الحالي. | التغييرات الستة موجودة في المصدر الحالي، لكن regression tests الداخلية لا تثبت WASAPI recovery فعلياً، ولا يوجد fault injection يثبت bad_alloc/length_error؛ راجع القسم 26 وCR-SMOKE/CR-INTERNAL. |
 | patch.log، Blob 796b560f7cb0، 507 سطور | سجل نتائج تطبيق patches، offsets، fuzz وبعض Hunk succeeded، ورسالة Hmm... Ignoring the trailing garbage عند السطر 233. | هو log تاريخي للأداة لا patch موحد قابل لإعادة التطبيق. وجود hunks ناجحة لا يثبت وحده إعادة إنتاج النتيجة على نسخة المصدر الحالية. |
 | ORIGINAL_ARCHIVE_SHA256.txt، Blob d5a0d8dce147 | يحتوي سطر SHA-256 واحداً للأرشيف MyProject.rar: a590890266998940a67cfe989a346712c8e488b5e4e2d8267cdf7266f350ff4f. | الأرشيف نفسه غير موجود في الشجرة المفحوصة ولا يوجد listing لمدخلاته. CR-REPORT-0004 يبقى مفتوحاً. |
-| PROJECT_SHA256SUMS.txt، Blob 88532399b73f | يحتوي 35 مدخلاً، بينها بصمة لمسار .github/workflows/ci.yml وملفات المصدر والوثائق وpatch وreference_artifacts وأدوات التشغيل. | المسار .github/workflows/ci.yml غير موجود في أشجار الفروع المفحوصة، ما يتطلب حسم تاريخ manifest وفق CR-REPORT-0001. لم تُعد حساب SHA-256 لجميع الملفات الثنائية؛ قراءة قيمة checksum لا تعني التحقق منها. |
-| reference_artifacts/README_AR.md وSHA256SUMS.txt | تمت قراءة الوصف وقائمة البصمات التسع، التي تشمل README وثمانية أصول ثنائية. | الوصف يقول إن الأصول نُقلت من الأرشيف الأصلي دون تعديل، لكن لا يمكن التحقق من هذا النسب دون الأرشيف أو سجل استخراج/بصمات قابل للمقارنة. بقيت الأصول الثنائية الثمانية غير مفحوصة، ولا تُعد ضمن الملفات المكتملة. |
+| PROJECT_SHA256SUMS.txt، Blob 88532399b73f | يحتوي manifest ملفات المشروع، بينها بصمة لمسار .github/workflows/ci.yml وreference_artifacts. | المسار .github/workflows/ci.yml غير موجود في أشجار الفروع المفحوصة، ما يتطلب حسم تاريخ manifest وفق CR-REPORT-0001. تم التحقق من 10 إدخالات تخص reference_artifacts؛ بقية إدخالات manifest لم تُعد حسابها جميعاً. |
+| reference_artifacts/README_AR.md وSHA256SUMS.txt | تمت قراءة الوصف وقائمة البصمات التسع (README + 8 binaries) وحساب SHA-256 الفعلي لكل ملف. | تطابقت جميع 9 قيم مع reference SHA256SUMS.txt، كما تطابقت بصمة الملفين README_AR.md وSHA256SUMS.txt مع PROJECT_SHA256SUMS.txt. وبما أن الثنائيات الثمانية في جذر MyProject مطابقة بايتياً لنسخ reference، فإنها تطابق البصمات نفسها أيضاً. يبقى ادعاء أن الملفات منقولة من MyProject.rar دون تعديل غير قابل للتحقق حتى يتوفر الأرشيف أو manifest استخراج موثوق. |
 
 ### 30.2 سجل نتائج Windows المتاحة
 
@@ -1765,9 +1766,9 @@
 ### 31.3 الأعداد المعتمدة
 
 - الملفات والعناصر الفريدة في الجرد: 148.
-- ما اكتملت مراجعته وفق معيار نوعه: 72 (48.65%).
+- ما اكتملت مراجعته وفق معيار نوعه: 80 (54.05%).
 - ما هو قيد الفحص: 8.
-- ما لم تبدأ مراجعته: 68.
+- ما لم تبدأ مراجعته: 60.
 - مخرجات البناء المولّدة التي تمت مراجعتها: 45 / 45 (100%).
 - الملاحظات الفنية: 206؛ منها 94 خارج miniaudio.h.orig و112 ضمن miniaudio.h.orig.
 - الملاحظات الجديدة في هذا التحديث: CR-V2CHANGE-0001 وCR-SCRIPT-0001..0003.
@@ -1783,7 +1784,7 @@
 5. زيادة renderedFrames أو Peak Meter أو backendRunning دليل على جوانب من التشغيل البرمجي فقط، ولا يثبت سماع الصوت فيزيائياً.
 6. نتائج CTest الحالية تغطي audio_engine_tests وminiaudio_fader_tests فقط؛ لا يوجد WASAPI integration/hot-plug test مسجل في CTest.
 7. تشغيل auto diagnostic لمدة 120 ثانية من دون تغيير فعلي في endpoint لا يختبر recovery؛ النتيجة حينها inconclusive بالنسبة إلى hot-plug.
-8. ملفات CI/Archive/SHA manifests لا تثبت وجود workflow أو محتوى الأرشيف أو سلامة البصمات حتى يتوفر الملف المقابل ويعاد التحقق منه.
+8. لا يزال وجود CI workflow ومحتوى الأرشيف الأصلي غير مثبتين في الشجرة الحالية؛ أما SHA manifests الخاصة بـ reference_artifacts فقد تم التحقق من محتواها حسابياً. لا تخلط بين سلامة بصمات الملفات وبين إثبات provenance من الأرشيف.
 9. سجلات التشغيل وملفات bundle أدلة تاريخية مرتبطة بنسخة build بعينها؛ لا تعمم نتائجها على commit آخر.
 
 ### 31.5 ترتيب العمل المعتمد من السجل
@@ -1890,7 +1891,7 @@
 
 ### 33.3 مطابقة النسخ المكررة ومخرجات build/
 
-- لكل واحد من الثنائيات الثمانية أعلاه، Git Blob SHA في جذر MyProject مطابق تماماً لـ Git Blob SHA للملف المناظر داخل reference_artifacts/. إذن النسختان متطابقتان بايتياً، ولا تمثلان ملفين مستقلين بالمحتوى.
+- لكل واحد من الثنائيات الثمانية أعلاه، Git Blob SHA في جذر MyProject مطابق تماماً لـ Git Blob SHA للملف المناظر داخل reference_artifacts/. إذن النسختان متطابقتان بايتياً؛ وقد طابقت SHA-256 المحسوبة لكل reference artifact القيم المسجلة في القائمتين. لا يثبت ذلك وحده مصدر النقل من الأرشيف.
 - المخرجات المناظرة داخل `build/` تختلف في Blob SHA عن ملفات الجذر: `audio_dsp.cpp.obj`، `audio_engine.cpp.obj`، `audio_legacy.cpp.obj`، `audio_wasapi.cpp.obj`، `audio_tests.exe` و`wasapi_smoke_test.exe`. لا نعتبر النسخة الجذرية بديلة مباشرة لمخرجات build الحالية؛ قد تعود إلى عملية بناء/مصدر/flags مختلفة.
 - وجود GCC Rev7 وRev8 strings في بعض PE GCC binaries يدل على وجود metadata من أكثر من حزمة/مرحلة build في الصورة النهائية، لكنه لا يكفي لتحديد أي translation unit بُني بكل revision أو لإثبات خلل ABI؛ نحتاج ملفات object/build logs أو provenance لتحديده.
 - `audio_tests_san.exe` لا يطابق بيئة CMake Ninja المولدة التي تستخدم UCRT64 GCC؛ إنه بناء منفصل من CLANG64 باستخدام libc++ وDynamic ASan وبعض UBSan instrumentation. لا ننسبه إلى سجل LastTest أو إلى ادعاء Linux sanitizers.
@@ -1898,7 +1899,7 @@
 ### 33.4 ما يلزم لإغلاق الفحص
 
 1. ربط كل ملف ثنائي بـ source commit/Blob SHA، compiler executable/version، command line، target، build time/log وSHA-256 مستقل.
-2. التحقق من SHA256SUMS الفعلي لـ reference_artifacts، لأن تساوي Git blob SHA بين النسختين لا يثبت أن SHA-256 المسجل في manifest صحيح.
+2. **تم التحقق من SHA256SUMS لـ reference_artifacts:** جميع 9 entries (README + 8 binaries) تطابق SHA-256 المحسوب، كما أن SHA256 لملف القائمة نفسها يطابق PROJECT_SHA256SUMS.txt. يبقى provenance من الأرشيف غير محسوم.
 3. تحديد ما إذا كان `audio_tests_audit.exe` و`audio_tests_san.exe` ما زالا مطلوبين، وما الاختلاف الدقيق في flags والاختبارات التي كانا مخصصين لها؛ لا تشغّلهما في مرحلة المراجعة الحالية.
 4. مطابقة root .o/exe مع نظائر build/ والنسخ الواردة من الأرشيف إن توفر MyProject.rar أو manifest استخراج موثوق.
 5. عدم حذف النسخ المكررة قبل اتخاذ قرار أرشفة منفصل؛ قد يكون التكرار مقصوداً كحفظ للمخرجات الأصلية.
@@ -1977,3 +1978,41 @@
 ### 34.6 إغلاق مجموعة build/
 
 **اكتملت مراجعة 45/45 ملفاً مولّداً تحت `MyProject/build/windows-wasapi-diagnostic/` وفق معيار نوع كل ملف.** بقيت الملفات الثمانية في جذر المشروع `[~]` لأن provenance/command lines الخاصة بها لم تُحسم، وبقيت 68 عنصراً آخر خارج هذه المجموعة لم تبدأ مراجعتها. لا توجد ملاحظة فنية جديدة نتيجة فحص هذه الدفعة؛ إجمالي الملاحظات يبقى 206.
+
+---
+
+## 35. مراجعة الأصول المرجعية والتحقق الحسابي من SHA-256 — إغلاق المجموعة H (10/10)
+
+**النطاق:** MyProject/reference_artifacts/README_AR.md وSHA256SUMS.txt وثمانية ملفات Object/Executable. تمت قراءة المحتوى النصي وسحب bytes الثنائية بصيغة Base64 ثم حساب SHA-256 مباشرةً داخل بيئة المراجعة، دون تشغيل الملفات.
+
+### 35.1 سلامة manifest المرجعي
+
+- ملف `reference_artifacts/SHA256SUMS.txt` يحتوي 9 إدخالات: README_AR.md وثمانية ملفات ثنائية.
+- تطابقت SHA-256 المحسوبة فعلياً مع جميع القيم التسع دون استثناء.
+- بصمة SHA-256 المحسوبة لـ `reference_artifacts/SHA256SUMS.txt` نفسها تطابقت مع الإدخال الخاص بها في `PROJECT_SHA256SUMS.txt`.
+- بصمة README المحسوبة تطابقت مع قيمتها في المرجعين.
+- لكل binary من الثمانية، تطابقت SHA-256 المحسوبة مع reference SHA256SUMS ومع PROJECT_SHA256SUMS؛ وملف الجذر المناظر مطابق بايتياً في Git Blob SHA، لذلك يحمل المحتوى نفسه.
+
+### 35.2 نتيجة كل أصل
+
+| الأصل المرجعي | الحجم بالبايت | SHA-256 المحسوبة | نتيجة المرجعين |
+|---|---:|---|---|
+| audio_dsp.o | 20,382 | `b9b2a1e39d094600fcae667528018e86d315f0aa566aac01ad71736c66f278dc` | PASS / PASS |
+| audio_engine.o | 55,461 | `4277b08ba62107e1af0b434b13383ec39daa3d0e1acf6ad722bf659d4e4c774c` | PASS / PASS |
+| audio_legacy.o | 13,652 | `260f0f3b0ae4c29e328e5ed86392f051fb65882508e9193f3d5dc658f59d72ea` | PASS / PASS |
+| audio_tests.exe | 159,156 | `dac85f59608e914fddc8436d35b30fb5ccc1d7b9ebec9a3a8a002312bd5d0500` | PASS / PASS |
+| audio_tests_audit.exe | 1,367,104 | `b0e2df51750174360365f50304793aded45c855f5fe0491c803e409bbb648236` | PASS / PASS |
+| audio_tests_san.exe | 1,139,200 | `601cb8c20046b1a185afd9d172d442b1d45c43d7cb30b55cfcd1a19a0a2a55a8` | PASS / PASS |
+| audio_wasapi.o | 23,366 | `c1e86f43c4adf2aacb1102edd39a00ef7e18e36ed62f23d314f143a7623d6370` | PASS / PASS |
+| wasapi_smoke_test.exe | 169,072 | `1d80862fe2ead8aad65e5a4f6b2abda1b93cdd59fa1e34c04908401c4fc365d2` | PASS / PASS |
+
+**PASS / PASS** تعني أن SHA-256 المحسوبة تطابق manifest المرجعي وPROJECT_SHA256SUMS.txt. لا تعني أن الملف التنفيذي يعمل أو أن كود المصدر الذي بُني منه مطابق للنسخة الحالية.
+
+### 35.3 حدود التحقق
+
+- اكتملت سلامة البايتات مقابل manifests؛ لكن لم يُعثر على `MyProject.rar` نفسه أو قائمة استخراج موثوقة، لذلك لا نثبت أن هذه هي الملفات الأصلية من الأرشيف أو أنها لم تُعدّل قبل إدراجها.
+- لا يربط التحقق الحسابي هذه الثنائيات بـ source commit أو compile command؛ قيد provenance في INV-0005 ما زال مفتوحاً.
+- لم يُشغّل أي من الملفات الثنائية، ولا تُعد نتائج SHA-256 اختباراً وظيفياً أو سلامة تنفيذية.
+- تم التحقق من 10/10 عناصر في مجموعة reference_artifacts، وبذلك أُغلقت مراجعتها وفق معيار النوع؛ وتظل أصول الجذر الثمانية قيد الفحص من ناحية provenance لا من ناحية checksum.
+
+**النتيجة:** المجموعة H مكتملة 10/10. لا توجد ملاحظة فنية جديدة؛ إجمالي الملاحظات يبقى 206.
