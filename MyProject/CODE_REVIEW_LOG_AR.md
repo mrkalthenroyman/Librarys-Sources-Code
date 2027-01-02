@@ -1,6 +1,6 @@
 # السجل الرئيسي الموحد والمعتمد للمشروع — MyProject
 
-> **حالة السجل:** هذا الملف هو المرجع الرئيسي الموحد والمعتمد للمشروع، والمصدر الوحيد لحالة الملاحظات والقرارات وخطة العمل. اكتملت المراجعة الساكنة لجميع عناصر الجرد الـ148 من أصل 148 (100%) وفق معيار كل نوع؛ لا توجد عناصر قيد الفحص أو لم تبدأ مراجعتها. لا يعني اكتمال الجرد إغلاق الملاحظات الفنية أو حسم كل قيود provenance؛ فما زالت الملاحظات الفنية الـ209 (96 خارج miniaudio.h.orig و113 داخله) مفتوحة ما لم يوثق إصلاحها والتحقق منها، كما يبقى INV-0005 قيداً على إثبات منشأ الثنائيات الجذرية. الوثائق الأخرى محفوظة كمصادر تاريخية وأدلة، وليست مراجع مستقلة للحالة الحالية.
+> **حالة السجل:** هذا الملف هو المرجع الرئيسي الموحد والمعتمد للمشروع، والمصدر الوحيد لحالة الملاحظات والقرارات وخطة العمل. اكتملت المراجعة الساكنة لجميع عناصر الجرد الـ148 من أصل 148 (100%) وفق معيار كل نوع؛ لا توجد عناصر قيد الفحص أو لم تبدأ مراجعتها. لا يعني اكتمال الجرد إغلاق الملاحظات الفنية أو حسم كل قيود provenance؛ فما زالت الملاحظات الفنية الـ212 (96 خارج miniaudio.h.orig و116 داخله) مفتوحة ما لم يوثق إصلاحها والتحقق منها، كما يبقى INV-0005 قيداً على إثبات منشأ الثنائيات الجذرية. الوثائق الأخرى محفوظة كمصادر تاريخية وأدلة، وليست مراجع مستقلة للحالة الحالية.
 
 ## 1. هدف السجل وقاعدة الاكتمال
 
@@ -1359,7 +1359,7 @@
 | `audio_tests.cpp` | `CR-TEST-0001` إلى `CR-TEST-0003` | 3 |
 | `audio_wasapi.cpp` | `CR-WASAPI-0001` إلى `CR-WASAPI-0004` | 4 |
 | `miniaudio.h` | `CR-MINIAUDIO-0001` إلى `CR-MINIAUDIO-0006` | 6 |
-| `miniaudio.h.orig` | `CR-ORIG-0001` إلى `CR-ORIG-0113` (أولي) | 113 |
+| `miniaudio.h.orig` | `CR-ORIG-0001` إلى `CR-ORIG-0116` (أولي) | 116 |
 | `README_AR.md` | `CR-README-0001` إلى `CR-README-0005` | 5 |
 | `REVIEW_REPORT_AR.md` | `CR-REPORT-0001` إلى `CR-REPORT-0005` | 5 |
 | `miniaudio_fader_tests.c` | `CR-FADETEST-0001` إلى `CR-FADETEST-0003` | 3 |
@@ -1419,6 +1419,9 @@
 | CR-ORIG-0111 | `ma_dr_wav_init__internal()` عند 84,100–84,102 | فحص الحد الأدنى لحجم RIFF موجود لكنه فارغ ولا يرفض الملف غير الصالح / منخفضة | في فرع RIFF/RIFX يفحص الكود ما إذا كان `chunkSize < 36`، لكن جسم الشرط فارغ؛ لذلك لا يرفض أي ملف بسبب هذا الشرط، ويواصل قراءة صيغة WAVE والبحث عن chunks رغم أن حجم RIFF المعلن أصغر من الحد الأدنى الذي تتطلبه بنية WAVE المعتادة: 4 bytes لـ `WAVE`، و24 bytes على الأقل لـ `fmt ` (header + 16-byte PCM body)، و8 bytes لـ `data` header. لا يثبت ذلك وحده تجاوز ذاكرة، لكنه يجعل فحص الصلاحية الحالي بلا أثر ويسمح بقبول ملف لا يتسق طول RIFF المعلن فيه مع البنية المطلوبة. | قرر سياسة صريحة للملفات غير القياسية: إما رفض الحجم الأصغر من الحد الأدنى قبل متابعة القراءة، أو إزالة هذا الفحص والتعامل مع الملف وفق سياسة permissive موثقة مع الالتزام بحد RIFF المعلن. اختبر الأحجام 0 و35 و36، وتأكد من عدم قراءة chunks خارج نطاق الحاوية المعلن. | موروث من upstream 0.11.26؛ مفتوحة. |
 | CR-ORIG-0112 | `ma_dr_wav_init__internal()` عند 84,448–84,453؛ تهيئة `fileSize/hasKnownFileSize` عند 84,053–84,061 | فحص حجم metadata chunk يقارن مع طول الملف الكامل بدلاً من المساحة المتبقية عند موضعه / منخفضة | أضاف التعديل المحلي معرفة حجم الملف، لكنه يفحص `header.sizeInBytes > (ma_uint64)fileSize` فقط. عند هذه النقطة يكون `cursor` قد تقدم إلى بداية payload بعد قراءة chunk header؛ لذلك قد يكون chunk أكبر من البايتات المتبقية حتى لو كان أصغر من طول الملف الكلي. مثال: ملف حجمه 1,000 byte وموضع payload عند 950 مع chunk معلن حجمه 100؛ الشرط الحالي يمرر الحجم رغم أن المتبقي 50 فقط. هذا لا يثبت أن كل callback سيقرأ خارج حدود ذاكرته، لكنه يجعل حارس التحقق غير كافٍ ويسمح بمحاولة تحليل/تخطي chunk مبتور أو غير متوافق مع نهاية الملف، مع metadata جزئية أو فشل متأخر. | تحقق أولاً من `cursor <= fileSize`، ثم افحص payload باستخدام طرح آمن: `header.sizeInBytes <= fileSize - cursor`، وأضف شرط padding عند التحقق من نهاية chunk كاملة. لا تستخدم جمعاً قد يفيض. اختبر chunk يبدأ قرب نهاية الملف ويعلن حجماً يتجاوز المتبقي، مع metadata types معروفة وغير معروفة، وتحقق من إرجاع فشل متسق قبل بدء تحليل payload. | إضافة محلية غير كافية في النسخة الحالية؛ ملاحظة محلية وليست عيباً منسوخاً من upstream؛ مفتوحة. |
 | CR-ORIG-0113 | ma_slot_allocator_config.capacity عند 6,741؛ ma_job عند 6,811–6,817؛ إنشاء slot كامل العرض عند 19,389–19,398؛ ma_job_extract_slot() عند 19,471–19,474؛ فحص سعة queue عند 19,619–19,625؛ فهرسة pJobs عند 19,813–19,816 و19,900–19,913 | قبول سعة أكبر من مجال slot ذي 16-bit قد يؤدي إلى alias بين الخانات / منخفضة إلى متوسطة | capacity وma_slot_allocator.capacity من نوع ma_uint32، وma_job_queue_get_heap_layout() لا يرفض إلا السعة صفر. في المقابل، ma_job.breakup.slot من نوع ma_uint16، وma_job_extract_slot() يقتطع أقل 16 bit من token، بينما ma_slot_allocator_alloc() ينشئ token يحمل slotIndex كاملاً في الجزء الأدنى ذي 32 bit. لذلك إذا كانت السعة أكبر من 65,536 ووصل التخصيص إلى slot index 65,536، فإن استخراج الفهرس يعيده إلى 0؛ ثم تكتب ma_job_queue_post() في pJobs[0] بدلاً من pJobs[65536]، كما تصبح إحالات head/tail/free غير متسقة مع allocator. عند capacity=65,536 يصبح أعلى فهرس متاح 65,535؛ وهو قابل للتمثيل بـ ma_uint16 في الطابور الافتراضي المحمي بالقفل، فلا أعدّه خطأً عاماً في هذا الوضع. لكن في MA_USE_EXPERIMENTAL_LOCK_FREE_JOB_QUEUE يمكن أن يُنشر رابط إلى slot 65,535 قبل تحديث tail؛ وقد يرى خيط آخر هذا الرابط في الفترة الانتقالية، ثم يفسره فحص ma_job_extract_slot(next)==0xFFFF على أنه sentinel فارغ لأنه لا يفحص refcount. أما عند capacity>=65,537 فيمكن تخصيص slot index=65,536، وعندها يلتف الفهرس إلى 0 بعد اقتطاعه إلى ma_uint16، وهذا خلل مستقل عن وضع القفل. لا يوجد حد أعلى موثق أو تحقق يمنع هذه السعات. الخطر يتطلب إعداد سعة عالية والوصول إلى تلك الخانات؛ لا يظهر في السعات الافتراضية الصغيرة. | لضمان عقد سعة واحد يعمل في الوضعين، ارفض capacity > 65,535 ما دام مسار lock-free التجريبي يستخدم sentinel 0xFFFF بهذه الطريقة؛ وهذا حد محافظ بوحدة slot واحدة بالنسبة إلى الوضع الافتراضي المحمي بالقفل، حيث يمكن تمثيل الفهرس 65,535 دون الالتباس الانتقالي. البديل هو وضع حد مختلف بحسب نمط queue (حتى 65,536 في الوضع المحمي، وأقل من ذلك في experimental lock-free) مع منع أي capacity أكبر من 65,536، أو توسيع تمثيل slot وجميع عمليات الاستخراج والمقارنة وsentinel إلى عرض موحد دون اقتطاع. أضف اختبارات حدية للسعات 65,535 و65,536 و65,537، واملأ الطابور حتى آخر slot ثم اسحب الوظائف، مع مسار القفل الافتراضي والمسار التجريبي lock-free. | موروث من upstream 0.11.26؛ مفتوحة. |
+| CR-ORIG-0114 | ma_resource_manager_init() عند 72,196–72,210؛ ma_resource_manager_uninit() عند 72,264–72,317؛ حقول config عند 10,934–10,936 | تحرير مؤشر custom backend غير مملوك عندما يكون count صفراً / منخفضة إلى متوسطة | ينسخ init بنية config أولاً من pConfig، فيحتفظ pResourceManager->config.ppCustomDecodingBackendVTables بمؤشر المستدعي. لا يخصص نسخة داخلية إلا إذا كان المؤشر غير NULL والعدد أكبر من صفر. إذا كان المؤشر غير NULL والعدد صفراً، يتجاوز النسخ ويترك المؤشر الخارجي في config. لكن uninit ينفذ ma_free لهذا الحقل دون علم ملكية أو فحص للعدد، فيحرر ذاكرة لم يخصصها Resource Manager؛ إذا كان المؤشر إلى مصفوفة static أو stack أو heap يملكه المستدعي، فقد ينتج invalid free أو double-free أو heap corruption. هذه ليست CR-ORIG-0080: تلك تخص فشل ma_malloc أثناء محاولة نسخ مصفوفة عددها موجب؛ أما هذه فتخص مسار نجاح init مع count=0. | ارفض pointer غير NULL مع count=0، أو صفّر مؤشر config الداخلي عند عدم نسخ المصفوفة، والأفضل إضافة ownership flag صريح لا يحرر إلا النسخة التي أنشأها المدير. اختبر pointer إلى مصفوفة static وstack مع count=0، وتحقق من عدم تمريره إلى allocation callback free. | موروث من upstream 0.11.26؛ مفتوحة. |
+| CR-ORIG-0115 | توثيق ma_job_queue_config.capacity عند 6,938–6,944؛ allocator capacity عند 19,634–19,646 و19,696–19,721؛ استهلاك dummy head عند 19,717–19,722 | السعة الفعلية للـ queue أقل من capacity الموثق بسبب dummy head / منخفضة إلى متوسطة | يذكر عقد ma_job_queue_config وma_job_queue أن capacity هي أقصى عدد من jobs التي يمكن أن يحتويها الطابور. لكن get_heap_layout/init يضبطان ma_slot_allocator.capacity مساوياً تماماً لـ pConfig->capacity، ثم يخصص init خانة عبر ma_slot_allocator_alloc لإنشاء dummy head الدائم. كل job حقيقي يحتاج خانة إضافية من allocator؛ لذلك تصبح السعة الفعلية للوظائف capacity-1. عند capacity=1 ينجح init مع أن queue لا يستطيع قبول أي job مطلقاً، لأن الخانة الوحيدة محجوزة للـ dummy. Resource Manager يسمح بأي قيمة غير صفرية لـ jobQueueCapacity، لذلك يمكن أن يكون الإعداد 1 مقبولاً شكلياً لكنه يعطل جدولة جميع الوظائف. هذه مشكلة سعة مستقلة عن اقتطاع slot ذي 16-bit في CR-ORIG-0113. | اجعل allocator وpJobs يحجزان capacity+1 خانات مع checked arithmetic مع بقاء capacity كعدد الوظائف usable، أو عدّل عقد API صراحةً ليقول إن capacity تشمل dummy وارفض القيمة 1 على الأقل. أضف اختبارات queue capacity=1 و2 وN وتحقق أن العدد الفعلي من jobs المقبولة يساوي العقد المعلن، مع إبقاء خانة dummy خارج ميزانية الوظائف. | موروث من upstream 0.11.26؛ مفتوحة. |
+| CR-ORIG-0116 | ma_job_queue_next() عند 19,924–19,933؛ ma_job_queue_post() عند 19,800–19,840؛ worker loop عند 72,064–72,086؛ Resource Manager uninit عند 72,270–72,284 | فشل إعادة نشر QUIT بعد أن يستهلكه عامل قد يفقد علامة الإنهاء ويعلق العمال الباقين / عالية | عند سحب job من queue، يحرر ma_job_queue_next() خانة الرأس القديمة عند 19,924، ثم إذا كان job من نوع QUIT يستدعي ma_job_queue_post() لإعادة وضعه حتى تراه بقية العمال. لكنه يتجاهل نتيجة إعادة النشر ثم يعيد MA_CANCELLED دائماً، فينهي العامل الحالي. توجد نافذة سباق بين تحرير الخانة وإعادة النشر: ma_job_queue_post() يخصص slot قبل دخوله قفل الطابور، ولذلك يمكن لمنتج متزامن (عامل آخر ينشر page/follow-up job أو يعيد job خارج الترتيب) أن يحصل على الخانة المحررة أولاً. إذا امتلأ allocator بعدها يفشل إعادة نشر QUIT بـ MA_OUT_OF_MEMORY، لكن النتيجة تُهمل والـ marker لم يعد موجوداً. العمال الباقون يواصلون حتى يفرغوا الوظائف ثم يحجبون في semaphore؛ ma_resource_manager_uninit() ينتظرهم بلا مسار إيقاف بديل. هذا مختلف عن CR-ORIG-0082: هناك يفشل إرسال أول QUIT من Resource Manager؛ هنا نجح الإرسال الأول ووصل marker لعامل، لكن يفشل نشره مجدداً لتوزيعه على العمال الباقين. | لا تجعل نشر QUIT المتكرر يعتمد على تخصيص slot عادي قابل للمنافسة. استخدم stop-generation/عدد عمال متبقٍ مع wakeup مضمون، أو احجز marker/slot إيقاف لا يستطيع المنتجون استهلاكه، أو اجعل إعادة النشر معاملة مضمونة قبل تحرير العامل. افحص نتيجة كل محاولة، وأضف اختباراً حتمياً متعدد العمال يجعل منتجاً متزامناً يستهلك الخانة المحررة بين dequeue وre-post ثم يثبت أن جميع العمال يخرجون وأن uninit لا يعلق. | موروث من upstream 0.11.26؛ مفتوحة. |
 
 **التغييرات المحلية التي بدت سليمة في النطاق المفحوص:**
 
@@ -2206,7 +2209,7 @@
 
 ## 39. مراجعة ترابط الملاحظات الـ208 وتوحيد أولويات المعالجة
 
-> **ملاحظة زمنية:** يعكس هذا القسم لقطة المراجعة عند 208 ملاحظات (96 خارج `.orig` و112 داخلها) كما كانت في commit `7842a945`. أضاف التدقيق اللاحق في القسم 40 ملاحظة واحدة إلى `.orig`؛ لذلك أصبحت الأعداد الحالية 209 (96 + 113)، وتُعدّ أرقام الأولويات في القسم 40 هي الأحدث.
+> **ملاحظة زمنية:** يعكس هذا القسم لقطة المراجعة عند 208 ملاحظات (96 خارج `.orig` و112 داخلها) كما كانت في commit `7842a945`. حدّث القسم 40 العدد إلى 209، ثم أضاف القسم 41 ثلاث ملاحظات مستقلة؛ لذلك أصبحت الأعداد الحالية 212 (96 + 116)، وتُعدّ أرقام الأولويات في القسم 41 هي الأحدث.
 
 **الهدف:** تحليل الملاحظات كمنظومة مترابطة، وتحديد جذور الخلل المشتركة والاعتماديات بين المسارات، والفصل بين الملاحظات المتشابهة التي ليست تكراراً. هذا القسم خريطة عمل تمهيدية قبل تصميم الإصلاحات؛ ولا يمثل إصلاحاً للمصدر أو إغلاقاً لأي finding.
 
@@ -2366,3 +2369,140 @@
 - لا توجد تعديلات على miniaudio.h أو .orig أو CMake أو الاختبارات، ولم يُشغّل build أو CTest أو أي executable. نتائج التحقق المنصّي وfault injection واختبارات السعة تبقى مطلوبة في مرحلة الاختبار على Windows والمنصات الأخرى.
 
 **الخلاصة:** حُسمت القراءة الساكنة الأولية لهذه المجموعة مع فصل واضح بين خطأ نوع التخزين المحلي، واختلاف عقد initialValue، وفشل تهيئة queue الموروث، وحد سعة slot المستقل. لا يُعدّ أي من ذلك إصلاحاً منفذاً؛ الخطوة التالية بعد اكتمال مراجعة بقية الملاحظات هي تصميم عقد semaphore/queue موحد ثم تنفيذ الإصلاحات واختبار مسارات الفشل على المنصات المستهدفة.
+
+---
+
+## 41. التدقيق التفصيلي لـ Resource Manager وjob queue (CR-ORIG-0080..0093)
+
+**النطاق:** مراجعة تهيئة Resource Manager وإغلاقه، custom decoding backends، inline notifications، ملكية Data Buffer nodes، Data Buffer cleanup، Data Stream lifecycle، page refill، seek، execution ordering، إعادة إدراج jobs، ثم الهوية بالـ hash. تمت مراجعة المصدر MyProject/miniaudio.h.orig عند Blob SHA 02d2a91841fbc1650f655457420434f6924a4745 ومقارنته بـ upstream mackron/miniaudio 0.11.26 عند commit/blob b8f61372d97c88b54b97227a5d1d60902726b8e4. التحليل ساكن؛ لم يُشغّل build أو CTest أو executable.
+
+### 41.1 نتيجة التحقق من الملاحظات القائمة
+
+| المعرّف | نتيجة إعادة التدقيق | قرار الحالة |
+|---|---|---|
+| CR-ORIG-0080 | فحص مؤشر config القديم بدلاً من المؤشر المحلي الناتج عن ma_malloc ما زال قائماً. عند فشل التخصيص يكون مؤشر config غير NULL إذا قدم العميل مصفوفة، فيتجاوز فرع الخطأ ثم ينسخ إلى المؤشر المحلي NULL. | صحيحة ومفتوحة؛ عيب موروث. |
+| CR-ORIG-0081 | عند فشل إنشاء worker لاحق، ينظف مسار الخطأ mutex والطابور دون إرسال stop أو انتظار العمال الذين نجح إنشاؤهم سابقاً. | صحيحة ومفتوحة؛ خطر worker orphan/use-after-free موروث. |
+| CR-ORIG-0082 | uninit يتجاهل نتيجة إرسال QUIT الأول، ثم ينتظر جميع العمال. امتلاء الطابور قد يمنع إدخال marker ويترك العمال محجوبين. | صحيحة ومفتوحة؛ موروثة. |
+| CR-ORIG-0083 | موارد init التي نجحت قبل أي return لاحق لا تنظف دائماً. أبرزها log الداخلي ومصفوفة custom backends بعد تخصيصها، في مسارات flags/queue/mutex/thread failure. | صحيحة ومفتوحة؛ موروثة. |
+| CR-ORIG-0084 | استدعاءات inline notification init الأربعة عند 72,957 و73,446 و74,209 و74,307 تتجاهل نتيجة التهيئة؛ بينما فحص النتيجة عند 73,632 موجود وصحيح. | صحيحة ومفتوحة؛ موروثة. |
+| CR-ORIG-0085 | عند refCount=0 وnode result=MA_BUSY تزال العقدة من BST ويُحجز execution order قبل post. إذا فشل post تبقى العقدة غير متاحة وخارج الشجرة ولا يتم تحريرها. كما أن data_buffer_uninit_internal يتجاهل نتيجة node_unacquire. | صحيحة ومفتوحة؛ موروثة في مسار الفشل. |
+| CR-ORIG-0086 | فرع Data Buffer uninit غير المكتمل يغير الحالة إلى MA_UNAVAILABLE ويحجز execution order قبل post؛ فشل post لا يسترجع الحالة أو order. | صحيحة ومفتوحة؛ موروثة. |
+| CR-ORIG-0087 | Data Stream uninit يتجاهل نتيجتي notification init وjob post ثم ينتظر event ويرجع MA_SUCCESS. | صحيحة ومفتوحة؛ موروثة. |
+| CR-ORIG-0088 | fill_page يسجل framesRead ويجعل الصفحة valid حتى عند خطأ decoder؛ load stream يفرض MA_SUCCESS بعد fill_pages، وpage job لا يمرر خطأ القراءة. | صحيحة ومفتوحة؛ موروثة. |
+| CR-ORIG-0089 | نتيجتا decoder seek في initial load وseek job لا تُفحصان، وتستمر تعبئة الصفحات مع الحالة المنطقية الجديدة حتى عند فشل seek. | صحيحة ومفتوحة؛ موروثة. |
+| CR-ORIG-0090 | unmap يغير absoluteCursor/page validity/current page ويحجز order قبل post؛ فشل post لا يعيد هذه الحالة. | صحيحة ومفتوحة؛ موروثة. |
+| CR-ORIG-0091 | stream seek يرفع seekCounter ويغير cursor/pages ويحجز order قبل post؛ فشل post يبقي stream في busy state ويترك order gap. | صحيحة ومفتوحة؛ موروثة. |
+| CR-ORIG-0092 | عدة handlers تعيد نشر jobs الخارجة عن execution order؛ إذا فشل re-post يعاد الخطأ إلى job thread لكن worker يهمل نتيجة ma_job_process، فتضيع الوظيفة المحجوز لها order. | صحيحة ومفتوحة؛ موروثة. |
+| CR-ORIG-0093 | العقدة لا تحفظ إلا hashedName32، والـ BST يعامل hash المتطابق كهوية المورد دون مقارنة الاسم الأصلي. | صحيحة ومفتوحة؛ قيد تصميم موروث. |
+
+### 41.2 تهيئة Resource Manager وإغلاقه: 0080..0084
+
+**CR-ORIG-0080 — فحص المؤشر الخطأ بعد تخصيص custom backend array**
+
+المسار عند 72,196–72,210 ينسخ config من pConfig قبل الدخول في شرط custom backend. بعد ذلك يخصص ppCustomDecodingBackendVTables محلياً عند 72,200، لكن شرط الفشل عند 72,201 يفحص pResourceManager->config.ppCustomDecodingBackendVTables، وهو المؤشر الذي بقي من pConfig، وليس المؤشر المحلي. إذا فشل ma_malloc بينما كان مؤشر المستدعي غير NULL، يتجاوز الكود فرع OOM ثم ينفذ MA_COPY_MEMORY إلى المؤشر المحلي NULL. الخطأ في فحص المؤشر نفسه وليس في نوع allocator.
+
+**CR-ORIG-0081 — rollback ناقص عند إنشاء workers بالتتابع**
+
+بعد تهيئة queue وdataBufferBSTLock ينشئ init الخيوط في حلقة. إذا نجح إنشاء الخيط الأول ثم فشل إنشاء الثاني، يستدعي مسار الخطأ ma_mutex_uninit وma_job_queue_uninit ويعيد الخطأ دون إيقاف/انتظار العامل الأول. هذا العامل قد يكون محجوباً داخل ma_job_queue_next أو قد يستمر في الوصول إلى pResourceManager. لأن init لم يرجع نجاحاً، لا يستطيع المستدعي الاعتماد على ma_resource_manager_uninit لتنظيف الحالة الجزئية. هذه المشكلة منفصلة عن فشل إرسال QUIT أثناء الإغلاق في 0082.
+
+**CR-ORIG-0082 — فشل إرسال QUIT الأول**
+
+ma_resource_manager_uninit ينفذ ma_resource_manager_post_job_quit دون فحص النتيجة، ثم ينفذ ma_thread_wait لكل worker. ما دام queue محدود السعة، فإن وجوده ممتلئاً وقت shutdown يجعل post يرجع MA_OUT_OF_MEMORY؛ وبعد أن ينهي العمال jobs المتاحة يعودون إلى انتظار queue، بينما الخيط الذي ينفذ uninit ينتظرهم بلا إيقاظ بديل. لا يمكن اعتبار نجاح join مضموناً لمجرد استدعاء ma_thread_wait.
+
+**CR-ORIG-0083 — cleanup للتهيئة الجزئية**
+
+تُنشأ ma_log الداخلية قبل فحص جميع flags وقبل تهيئة queue/mutex/threads. عودات الخطأ اللاحقة لا تستدعي ma_log_uninit. كذلك، إذا نجح تخصيص custom backend array ثم فشلت ma_mutex_init أو ma_thread_create، فإن مسار rollback ينظف queue/lock بحسب المرحلة لكنه لا يحرر مصفوفة backends ولا log الداخلية. فشل queue init يترك log الداخلية أيضاً. لم أعدّ defaultVFS مورداً heap متسرباً هنا: ma_default_vfs_init عند 63,669–63,686 يملأ callbacks وينسخ allocation callbacks ولا ينشئ heap allocation يحتاج uninit. لذلك يبقى نطاق هذه الملاحظة هو log ومصفوفة backends وما ثبت من موارد التزامن.
+
+**CR-ORIG-0084 — inline notification init**
+
+helper ma_resource_manager_inline_notification_init يعيد نتيجة event init عندما تكون threading مفعلة، لكن callsites عند 72,957 و73,446 و74,209 و74,307 لا تحفظ النتيجة. بعض المسارات تستدعي wait ثم uninit على الحدث، وأخرى تستدعي uninit حتى إذا كان job processing قد فشل. إذا فشل event init فقد يحدث signal/wait/destroy على event لم يكتمل إنشاؤه. المقابل عند 73,632 يفحص النتيجة ويرجع الخطأ، وهو النموذج الصحيح. helper inline_notification_wait نفسه يعيد void ويخفي نتيجة event wait؛ لذلك ينبغي أن تكون نتيجة wait قابلة للتمرير إلى caller بدلاً من افتراض نجاحها.
+
+### 41.3 ملكية العقد وData Buffer: 0085..0086
+
+**CR-ORIG-0085 — إزالة عقدة Busy قبل ضمان جدولة تحريرها**
+
+node_unacquire ينقص refCount تحت BST lock، وإذا أصبح صفراً يزيل العقدة من الشجرة. إذا كانت نتيجتها MA_BUSY، يغيرها إلى MA_UNAVAILABLE ويحجز order ثم ينشر FREE_DATA_BUFFER_NODE. إذا فشل post، لا تعاد العقدة إلى BST ولا تحفظ في pending-free list ولا ينفذ free بديل؛ تصبح العقدة غير قابلة للوصول من delete_all_data_buffer_nodes. ويزيد الأثر أن data_buffer_uninit_internal يتجاهل نتيجة node_unacquire ثم يعيد MA_SUCCESS.
+
+**تصحيح مهم في وضع النسخة المحلية:** وجدت في .orig انتظاراً صريحاً في الفرع الآخر، عندما تكون node result ليست MA_BUSY: ينتظر executionPointer حتى يساوي executionCounter قبل free عند 73,778–73,789. هذا تحسين محلي غير موجود في upstream، ويعالج سباق تحرير العقدة بينما page job سابق ما زال يستخدمها. لا يغلق ذلك الحالة الأساسية في CR-ORIG-0085، لأنها تحدث في فرع MA_BUSY بعد إزالة العقدة وفشل post.
+
+**CR-ORIG-0086 — order gap عند فشل Data Buffer free post**
+
+في المسار غير المكتمل، يضع uninit حالة pDataBuffer في MA_UNAVAILABLE، يحجز execution order عبر data_buffer_next_execution_order، ثم ينشر FREE_DATA_BUFFER. إذا فشل post، يعيد الخطأ لكنه لا يعيد حالة الكائن أو executionCounter. إعادة المحاولة تحصل على order لاحق، فيما executionPointer ينتظر الأمر الأول المفقود؛ لذلك لا يكفي مجرد إعادة استدعاء uninit بعد تفريغ queue. هذه مرحلة مختلفة عن فشل node-level FREE_DATA_BUFFER_NODE في 0085.
+
+### 41.4 Data Stream lifecycle والصفحات والـ seek: 0087..0091
+
+**CR-ORIG-0087 — Data Stream uninit**
+
+عند 74,291–74,319 يضع uninit النتيجة MA_UNAVAILABLE، ويتجاهل خطأ inline notification init، ويحجز order، ويتجاهل خطأ post، ثم ينتظر freeEvent ويرجع MA_SUCCESS. إذا كان worker mode وpost فشل، لا يوجد من سيشير event فيعلق المستدعي. أما في self-managed polling فقد ينهي inline_notification_wait عند عدم وجود jobs ويرجع uninit نجاحاً رغم أن decoder/page buffer ما زالا قائمين. كذلك لا تسترجع الحالة unavailable أو order المحجوز عند فشل post.
+
+**CR-ORIG-0088 — decoder read errors تصبح EOF**
+
+fill_page يخزن نتيجة ma_data_source_read_pcm_frames، لكنه لا يميز إلا MA_AT_END أو قراءة أقل من page size؛ ثم يحدث isDecoderAtEnd وpageFrameCount ويجعل الصفحة valid. في initial load تستدعى fill_pages ثم يضبط load_data_stream result إلى MA_SUCCESS دون فحص النتيجة السابقة. وفي page job تكون fill_page void، فلا توجد وسيلة لتمرير خطأ decoder/VFS إلى job result أو stream result. بالتالي يمكن إخفاء MA_IO_ERROR أو MA_INVALID_FILE باعتبارها نهاية طبيعية للصفحة/الملف.
+
+**CR-ORIG-0089 — seek الداخلي للـ Decoder**
+
+load_data_stream عند 75,638 وseek_data_stream عند 75,764 يستدعيان ma_decoder_seek_to_pcm_frame دون حفظ النتيجة. initial load يستمر بملء الصفحات ثم يفرض النجاح؛ runtime seek يعيد تعبئة الصفحات ويخفض seekCounter حتى لو لم يتحرك decoder. يصبح absoluteCursor ممثلاً للهدف بينما decoder يقرأ من موضعه السابق.
+
+**CR-ORIG-0090 — page rollover غير ذري**
+
+unmap يضيف frameCount إلى absoluteCursor، يحجز execution order، يبطل الصفحة، ويبدل relativeCursor/currentPageIndex قبل post. إذا فشل enqueue تبقى الصفحة invalid والمؤشرات قد انتقلت، ولا توجد job لإعادة تعبئتها ولا rollback للـ order. القراءة نفسها قد تكون نسخت frames إلى output قبل أن يرجع unmap الخطأ.
+
+**CR-ORIG-0091 — فشل جدولة seek**
+
+seek يرفع seekCounter ويحدث absoluteCursor وrelativeCursor/currentPageIndex ويلغي صلاحية الصفحتين وEOF قبل نشر SEEK_DATA_STREAM. إذا فشل post لا يُخفض seekCounter ولا تعاد حالة الصفحتين أو cursor، كما يبقى execution order محجوزاً. map/read يرجعان MA_BUSY باستمرار، ومحاولة seek جديدة تحجز order آخر بعد الفجوة.
+
+### 41.5 إعادة إدراج jobs وهوية الموارد: 0092..0093
+
+**CR-ORIG-0092 — requeue عند الوصول خارج ترتيب التنفيذ**
+
+عدة handlers تقارن job.order مع executionPointer، وإذا لم يتطابقا تعيد نشر job نفسه. يمكن أن يسحب worker ثانٍ وظيفة لاحقة بينما worker أول ما زال يعالج الوظيفة السابقة. إذا فشل re-post بسبب نفاد slots، تعود النتيجة من ma_job_process لكن ma_resource_manager_job_thread لا يفحصها. تبقى الوظيفة ذات order مفقود، وبالتالي لا تتقدم executionPointer للأوامر اللاحقة. هذه ليست ملاحظة عن مجرد وجود عدة workers؛ المشكلة أن requeue نفسها ليست مضمونة وأن failure غير معالج.
+
+**CR-ORIG-0093 — hash هوية المورد**
+
+بنية node تحتفظ hashedName32 فقط، وعمليات BST insert/search تقارن هذا المفتاح. لا تحتفظ node بالاسم الأصلي أو canonical path للتحقق بعد hash match. إذا تصادم مساران مختلفان في hash 32-bit، يعاد استخدام node موجودة ويزداد refCount بدلاً من تحميل المورد الثاني. التوسيع إلى 64-bit يقلل احتمال التصادم لكنه لا يثبت تطابق المورد؛ المطلوب مقارنة الاسم الكامل أو إدارة collision bucket.
+
+### 41.6 نتائج إضافية اكتُشفت أثناء التدقيق
+
+#### CR-ORIG-0114 — تحرير مؤشر custom backend غير مملوك عند count=0
+
+- config يتم نسخه shallow إلى pResourceManager->config في بداية init.
+- النسخ العميق لمصفوفة custom backend يحدث فقط إذا كان pointer غير NULL والعدد أكبر من صفر.
+- إذا كان pointer غير NULL والعدد صفر، لا يخصص Resource Manager نسخة، فيبقى مؤشر المستدعي كما هو داخل pResourceManager->config.
+- uninit ينفذ ma_free لهذا المؤشر دون ownership flag أو اختبار للعدد.
+- لذلك يمكن لمسار init/uninit ناجح مع مصفوفة static أو stack ومقدار count=0 أن يحاول تحرير ذاكرة لم يخصصها Resource Manager. هذه مشكلة ملكية منفصلة عن CR-ORIG-0080 الذي يخص فشل ma_malloc أثناء نسخ مصفوفة بعدد موجب.
+
+**قرار المعالجة:** ارفض تركيبة pointer non-NULL/count=0، أو صفّر مؤشر النسخة الداخلية في هذه الحالة، والأفضل استخدام ownership flag صريح؛ لا يُحرر إلا pointer أنشأه Resource Manager.
+
+#### CR-ORIG-0115 — سعة queue الفعلية أقل من capacity الموثق
+
+- عقد queue يصف capacity بأنه maximum number of jobs.
+- init يعطي slot allocator نفس capacity ثم يخصص slot واحداً دائماً للـ dummy head عند 19,720.
+- كل job حقيقي يحتاج slot من allocator؛ بالتالي المتاح للوظائف هو capacity-1.
+- capacity=1 مقبول لأن التحقق يرفض الصفر فقط، لكن allocator لا يملك أي slot متاح بعد إنشاء dummy head، لذلك لا يمكن قبول أي job. في Resource Manager يمكن أن ينجح init بهذه القيمة رغم أن كل عمليات post ستفشل.
+
+**قرار المعالجة:** إما تخصيص capacity+1 خانات داخلية مع checked arithmetic مع الاحتفاظ بـ capacity كعدد jobs usable، أو توثيق أن capacity تشمل dummy وفرض حد أدنى 2. الاختبارات ينبغي أن تثبت السعة الفعلية عند 1 و2 وN.
+
+#### CR-ORIG-0116 — فشل إعادة نشر QUIT بعد أن يستهلكه worker
+
+ma_job_queue_next يحرر slot الرأس القديم عند dequeue، ثم إذا كان job من نوع QUIT يستدعي ma_job_queue_post لإعادة وضعه حتى تراه بقية العمال. هذه العملية غير ذرية: slot الذي تحرر يمكن أن يستحوذ عليه producer متزامن بين free وإعادة نشر QUIT، لأن ma_job_queue_post يخصص slot قبل دخوله قفل الطابور. إذا حدث ذلك وفشل repost، يتجاهل ma_job_queue_next النتيجة ويعيد MA_CANCELLED، فيخرج العامل الحالي ولا يبقى QUIT marker في queue. بقية العمال قد تكمل الوظائف المتاحة ثم تعود إلى wait إلى الأبد، فيعلق ma_resource_manager_uninit أثناء join.
+
+**التمييز عن CR-ORIG-0082:** 0082 يفشل فيه إرسال QUIT الأول من Resource Manager. أما 0116 فينجح الإرسال الأول ويُستهلك marker، ثم يفشل نشره ثانية لتوزيعه على العمال الباقين.
+
+**قرار المعالجة:** لا تعتمد على re-post للـ quit marker عبر slot عادي متاح للمنتجين. استخدم stop flag/generation مع wakeup مضمون أو عداد عمال متبقٍ أو slot/primitive مخصص للإيقاف؛ وتعامل مع نتيجة كل محاولة. اختبار التحقق يحتاج 2+ workers وproducer ينشر job متابعة بالتزامن مع استهلاك QUIT.
+
+### 41.7 ملاحظات لم تُرفع إلى findings جديدة
+
+- راجعت حساب حجم custom backend array: الضرب بين sizeof(pointer) وcustomDecodingBackendCount غير محمي من overflow على 32-bit. لا أضيف له finding مستقلاً هنا لأن صلاحية pointer/count تعتمد أيضاً على أن يقدم caller مصفوفة حقيقية تحتوي العدد المعلن؛ لكن فحص SIZE_MAX قبل الضرب hardening مفيد خصوصاً للمنصات 32-bit.
+- في node-acquire مع WAIT_INIT، ينفذ المسار ma_job_process inline بينما لا يزال المستدعي داخل BST critical section. هذا يوسع مدة القفل عبر decoder/VFS work، ويمكن أن يسبب reentrancy deadlock إذا أعاد custom VFS/decoder callback الدخول إلى Resource Manager. لم أرفعه كعيب مؤكد لأن عقد إعادة الدخول لهذه callbacks يحتاج تحققاً/قراراً منفصلاً؛ لكنه يستحق تضمينه في تصميم Resource Manager لاحقاً.
+- لم أخلط فشل QUIT الأول 0082 مع فشل إعادة نشر QUIT 0116، ولا دمجت فقدان node-level cleanup في 0085 مع Data Buffer order gap في 0086 أو Stream order gaps في 0090/0091.
+
+### 41.8 المنشأ والتوزيع الحالي
+
+- المعرّفات الفنية الفريدة الآن **212**: 96 خارج miniaudio.h.orig و116 داخلها (CR-ORIG-0001..0116).
+- الأعداد حسب الأولوية المسجلة: عالية 37؛ متوسطة إلى عالية 33؛ متوسطة 68؛ منخفضة إلى متوسطة 22؛ منخفضة 45؛ معلوماتية 3؛ معلوماتية إلى منخفضة 2؛ معلوماتية إلى متوسطة 1؛ غير محددة 1. المجموع 212.
+- تظل CR-ORIG-0080..0093 مفتوحة؛ التدقيق أكدها ولم يغلقها.
+- CR-ORIG-0114 و0115 و0116 ملاحظات موروثة من upstream 0.11.26. تمت مقارنة دوال queue init/next، وResource Manager init/uninit، وData Stream uninit/unmap؛ وكانت bodies المطابقة متطابقة مع upstream. أما node_unacquire في النسخة المحلية فيحتوي انتظار executionPointer/Counter إضافياً في الفرع غير Busy، وهو تحسين محلي لا يلغي مسار الفشل الأساسي في 0085.
+- أرقام 209 في القسم 40 هي لقطة وقت ذلك القسم؛ القسم 41 هو أحدث إحصاء بعد إضافة 3 findings.
+- لم تُعدّل أي ملفات source أو CMake أو tests، ولم يُشغّل build أو CTest أو executable. جميع إصلاحات السجل مقترحات فقط وتحتاج تنفيذ واختبار fault injection متعدد العمال وعلى 32/64-bit لاحقاً.
+
+**الخلاصة:** اكتملت إعادة تدقيق Resource Manager/queue وتأكيد findings 0080..0093. اتضح أن مركز المخاطر هو عدم جعل enqueue/order/state/ownership معاملة ذرية، وأن shutdown يعتمد على marker قابل للفشل في إعادة النشر. أضيفت ثلاث نتائج مستقلة حول ملكية custom backends، وسعة queue الفعلية، ونشر QUIT إلى بقية workers. الخطوة التالية هي تثبيت عقد job queue والإيقاف أولاً، ثم تصميم rollback لكل عمليات Data Buffer/Data Stream قبل تنفيذ أي إصلاح.
