@@ -4100,3 +4100,19 @@ std::atomic<uint64_t> الحالي يكتب من render وقد لا يكون loc
 | `audio_internal.h` | `9e9b9b5fbefeeac2459b9bfce9ced4e6a9501c17` |
 | `audio_engine.cpp` | `c22174611b7d54119adf25266de8019350970a7d` |
 | `audio_tests.cpp` | `fb57538a5f29560908a05a588ac951ea9401aca6` |
+
+
+## 54. RP-01 — توحيد رفض مدخلات Ambient قبل نسخ PCM
+
+**Commit:** `1e02031676488f840ea774ff2dc62c6d68c23885`
+
+- أصبحت `trySetAmbient2D(const SoundBufferView&, float)` ترفض `volume` غير finite قبل استدعاء `resolve()`.
+- أصبحت `trySetAmbient3D(const SoundBufferView&, const Vec3&, float)` تتحقق من PCM والموضع والكسب قبل `resolve()`.
+- يمنع هذا إنشاء نسخة PCM مؤقتة غير لازمة عندما يكون الكسب NaN أو Infinity، ثم رفض الطلب في `Engine::Impl::ambient()`.
+- بقيت واجهات `SoundBufferPtr` محمية أيضاً؛ حيث يرفض `Engine::Impl::ambient()` الكسب غير finite قبل قبول command.
+- توسع `testInvalidAmbientDoesNotClearExistingVoice()` ليغطي NaN وInfinity في كسب view 2D و3D، ويتحقق من بقاء قناتي Ambient النشطتين كما هما بعد رفض الطلبات.
+
+هذا استكمال لـD-07 وعقد الرفض الموحد: invalid input يعني false ولا يعني clear، والـclear يظل عبر واجهات clear الصريحة أو null sentinel الخاص بالـlegacy void overloads.
+
+**الحالة:** التعديل والاختبارات المصدرية مطبقة؛ لم تُشغّل.
+
