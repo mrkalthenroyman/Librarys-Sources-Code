@@ -3090,3 +3090,331 @@ ma_job_queue_next يحرر slot الرأس القديم عند dequeue، ثم إ
 
 **الحالة عند نهاية جلسة التصميم:** RP-01 لديه تصميم مستهدف موثق وتغطية كاملة للمعرفات الثلاثين. لم يُعدّل أي source/header/CMake/test file، ولم يُشغّل CMake configure أو build أو CTest أو أي executable. بقيت تفاصيل memory ordering، layout assertions، owner-pool integration، ومراجعة جميع call sites لتُتحقق أثناء التنفيذ الساكن وقبل الإغلاق.
 
+
+
+---
+
+## 44. الحسم التنفيذي النهائي لعقود RP-01 — Owner Pool وHandle Generation وMemory Ordering
+
+**الحالة:** حُسم التصميم النظري المستهدف لهذه العقود. لم يبدأ تنفيذ المصدر.  
+**تاريخ الحسم:** 2027-01-02.  
+**المرجع الأعلى:** هذا القسم يحسم التفاصيل التي تركها القسم 43 مفتوحة، ويعلو على أي وصف أولي مختلف فيه ضمن D-02 وD-03 وD-04 وD-10.  
+**خط الأساس:** commit 03907b0a976c1299db41cf07bf035d19c3ff9b16.  
+**نطاق القرار:** CR-AUDIOH-0001/0002/0005/0007/0008/0017، CR-INTERNAL-0001..0006/0008، CR-ORIG-0001/0002.  
+**قاعدة عامة:** كل ما يلي تصميم ملزم للتنفيذ والمراجعة الساكنة، وليس ادعاءً بأن الكود الحالي يطبقه.
+
+### 44.1 القرار النهائي المختصر
+
+1. **Owner lifetime:** مخزن ثابت OwnerPool سعته kOwners=4096. يحتفظ هذا المخزن وحده بـ shared_ptr<const SoundBuffer> لكل owner token. لا تحتوي Command أو Voice أي shared_ptr.
+2. **Reclamation:** يبقى طابور SPSC للاسترداد، لكنه ينقل OwnerToken فقط، وليس shared_ptr. سعة الحلقة kOwners+1، أي kOwners إدخالات فعلية كحد أقصى. توجد حالة استرداد احتياطية RetiredScan إذا تعذر إدخال token في الحلقة بسبب قراءة مؤشر قديمة أو امتلاء غير متوقع.
+3. **Handle identity:** كل VoiceHandle يحمل EngineCookie فريداً ضمن العملية، ورقم slot، وgeneration لذلك slot. لا يحمل ID متزايداً عاماً يعاد استخدامه عند الالتفاف.
+4. **Generation:** لا يلتف ولا يعاد إلى الصفر. إذا استنفد slot عداده، يصبح Exhausted ولا يعود إلى قائمة الخانات المتاحة.
+5. **Render atomics:** كل حالة ذرية يتعامل معها render تكون std::atomic<uint32_t> فقط، بعد إثبات is_always_lock_free في كل ABI مستهدف. لا تستخدم atomic 64-bit أو atomic size_t أو atomic float أو shared_ptr operations أو mutex في مسار المزج.
+6. **Counters:** يعاد تصميم عداد frames ذي 64-bit المعروض للمستخدم على هيئة snapshot من ثلاثة atomic 32-bit مع version protocol وعمليات seq_cst. أما BackendError فيحمى بقفل atomic_flag صغير خارج مسار المزج؛ وتظل بقية حقول EngineStats قياسات تقريبية غير متزامنة ذرياً.
+7. **Semaphore:** يحتفظ Linux بمسار sem_t الأصلي، ولكن عبر عضو union معلن فعلياً من النوع sem_t، لا عن طريق cast لمساحة ma_pthread_mutex_t. يتحقق initialValue قبل اختيار backend. تظل معالجة فشل init داخل Job Queue مسؤولية RP-02 عبر CR-ORIG-0003.
+
+### 44.2 OwnerPool — البنية والملكية
+
+#### 44.2.1 البيانات المسموح بها
+
+التصميم البنيوي الملزم:
+
+- OwnerToken: فهرس slot من نوع uint16_t وgeneration من نوع uint32_t. لا يتضمن مؤشراً ولا ملكية.
+- OwnerSlot: يحتوي shared_ptr<const SoundBuffer> owner وconst SoundBuffer* data وatomic<uint32_t> state.
+- OwnerPool: يحتوي مصفوفة ثابتة من kOwners سجلاً، وقائمة slots الحرة، وطابور tokens للاسترداد، ومؤشرات الطابور، وعدّاد pending reclaims.
+- Command وVoice: يحتفظ كل منهما بـ OwnerToken فقط. نقل الملكية من command إلى voice هو نقل token بسيط لا ينفذ refcount operation.
+- SoundBuffer يجب أن يكون immutable فعلياً وفق D-01؛ لأن raw pointer الذي يقرأه render لا يكون آمناً إذا كان PCM قابلاً للتعديل بالتوازي.
+
+لا يسمح لمسار render بقراءة OwnerSlot::owner أو نسخها أو نقلها أو إتلافها. المسموح له هو التحقق من state ثم قراءة OwnerSlot::data الخام فقط، بينما يظل slot في حالة Live.
+
+#### 44.2.2 حالات OwnerSlot
+
+تحجز أقل 3 bits من كلمة state للحالة، وتستخدم البتات العليا للـ generation:
+
+stateWord = (generation << 3) | state
+
+| الحالة | القيمة | المعنى |
+|---|---:|---|
+| Free | 0 | لا يوجد owner؛ slot موجود في قائمة الخانات الحرة. |
+| Live | 1 | owner وdata منشوران، وهناك command أو voice يملك token. |
+| RetiredQueued | 2 | انتهى الاستخدام في render، وتم/سيتم إدخال token إلى retire queue. |
+| RetiredScan | 3 | انتهى الاستخدام، لكن لم يوضع token في الحلقة؛ يسترد بالفحص على control thread. |
+| Exhausted | 4 | استُنفد generation؛ لا يعاد استخدام slot. |
+
+الحد الأعلى للـ generation هو (UINT32_MAX >> 3)، أي 29 bit. يبدأ slot بـ generation صفر وFree. عند التخصيص يزيد generation مرة واحدة قبل نشر Live. إذا انتهى آخر owner عند generation الأقصى، يحوله collector إلى Exhausted بدلاً من Free.
+
+#### 44.2.3 تخصيص owner
+
+يحدث التخصيص على control thread فقط وتحت commandMutex:
+
+1. افحص قبول command capacity أولاً حتى لا تخصص owner لعملية سترفض بسبب امتلاء command bank.
+2. احجز slot من free-slot stack.
+3. تأكد أن state يطابق Free وأن owner فارغ.
+4. انقل shared_ptr إلى OwnerSlot::owner، وضع OwnerSlot::data = owner.get().
+5. انشر Live(generation) بعملية store ذات memory_order_release.
+6. ضع OwnerToken في command bank تحت القفل نفسه.
+7. بعد قبول command لا تبقَ نسخة shared_ptr داخل Command.
+
+إذا فشل تخصيص owner، يعاد command failure إلى المستدعي على control thread، وتُسترجع أي handle حُجزت ولم تُنشر. إذا كان سبب الفشل أن slots الحرة نفدت بينما pendingReclaims أكبر من صفر، يسمح بمحاولة جمع واحدة خارج commandMutex ثم إعادة المحاولة؛ لا يستدعي submit collector وهو ممسك بالقفل.
+
+free-slot stack ومحتوى shared_ptr في OwnerSlot محصوران في control/collector ومحميان بـ commandMutex. لا يعد OwnerPool lock-free ككل؛ المطلوب أن يكون تفاعل render معه lock-free ولا ينتظر قفلاً.
+
+#### 44.2.4 قراءة owner في render
+
+- يحمل كل command/voice token لا مؤشر shared_ptr.
+- قبل استخدام PCM، يتحقق render من OwnerSlot::state باستخدام memory_order_acquire، ويتأكد من تطابق generation وأن الحالة Live.
+- بعد نجاح التحقق يقرأ data ويستخدم SoundBuffer طوال مقطع المزج الحالي.
+- لا يجوز للcollector تغيير data أو owner في حالة Live.
+- إذا لم يطابق token state/generation، فلا يُفك المرجع ولا يُستعمل pointer؛ يسجل invariant failure ويعالج voice كحالة غير صالحة دون تحرير owner slot الخاص بجيل آخر.
+
+#### 44.2.5 Retire queue واسترداد الذاكرة
+
+يبقى طابور حلقي SPSC، لكن محتواه OwnerToken لا shared_ptr:
+
+- المصفوفة حجمها kOwners+1، ومؤشرا القراءة/الكتابة atomic<uint32_t>.
+- السعة الفعلية للحلقة kOwners بسبب خانة التمييز بين full/empty.
+- المنتج الاعتيادي الوحيد هو render thread؛ المستهلك الوحيد collector المحمي بـ collectMutex.
+- أثناء shutdown، وبعد إيقاف backend وjoin، يمكن لخيط shutdown أن يصبح المنتج الوحيد بالتتابع؛ لا يسمح بتزامن المنتجين.
+- عند انتهاء آخر استخدام للمالك، يزيل render token من Voice/Command محلياً ثم ينقل slot من Live إلى RetiredQueued أو RetiredScan. بعد نشر retire لا يقرأ PCM ولا raw pointer لذلك token مرة أخرى.
+- بعد كتابة token في الحلقة، ينشر writeIndex باستخدام release. يقرأ collector writeIndex باستخدام acquire قبل قراءة queue entries.
+- إذا ظهر الطابور ممتلئاً، أو كانت قيمة read index التي رآها المنتج قديمة، ينقل slot إلى RetiredScan ويضع scanPending. لا يستدعي reset أو destructor للـ shared_ptr في render. يفحص collector هذه الحالات على control thread.
+- بموجب invariant أن لكل slot token واحداً ولا يعاد استخدام slot قبل reclamation، لا يمكن أن يوجد أكثر من kOwners retirement tokens غير مستردة. لذلك RetiredScan مسار أمان احتياطي لا مسار تشغيل اعتيادي.
+
+#### 44.2.6 collector وإرجاع slot
+
+collectGarbage():
+
+1. يأخذ collectMutex لضمان وجود collector واحد.
+2. يقرأ retire queue ويجمع tokens على دفعات محدودة.
+3. يأخذ commandMutex لمعالجة سجلات OwnerSlot وقائمة free slots؛ ترتيب الأقفال ثابت: collectMutex ثم commandMutex.
+4. يتحقق من تطابق generation والحالة RetiredQueued/RetiredScan.
+5. ينقل shared_ptr من السجل إلى batch محلي، ويمسح raw pointer.
+6. يحول slot إلى Free ويعيده إلى free-slot stack، أو إلى Exhausted إذا انتهى generation.
+7. يحدث readIndex بعد امتلاك collector للـ references وعدم بقاء أي قارئ render للـ owner.
+8. يحرر commandMutex ثم يدمر batch على collector/control thread، وليس داخل render.
+9. ينقص pending reclaim count لكل token تمت معالجته.
+
+لا يأخذ render collectMutex. ودالة drain() تبقي commandMutex من نوع try-lock؛ إذا كان collector يمسكه لا ينتظر render، بل يؤجل drain إلى block لاحق.
+
+#### 44.2.7 shutdown وinvariants
+
+بعد إيقاف backend وانتظار الخيط:
+
+- تصبح عملية shutdown هي المسؤولة عن retire لجميع owner tokens الموجودة في command banks والأصوات والـ ambient slots.
+- لا يبقى أي render reader للـ data الخام.
+- يجمع shutdown كل RetiredQueued وRetiredScan حتى يصبح pending count صفراً.
+- يجب أن تكون جميع slots Free أو Exhausted، ولا يجوز أن تبقى Live.
+- يمسح legacy asset cache وفق lifecycle الخاص به، لكنه لا يخلط مراجع assets map مع owner tokens؛ كل منهما ملكية مستقلة.
+- لا يتم إنقاص أي owner counter لمجرد إسقاط command؛ كل token ينتقل مرة واحدة فقط إلى reclamation.
+
+#### 44.2.8 قرار هوية ambient وPCM source
+
+OwnerPool يحل lifetime للـ SoundBuffer المملوك؛ لكنه لا يجعل عنوان SoundBufferView::samples هوية asset سليمة تلقائياً.
+
+- SoundBufferPtr يستخدم هوية كائن SoundBuffer المملوك؛ استبدال المحتوى ينشئ SoundBuffer جديداً وبالتالي هوية جديدة.
+- SoundBufferView يبقى borrowed input ينسخ PCM عند API boundary. لأغراض compatibility، مطابقة ambient عبر source pointer/metadata لا تصح إلا إذا ضمن المستدعي ثبات بيانات المصدر طوال مدة استخدام الهوية. عند تغيير المحتوى في العنوان نفسه يجب clear/invalidate أو استخدام SoundBufferPtr جديد.
+- registerLegacySound cache يتطلب unregister قبل إعادة استخدام عنوان المصدر؛ وLegacy AmbientCache يحتاج invalidation صريحاً عند إعادة التهيئة وتغيير المصدر. إصلاح دورة حياة cache القديمة يظل ضمن RP-06، ولا يدعي OwnerPool أنه حل وحده CR-AUDIOH-0017.
+
+### 44.3 Handle Generation وEngine identity
+
+#### 44.3.1 HandleToken الداخلي
+
+يحتوي كل صوت على HandleToken { slot, generation }. لا يخزن render ID متزايداً 32-bit ثم يحسب slot باستخدام modulo؛ بل يستخدم slot مباشرةً مع generation.
+
+HandleSlot::state هو atomic<uint32_t> بنفس نمط 3 state bits و29 generation bits:
+
+| الحالة | القيمة | السلوك |
+|---|---:|---|
+| Free | 0 | slot صالح للتخصيص إن لم يستنفد generation. |
+| Live | 1 | الصوت قابل للتحديث والإيقاف. |
+| StopRequested | 2 | يطلب render fade/stop طبيعي. |
+| ImmediateStop | 3 | يطلب render reset فوري. |
+| Exhausted | 4 | لا يعاد استخدام slot. |
+
+- تخصيص slot يحدث تحت commandMutex على control thread. يفحص المخصص حتى kOwners slots، وهو حد ثابت صغير ويشبه مسح المعرفات في التنفيذ الحالي.
+- عند التخصيص يرفع generation ثم ينشر Live.
+- requestStop ينتقل بـ CAS من Live إلى StopRequested أو ImmediateStop، ويمكن ترقية StopRequested إلى ImmediateStop. إذا انتهى الصوت أولاً وأصبح Free، يرجع الطلب false.
+- render يقرأ state بـ acquire. StopRequested يضع target=0، وImmediateStop يؤدي إلى reset.
+- releaseHandle ينقل generation الحالي إلى Free بعد توقف استخدامه، أو إلى Exhausted في generation الأقصى. يستخدم CAS واحداً/إعادة محاولة محدودة لأن تغيرات الحالة الممكنة محصورة في Live→Stop→Immediate→Free.
+- لا يعاد ضبط generation خلال shutdown/initialize. إعادة تهيئة Engine لا تجعل stale handle صالحاً مرة ثانية.
+
+#### 44.3.2 EngineCookie العام
+
+VoiceHandle العام يصبح opaque ويحتوي:
+
+- EngineCookie 64-bit.
+- slot index.
+- generation.
+
+يوضع cookie في Engine::Impl عند الإنشاء، باستخدام عداد monotonic عالمي من نوع uint64 على مسار إنشاء Engine فقط. يتوقف تخصيص cookies عند exhaustion ولا يلتف إلى قيمة سبق استخدامها. لا يقرأ render cookie ولا ينفذ atomic64 بسببه.
+
+Engine::stopVoice وtryStopVoice وupdateVoice تتحقق من cookie أولاً، ثم slot/generation/status. مقبض صادر من Engine مختلف لا يمكن أن يتحكم بصوت آخر حتى لو تطابق slot وgeneration. Engine يظل غير قابل للنسخ أو النقل؛ cookie ثابت خلال حياته.
+
+Voice وCommand لا يحملان cookie؛ يخزنان HandleToken الداخلي فقط. بذلك تبقى المقارنة العامة خارج render، وحالة الصوت في render 32-bit.
+
+### 44.4 Memory ordering — قواعد ملزمة
+
+#### 44.4.1 قائمة الذرات داخل/قرب مسار المزج
+
+يجب إزالة أو استبدال الآتي من التنفيذ الحالي:
+
+| الحقل/النوع الحالي | القرار |
+|---|---|
+| handles: atomic<uint64_t> | استبدالها بحالات HandleSlot من atomic<uint32_t>. |
+| readIndex/writeIndex: atomic<size_t> | تحويلهما إلى atomic<uint32_t>. |
+| outstanding: atomic<size_t> | إزالته؛ يحل محله free-owner stack تحت commandMutex وpending reclaim counter من 32-bit. |
+| initialized/running/flushOneShotsPending: atomic<bool> | تخزين حالات 0/1 داخل atomic<uint32_t>. |
+| master/envCutoffHz: atomic<float> | تخزين bit representation داخل atomic<uint32_t>، مع memcpy عند الحدود وstatic_assert لحجم float. |
+| active/stolen: atomic<size_t> | تحويلهما إلى atomic<uint32_t>؛ القيم الداخلية محدودة أو saturating. |
+| frames: atomic<uint64_t> | استبداله بـ writer-local uint64 وFrameCounter snapshot من 3 حقول atomic32. |
+| dropped: atomic<uint64_t> | عداد 32-bit saturating؛ بعد OwnerPool لا يوجد fallback عادي يرفع dropped من render. |
+| recoveries/rate | تبقيان 32-bit، مع التحقق من lock-free المطلوب. |
+| errorInfo/errorCount: atomic<uint64_t> | استبدالهما ببنية BackendError محمية بـ atomic_flag lock خارج مسار المزج. |
+| nextId: atomic<uint32_t> | إزالته لصالح slot/generation. |
+| EngineCookie generator | يجوز أن يبقى 64-bit لأنه يستخدم عند إنشاء Engine فقط وليس في render. |
+
+كل نوع atomic آخر يظهر في مسار المزج يجب أن يضاف إلى هذه القائمة قبل اعتماده؛ لا تعتبر القائمة إذناً بإدخال atomic جديد غير مدروس.
+
+#### 44.4.2 شرط lock-free للـ primitive الذري
+
+- يضاف static_assert(std::atomic<std::uint32_t>::is_always_lock_free) في المسار C++17 الذي يستخدمه Audio Engine.
+- إذا فشل الشرط على ABI مستهدف، لا يُسمح بتعطيل static_assert أو إخفاء المشكلة؛ إما يعاد تصميم primitive على ذلك ABI، أو يستبعد backend real-time من هذا الهدف ويعلن القيد صراحة.
+- std::atomic_flag مضمون lock-free وفق معيار C++، لكنه يستخدم فقط لقفل BackendError غير المستخدم في المزج. كونه lock-free لا يجعله wait-free؛ لذلك لا يدخل في audio callback.
+- لا يستخدم std::atomic<float> أو std::atomic<size_t> في render دون إثبات خاص بهما؛ قرارنا الحالي يحول الحاجة إلى 32-bit atomics موحدة.
+
+#### 44.4.3 OwnerSlot publication/reclamation
+
+| العملية | Memory order | السبب |
+|---|---|---|
+| كتابة owner وdata قبل Live | كتابة عادية على control تحت commandMutex | لم يتم نشر slot بعد. |
+| نشر Live | release store | ينشر pointer والملكية قبل أن يقرأهما render. |
+| فحص Live/generation في render | acquire load | يكتسب writes التي سبقت نشر Live. |
+| Live→RetiredQueued/RetiredScan | release أو acq_rel CAS | يمنع collector من الاسترداد قبل انتهاء استخدام render للـ pointer. |
+| نشر queue write index | release store | ينشر token المكتوب في الحلقة. |
+| قراءة queue write index | acquire load | يضمن رؤية token قبل قراءته. |
+| نشر read index بعد reclamation | release store | يخبر المنتج أن مواقع الحلقة أصبحت متاحة. |
+| قراءة read index في المنتج | acquire load | يمنع إعادة استخدام خانة قبل إعلان collector تحريرها. |
+| Retired→Free/Exhausted | release store | ينشر إتمام نقل owner وإزالة raw pointer. |
+| telemetry counters | relaxed حيث لا تستخدم للحماية | الحالة/queue هي مصدر صحة lifetime وليست العدادات. |
+
+تظل تعديلات shared_ptr وfree-slot stack محمية بـ commandMutex؛ لا تحاول atomic memory order وحدها جعل shared_ptr object قابلاً للقراءة/الكتابة المتزامنة.
+
+#### 44.4.4 HandleSlot publication/state
+
+- تخصيص Live: release store بعد تثبيت generation.
+- قراءة handle state في render أو control: acquire.
+- requestStop: CAS بنجاح acq_rel وفشل acquire؛ لأن العملية تقرأ الحالة السابقة وتبدل status.
+- releaseHandle: CAS بنجاح release أو acq_rel مع إعادة فحص generation/status عند الفشل.
+- تخصيص slot يقرأ Free بـ acquire قبل نشر generation الجديدة.
+- generation والحالة في word ذري واحد؛ لا توجد نافذة يمكن أن يقرأ فيها مستهلك generation جديداً وحالة قديمة من كائنين منفصلين.
+
+#### 44.4.5 Command banks وlifecycle flags
+
+- يبقى commandMutex هو وسيلة نشر command payloads وبنكي updates. يحرر producer القفل بعد الكتابة؛ drain() يستخدم try-lock ولا ينتظر.
+- initialized ينشر بعد اكتمال إعداد config/voices بـ release، ويقرأه render بـ acquire.
+- shutdown ينشر false بـ release، ثم يوقف backend وينتظر worker join قبل تنظيف أي state. يبقى شرط serialize الخارجي لدورة حياة Engine سارياً.
+- لا ينفذ render allocation أو blocking lock أو shared_ptr refcount/destructor؛ إذا لم يستطع أخذ commandMutex يتأخر drain إلى block آخر.
+- running وعدادات الحالة التي تستخدم للعرض فقط يمكن أن تكون relaxed، ما لم تستخدم في قرار lifetime؛ أي استخدام أمني/عمراني لها يستلزم إعادة تقييم ordering.
+
+### 44.5 عداد renderedFrames — Snapshot آمن من 32-bit atomics
+
+std::atomic<uint64_t> الحالي يكتب من render وقد لا يكون lock-free على كل ABI. يستبدل بالآتي:
+
+- renderedFramesWriter قيمة uint64 عادية لا يكتبها إلا render thread، وتُصفّر فقط بعد توقف backend وتحت lifecycle serialization.
+- snapshot يتكون من atomic<uint32_t> version وlow وhigh.
+- عند نشر قيمة جديدة: ينشر الكاتب version فردياً، ثم low/high، ثم version زوجياً. جميع العمليات على هذه الحقول تستخدم memory_order_seq_cst.
+- القارئ يقرأ version1؛ إذا كانت فردية يعيد المحاولة؛ ثم يقرأ low/high؛ ثم يقرأ version2. يقبل القيمة فقط إذا تطابق الإصداران وكانا زوجيين؛ وإلا يعيد المحاولة.
+- جميع حقول payload ذرية 32-bit؛ لا توجد قراءة/كتابة متزامنة لحقول عادية، وبالتالي لا توجد data race مخفية خلف sequence counter.
+- version لا يسمح بأن يحدث أكثر من 2^31 تحديثاً كاملاً بين قراءتي version داخل محاولة واحدة؛ إذا أصبح هذا الحد واقعياً بسبب تغيير دورية render أو تصميم snapshot، يجب زيادة/إعادة تصميم البروتوكول قبل اعتماد التغيير.
+- بقية EngineStats، مثل active/stolen/recoveries/dropped، تظل best-effort fields مقروءة كل على حدة، ولا يدعي API أنها لقطة ذرية موحدة.
+
+استخدام seq_cst هنا مقصود لتسهيل إثبات snapshot المتماسك من خلال الترتيب الكلي لعمليات seq_cst. لا يستبدل بخلط relaxed/acquire/release قبل تقديم برهان مكافئ ومراجعة memory-model مستقلة.
+
+### 44.6 BackendError — خارج render path
+
+يستبدل التخزين المعبأ في atomic64 ببنية BackendError عادية محمية بـ std::atomic_flag:
+
+- recordError() يأخذ test_and_set(acquire)، يحدّث stage/nativeCode/occurrences، ثم clear(release).
+- getBackendError() يأخذ القفل نفسه، ينسخ الحقول الثلاثة، ثم يحرره.
+- occurrences يتشبع عند UINT64_MAX.
+- لا تستعمل هذه الحماية في mix() أو mixVoice() أو أي callback صوتي. كل callsites الحالية في init/backend error handling/diagnostics يجب إعادة تدقيقها أثناء التنفيذ للتأكد من هذا الشرط.
+- القفل قصير ولا ينفذ allocation أو IO. spin-wait مقبول هنا فقط لأن المسار ليس real-time audio path؛ إذا ظهر callsite من callback، يجب نقله إلى مسار مؤجل بدلاً من استخدام القفل.
+
+بهذا تصبح CR-INTERNAL-0006 لقطة BackendError متماسكة، دون الحاجة إلى atomic64 في render.
+
+### 44.7 POSIX semaphore — typed union وعقد القيمة
+
+#### 44.7.1 التخزين
+
+- يحتفظ Linux بالـ native sem_t كي يبقى sem_post() متاحاً في المسارات التي قد تنشر job من خيط الصوت.
+- لا يستخدم sem_t* cast إلى عنوان ma_pthread_mutex_t.
+- ينقل اكتشاف/تضمين semaphore.h وتعريف MA_USE_NATIVE_SEMAPHORE إلى موضع يسبق تعريف ma_semaphore حتى يتاح النوع عند بناء storage.
+- يعرف storage كـ union typed يحتوي ma_pthread_mutex_t mutex وsem_t native عند تفعيل native path. يستخدم كل implementation العضو الموافق لنوعه فقط: .native في native، و.mutex في fallback.
+- تبقى condition variable في البنية فقط إذا كان مطلوباً الحفاظ على layout المشترك للـ fallback. لا يتعامل native path معها.
+- تضاف compile-time size/alignment/layout assertions. إذا لم يتحقق layout المطلوب على ABI، لا يتجاوز الفشل عبر cast؛ يستخدم MA_NO_NATIVE_SEMAPHORE fallback أو يسجل ABI layout change صراحة بعد قرار مستقل.
+- يجب التعامل مع active union member وعمر sem_t بصورة صحيحة في C وC++17، بما في ذلك بدء lifetime للعضو native عند الحاجة قبل sem_init().
+
+#### 44.7.2 قيمة البداية والنتيجة
+
+- initialValue < 0 يرفض كـ MA_INVALID_ARGS قبل أي تحويل إلى unsigned أو استدعاء OS.
+- يرفض backend القيمة التي تتجاوز الحد المدعوم لديه؛ لا يعلن success إذا فشل sem_init أو CreateSemaphore.
+- لا يسمح بـ wait/release/uninit على semaphore لم ينجح init له.
+- CR-ORIG-0003 يظل في RP-02: يجب أن يفحص Job Queue نتيجة ma_semaphore_init، وينظف موارد queue الجزئية، ويحتفظ بحالة تهيئة تميز semaphore الذي يجوز uninit له. كما يجب أن يقرر queue ماذا يفعل إذا فشل wait/release بعد التهيئة.
+- CR-ORIG-0001/0002 ضمن RP-01؛ CR-ORIG-0003 ليس مكرراً لهما لأن موضع الفشل هو caller lifecycle في Job Queue.
+
+### 44.8 تغطية الاختبارات المطلوبة عند بوابة التنفيذ النهائية
+
+لا تُشغّل الاختبارات الآن؛ تسجل هذه الحالات ضمن مصادر الاختبار استعداداً للمرحلة التنفيذية المتكاملة:
+
+**OwnerPool**
+- جميع حالات Free→Live→RetiredQueued→Free.
+- Live→RetiredScan→Free عند محاكاة queue full/stale read index.
+- رفض owner allocation عند امتلاء الـ pool، وإعادة المحاولة بعد collect.
+- إثبات أن command/voice لا يحتويان shared_ptr وأن destructor/reclaim يحدث على collector thread لا render.
+- shutdown مع commands pending وvoices وambient slots.
+- عدم تحرير owner عند token generation mismatch، مع تسجيل invariant failure.
+- ضغط producer/render/collector مع التحقق من أن كل token يحرر مرة واحدة ولا يعلق slot.
+
+**Handle generation**
+- محركان مع تبادل handles.
+- stale handle بعد انتهاء الصوت وإعادة استخدام slot.
+- stale handle عبر shutdown/initialize على نفس Engine.
+- generation قريب من maximum وتحويل slot إلى Exhausted دون wrap.
+- StopRequested ثم ImmediateStop، والتنافس مع انتهاء الصوت.
+- رفض أي update/stop بcookie غير مطابق.
+
+**Atomics**
+- static_assert للـ atomic32 lock-free لكل compiler/ABI مستهدف.
+- اختبار FrameCounter عبر عبور low32 boundary مع قارئ متزامن.
+- تحقق من عدم وجود atomic64/atomic size_t/atomic float في render call graph.
+- concurrency stress وThreadSanitizer حيث تتوفر البيئة، مع بقاء عدم استبدال fault-injection باختبارات ضغط عشوائية.
+- BackendError multi-writer snapshot واختبار occurrences saturation، خارج render path.
+
+**Semaphore**
+- Linux native وLinux fallback وPOSIX fallback، وWindows CreateSemaphore.
+- initialValue سالب وصفر وموجب والحد الأعلى وفشل init injection.
+- إثبات عدم تنفيذ uninit بعد فشل init.
+- layout checks على كل ABI/تعريفات MA_NO_PTHREAD_IN_HEADER ذات الصلة.
+
+### 44.9 ترتيب التنفيذ بعد الحسم
+
+1. تثبيت token/state definitions والثوابت وstatic assertions في audio_internal.h.
+2. نقل ملكية Command/Voice من shared_ptr إلى OwnerToken، ثم OwnerPool والـ retire index queue والـ collector.
+3. تحويل handles إلى slots/generation وإضافة EngineCookie والتحقق في public API.
+4. تحديث mixVoice/reset/beginVoice/apply/drain/shutdown ومراجعة كل مسارات نقل/تقاعد owner token.
+5. تحويل atomics في render وتطبيق FrameCounter snapshot وBackendError guard.
+6. إكمال SoundBuffer immutable accessors وListenerState single-source، ثم تعديل جميع callers في dsp/legacy/WASAPI/tests.
+7. تنفيذ typed POSIX semaphore storage وinitialValue validation، ثم تسليم CR-ORIG-0003 إلى RP-02.
+8. مراجعة ساكنة شاملة لجميع callsites وmemory orders وownership transitions.
+9. لا يبدأ build/CTest/executable حتى إغلاق RP-01..RP-08 وبوابة Static Integration Gate في القسم 42.
+
+### 44.10 مراجع نموذج الذاكرة
+
+- C++17 draft N4640: std::atomic<T>::is_always_lock_free خاصية implementation-defined؛ لذلك يستخدم static_assert على atomic32 بدلاً من افتراض lock-free لكل ABI: https://dci.dci-gitlab.cines.fr/webextranet/_downloads/ff370440f111a21d6c1e44de2fdcfff4/CPP_2017_n4640.pdf
+- C++17 draft N4640: عمليات atomic_flag يجب أن تكون lock-free.
+- cppreference — std::atomic: https://en.cppreference.com/w/cpp/atomic/atomic
+- cppreference — std::atomic_flag: https://en.cppreference.com/w/cpp/atomic/atomic_flag
+- cppreference — std::memory_order وseq_cst total order: https://en.cppreference.com/w/cpp/atomic/memory_order
+
+**الحالة النهائية لهذا الحسم:** OwnerPool + token-only retire queue + RetiredScan fallback محدد؛ HandleToken/EngineCookie/generation exhaustion محددة؛ atomic32 lock-free gate وmemory-order transitions محددة؛ FrameCounter snapshot محدد؛ BackendError lock خارج render محدد؛ semaphore typed union محدد؛ ولم يتم تعديل أي source/header/CMake/test file أو تشغيل أي build/CTest/executable. التنفيذ الفعلي يبدأ بعد اعتماد هذه التفاصيل في جولة RP-01 التنفيذية، مع جلب Blob SHAs جديدة قبل التعديل.
+
