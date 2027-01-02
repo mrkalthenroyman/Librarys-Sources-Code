@@ -35,8 +35,12 @@ static void testNativeUnionMemberLifecycle()
     CHECK(result == MA_SUCCESS);
     if (result != MA_SUCCESS) return;
 
-    CHECK(ma_semaphore_release(&semaphore) == MA_SUCCESS);
-    CHECK(ma_semaphore_wait(&semaphore) == MA_SUCCESS);
+    const ma_result releaseResult = ma_semaphore_release(&semaphore);
+    CHECK(releaseResult == MA_SUCCESS);
+    /* A failed post must not turn this regression test into an unbounded wait. */
+    if (releaseResult == MA_SUCCESS) {
+        CHECK(ma_semaphore_wait(&semaphore) == MA_SUCCESS);
+    }
     ma_semaphore_uninit(&semaphore);
 }
 

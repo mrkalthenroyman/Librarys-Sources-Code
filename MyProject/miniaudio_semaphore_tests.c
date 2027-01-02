@@ -36,10 +36,15 @@ static void testZeroInitialValue(void)
     CHECK(result == MA_SUCCESS);
     if (result != MA_SUCCESS) return;
 
-    CHECK(ma_semaphore_release(&semaphore) == MA_SUCCESS);
-    CHECK(ma_semaphore_release(&semaphore) == MA_SUCCESS);
-    CHECK(ma_semaphore_wait(&semaphore) == MA_SUCCESS);
-    CHECK(ma_semaphore_wait(&semaphore) == MA_SUCCESS);
+    const ma_result releaseFirst = ma_semaphore_release(&semaphore);
+    const ma_result releaseSecond = ma_semaphore_release(&semaphore);
+    CHECK(releaseFirst == MA_SUCCESS);
+    CHECK(releaseSecond == MA_SUCCESS);
+    /* Never enter a potentially blocking wait unless both matching posts succeeded. */
+    if (releaseFirst == MA_SUCCESS && releaseSecond == MA_SUCCESS) {
+        CHECK(ma_semaphore_wait(&semaphore) == MA_SUCCESS);
+        CHECK(ma_semaphore_wait(&semaphore) == MA_SUCCESS);
+    }
     ma_semaphore_uninit(&semaphore);
 }
 
