@@ -1,0 +1,245 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -85750,6 +85750,18 @@
+     #define MA_DR_FLAC_NO_THREAD_SANITIZE
+ #endif
+ #if defined(MA_DR_FLAC_HAS_LZCNT_INTRINSIC)
++/*
++The CPU capability flags are written by whichever thread opens the first decoder and read by every decoder afterwards. All writers store
++identical values, but plain accesses are still a data race (ThreadSanitizer reports them on FLAC use from several threads). Relaxed atomics
++make this well defined at no measurable cost.
++*/
++#if defined(__GNUC__) || defined(__clang__)
++    #define MA_DR_FLAC_CAP_LOAD(v)         __atomic_load_n(&(v), __ATOMIC_RELAXED)
++    #define MA_DR_FLAC_CAP_STORE(v, x)     __atomic_store_n(&(v), (x), __ATOMIC_RELAXED)
++#else
++    #define MA_DR_FLAC_CAP_LOAD(v)         (v)
++    #define MA_DR_FLAC_CAP_STORE(v, x)     ((v) = (x))
++#endif
+ static ma_bool32 ma_dr_flac__gIsLZCNTSupported = MA_FALSE;
+ #endif
+ #ifndef MA_DR_FLAC_NO_CPUID
+@@ -85758,15 +85770,15 @@
+ MA_DR_FLAC_NO_THREAD_SANITIZE static void ma_dr_flac__init_cpu_caps(void)
+ {
+     static ma_bool32 isCPUCapsInitialized = MA_FALSE;
+-    if (!isCPUCapsInitialized) {
++    if (!MA_DR_FLAC_CAP_LOAD(isCPUCapsInitialized)) {
+ #if defined(MA_DR_FLAC_HAS_LZCNT_INTRINSIC)
+         int info[4] = {0};
+         ma_dr_flac__cpuid(info, 0x80000001);
+-        ma_dr_flac__gIsLZCNTSupported = (info[2] & (1 << 5)) != 0;
++        MA_DR_FLAC_CAP_STORE(ma_dr_flac__gIsLZCNTSupported, (info[2] & (1 << 5)) != 0);
+ #endif
+-        ma_dr_flac__gIsSSE2Supported = ma_dr_flac_has_sse2();
+-        ma_dr_flac__gIsSSE41Supported = ma_dr_flac_has_sse41();
+-        isCPUCapsInitialized = MA_TRUE;
++        MA_DR_FLAC_CAP_STORE(ma_dr_flac__gIsSSE2Supported, ma_dr_flac_has_sse2());
++        MA_DR_FLAC_CAP_STORE(ma_dr_flac__gIsSSE41Supported, ma_dr_flac_has_sse41());
++        MA_DR_FLAC_CAP_STORE(isCPUCapsInitialized, MA_TRUE);
+     }
+ }
+ #else
+@@ -85789,9 +85801,9 @@
+ }
+ MA_DR_FLAC_NO_THREAD_SANITIZE static void ma_dr_flac__init_cpu_caps(void)
+ {
+-    ma_dr_flac__gIsNEONSupported = ma_dr_flac__has_neon();
++    MA_DR_FLAC_CAP_STORE(ma_dr_flac__gIsNEONSupported, ma_dr_flac__has_neon());
+ #if defined(MA_DR_FLAC_HAS_LZCNT_INTRINSIC) && defined(MA_ARM) && (defined(__ARM_ARCH) && __ARM_ARCH >= 5)
+-    ma_dr_flac__gIsLZCNTSupported = MA_TRUE;
++    MA_DR_FLAC_CAP_STORE(ma_dr_flac__gIsLZCNTSupported, MA_TRUE);
+ #endif
+ }
+ #endif
+@@ -86561,7 +86573,7 @@
+     return MA_TRUE;
+ #else
+     #ifdef MA_DR_FLAC_HAS_LZCNT_INTRINSIC
+-        return ma_dr_flac__gIsLZCNTSupported;
++        return MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsLZCNTSupported);
+     #else
+         return MA_FALSE;
+     #endif
+@@ -88107,11 +88119,11 @@
+ static ma_bool32 ma_dr_flac__decode_samples_with_residual__rice(ma_dr_flac_bs* bs, ma_uint32 bitsPerSample, ma_uint32 count, ma_uint8 riceParam, ma_uint32 lpcOrder, ma_int32 lpcShift, ma_uint32 lpcPrecision, const ma_int32* coefficients, ma_int32* pSamplesOut)
+ {
+ #if defined(MA_DR_FLAC_SUPPORT_SSE41)
+-    if (ma_dr_flac__gIsSSE41Supported) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsSSE41Supported)) {
+         return ma_dr_flac__decode_samples_with_residual__rice__sse41(bs, bitsPerSample, count, riceParam, lpcOrder, lpcShift, lpcPrecision, coefficients, pSamplesOut);
+     } else
+ #elif defined(MA_DR_FLAC_SUPPORT_NEON)
+-    if (ma_dr_flac__gIsNEONSupported) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsNEONSupported)) {
+         return ma_dr_flac__decode_samples_with_residual__rice__neon(bs, bitsPerSample, count, riceParam, lpcOrder, lpcShift, lpcPrecision, coefficients, pSamplesOut);
+     } else
+ #endif
+@@ -91387,11 +91399,11 @@
+         return;
+     }
+ #if defined(MA_DR_FLAC_SUPPORT_SSE2)
+-    if (ma_dr_flac__gIsSSE2Supported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsSSE2Supported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_s32__decode_left_side__sse2(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #elif defined(MA_DR_FLAC_SUPPORT_NEON)
+-    if (ma_dr_flac__gIsNEONSupported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsNEONSupported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_s32__decode_left_side__neon(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #endif
+@@ -91519,11 +91531,11 @@
+         return;
+     }
+ #if defined(MA_DR_FLAC_SUPPORT_SSE2)
+-    if (ma_dr_flac__gIsSSE2Supported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsSSE2Supported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_s32__decode_right_side__sse2(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #elif defined(MA_DR_FLAC_SUPPORT_NEON)
+-    if (ma_dr_flac__gIsNEONSupported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsNEONSupported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_s32__decode_right_side__neon(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #endif
+@@ -91772,11 +91784,11 @@
+ static MA_INLINE void ma_dr_flac_read_pcm_frames_s32__decode_mid_side(ma_dr_flac* pFlac, ma_uint64 frameCount, ma_uint32 unusedBitsPerSample, const ma_int32* pInputSamples0, const ma_int32* pInputSamples1, ma_int32* pOutputSamples)
+ {
+ #if defined(MA_DR_FLAC_SUPPORT_SSE2)
+-    if (ma_dr_flac__gIsSSE2Supported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsSSE2Supported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_s32__decode_mid_side__sse2(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #elif defined(MA_DR_FLAC_SUPPORT_NEON)
+-    if (ma_dr_flac__gIsNEONSupported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsNEONSupported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_s32__decode_mid_side__neon(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #endif
+@@ -91876,11 +91888,11 @@
+ static MA_INLINE void ma_dr_flac_read_pcm_frames_s32__decode_independent_stereo(ma_dr_flac* pFlac, ma_uint64 frameCount, ma_uint32 unusedBitsPerSample, const ma_int32* pInputSamples0, const ma_int32* pInputSamples1, ma_int32* pOutputSamples)
+ {
+ #if defined(MA_DR_FLAC_SUPPORT_SSE2)
+-    if (ma_dr_flac__gIsSSE2Supported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsSSE2Supported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_s32__decode_independent_stereo__sse2(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #elif defined(MA_DR_FLAC_SUPPORT_NEON)
+-    if (ma_dr_flac__gIsNEONSupported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsNEONSupported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_s32__decode_independent_stereo__neon(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #endif
+@@ -92248,11 +92260,11 @@
+         return;
+     }
+ #if defined(MA_DR_FLAC_SUPPORT_SSE2)
+-    if (ma_dr_flac__gIsSSE2Supported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsSSE2Supported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_s16__decode_left_side__sse2(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #elif defined(MA_DR_FLAC_SUPPORT_NEON)
+-    if (ma_dr_flac__gIsNEONSupported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsNEONSupported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_s16__decode_left_side__neon(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #endif
+@@ -92399,11 +92411,11 @@
+         return;
+     }
+ #if defined(MA_DR_FLAC_SUPPORT_SSE2)
+-    if (ma_dr_flac__gIsSSE2Supported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsSSE2Supported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_s16__decode_right_side__sse2(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #elif defined(MA_DR_FLAC_SUPPORT_NEON)
+-    if (ma_dr_flac__gIsNEONSupported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsNEONSupported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_s16__decode_right_side__neon(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #endif
+@@ -92672,11 +92684,11 @@
+ static MA_INLINE void ma_dr_flac_read_pcm_frames_s16__decode_mid_side(ma_dr_flac* pFlac, ma_uint64 frameCount, ma_uint32 unusedBitsPerSample, const ma_int32* pInputSamples0, const ma_int32* pInputSamples1, ma_int16* pOutputSamples)
+ {
+ #if defined(MA_DR_FLAC_SUPPORT_SSE2)
+-    if (ma_dr_flac__gIsSSE2Supported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsSSE2Supported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_s16__decode_mid_side__sse2(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #elif defined(MA_DR_FLAC_SUPPORT_NEON)
+-    if (ma_dr_flac__gIsNEONSupported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsNEONSupported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_s16__decode_mid_side__neon(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #endif
+@@ -92787,11 +92799,11 @@
+ static MA_INLINE void ma_dr_flac_read_pcm_frames_s16__decode_independent_stereo(ma_dr_flac* pFlac, ma_uint64 frameCount, ma_uint32 unusedBitsPerSample, const ma_int32* pInputSamples0, const ma_int32* pInputSamples1, ma_int16* pOutputSamples)
+ {
+ #if defined(MA_DR_FLAC_SUPPORT_SSE2)
+-    if (ma_dr_flac__gIsSSE2Supported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsSSE2Supported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_s16__decode_independent_stereo__sse2(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #elif defined(MA_DR_FLAC_SUPPORT_NEON)
+-    if (ma_dr_flac__gIsNEONSupported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsNEONSupported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_s16__decode_independent_stereo__neon(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #endif
+@@ -93023,11 +93035,11 @@
+         return;
+     }
+ #if defined(MA_DR_FLAC_SUPPORT_SSE2)
+-    if (ma_dr_flac__gIsSSE2Supported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsSSE2Supported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_f32__decode_left_side__sse2(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #elif defined(MA_DR_FLAC_SUPPORT_NEON)
+-    if (ma_dr_flac__gIsNEONSupported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsNEONSupported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_f32__decode_left_side__neon(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #endif
+@@ -93166,11 +93178,11 @@
+         return;
+     }
+ #if defined(MA_DR_FLAC_SUPPORT_SSE2)
+-    if (ma_dr_flac__gIsSSE2Supported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsSSE2Supported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_f32__decode_right_side__sse2(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #elif defined(MA_DR_FLAC_SUPPORT_NEON)
+-    if (ma_dr_flac__gIsNEONSupported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsNEONSupported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_f32__decode_right_side__neon(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #endif
+@@ -93440,11 +93452,11 @@
+ static MA_INLINE void ma_dr_flac_read_pcm_frames_f32__decode_mid_side(ma_dr_flac* pFlac, ma_uint64 frameCount, ma_uint32 unusedBitsPerSample, const ma_int32* pInputSamples0, const ma_int32* pInputSamples1, float* pOutputSamples)
+ {
+ #if defined(MA_DR_FLAC_SUPPORT_SSE2)
+-    if (ma_dr_flac__gIsSSE2Supported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsSSE2Supported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_f32__decode_mid_side__sse2(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #elif defined(MA_DR_FLAC_SUPPORT_NEON)
+-    if (ma_dr_flac__gIsNEONSupported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsNEONSupported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_f32__decode_mid_side__neon(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #endif
+@@ -93559,11 +93571,11 @@
+ static MA_INLINE void ma_dr_flac_read_pcm_frames_f32__decode_independent_stereo(ma_dr_flac* pFlac, ma_uint64 frameCount, ma_uint32 unusedBitsPerSample, const ma_int32* pInputSamples0, const ma_int32* pInputSamples1, float* pOutputSamples)
+ {
+ #if defined(MA_DR_FLAC_SUPPORT_SSE2)
+-    if (ma_dr_flac__gIsSSE2Supported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsSSE2Supported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_f32__decode_independent_stereo__sse2(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #elif defined(MA_DR_FLAC_SUPPORT_NEON)
+-    if (ma_dr_flac__gIsNEONSupported && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
++    if (MA_DR_FLAC_CAP_LOAD(ma_dr_flac__gIsNEONSupported) && pFlac->currentFLACFrame.header.bitsPerSample <= 24) {
+         ma_dr_flac_read_pcm_frames_f32__decode_independent_stereo__neon(pFlac, frameCount, unusedBitsPerSample, pInputSamples0, pInputSamples1, pOutputSamples);
+     } else
+ #endif

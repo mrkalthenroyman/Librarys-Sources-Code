@@ -1,0 +1,62 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -9601,6 +9601,21 @@
+ */
+ MA_API ma_result ma_device_handle_backend_data_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount);
+ 
++/*
++Custom backends: report a device event to the application's notification callback (`ma_device_config::notificationCallback`).
++
++miniaudio posts `started` and `stopped` itself around ma_device_start() and ma_device_stop(). A backend must post notifications for
++events that happen on their own: the device was unplugged or its driver asked to be reset (post `stopped` or `rerouted`), or the
++system interrupted audio (post `interruption_began` / `interruption_ended`). These functions only invoke the notification callback.
++They do not change the device state, so a backend that loses its device must also stop delivering data. Safe to call from any thread
++except while holding locks the notification callback might need.
++*/
++MA_API void ma_device_post_notification_started(ma_device* pDevice);
++MA_API void ma_device_post_notification_stopped(ma_device* pDevice);
++MA_API void ma_device_post_notification_rerouted(ma_device* pDevice);
++MA_API void ma_device_post_notification_interruption_began(ma_device* pDevice);
++MA_API void ma_device_post_notification_interruption_ended(ma_device* pDevice);
++
+ 
+ /*
+ Calculates an appropriate buffer size from a descriptor, native sample rate and performance profile.
+@@ -20376,6 +20391,37 @@
+ }
+ #endif
+ 
++/* Public notification posting for custom backends. */
++MA_API void ma_device_post_notification_started(ma_device* pDevice)
++{
++    if (pDevice != NULL) { ma_device__on_notification(ma_device_notification_init(pDevice, ma_device_notification_type_started)); }
++}
++
++MA_API void ma_device_post_notification_stopped(ma_device* pDevice)
++{
++    if (pDevice != NULL) { ma_device__on_notification(ma_device_notification_init(pDevice, ma_device_notification_type_stopped)); }
++}
++
++MA_API void ma_device_post_notification_rerouted(ma_device* pDevice)
++{
++    if (pDevice == NULL) { return; }
++#if !defined(MA_EMSCRIPTEN) && !defined(MA_BSD)
++    ma_device__on_notification_rerouted(pDevice);
++#else
++    ma_device__on_notification(ma_device_notification_init(pDevice, ma_device_notification_type_rerouted));
++#endif
++}
++
++MA_API void ma_device_post_notification_interruption_began(ma_device* pDevice)
++{
++    if (pDevice != NULL) { ma_device__on_notification(ma_device_notification_init(pDevice, ma_device_notification_type_interruption_began)); }
++}
++
++MA_API void ma_device_post_notification_interruption_ended(ma_device* pDevice)
++{
++    if (pDevice != NULL) { ma_device__on_notification(ma_device_notification_init(pDevice, ma_device_notification_type_interruption_ended)); }
++}
++
+ #if defined(MA_EMSCRIPTEN)
+ #ifdef __cplusplus
+ extern "C" {

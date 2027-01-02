@@ -1,0 +1,183 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -86656,44 +86656,44 @@
+ #endif
+ static MA_INLINE ma_int32 ma_dr_flac__calculate_prediction_32_s32(ma_uint32 order, ma_int32 shift, const ma_int32* coefficients, ma_int32* pDecodedSamples)
+ {
+-    ma_int32 prediction = 0;
++    ma_uint32 prediction = 0;   /* Unsigned: corrupt streams wrap instead of triggering signed-overflow UB. */
+     MA_DR_FLAC_ASSERT(order <= 32);
+     switch (order)
+     {
+-    case 32: prediction += coefficients[31] * pDecodedSamples[-32];
+-    case 31: prediction += coefficients[30] * pDecodedSamples[-31];
+-    case 30: prediction += coefficients[29] * pDecodedSamples[-30];
+-    case 29: prediction += coefficients[28] * pDecodedSamples[-29];
+-    case 28: prediction += coefficients[27] * pDecodedSamples[-28];
+-    case 27: prediction += coefficients[26] * pDecodedSamples[-27];
+-    case 26: prediction += coefficients[25] * pDecodedSamples[-26];
+-    case 25: prediction += coefficients[24] * pDecodedSamples[-25];
+-    case 24: prediction += coefficients[23] * pDecodedSamples[-24];
+-    case 23: prediction += coefficients[22] * pDecodedSamples[-23];
+-    case 22: prediction += coefficients[21] * pDecodedSamples[-22];
+-    case 21: prediction += coefficients[20] * pDecodedSamples[-21];
+-    case 20: prediction += coefficients[19] * pDecodedSamples[-20];
+-    case 19: prediction += coefficients[18] * pDecodedSamples[-19];
+-    case 18: prediction += coefficients[17] * pDecodedSamples[-18];
+-    case 17: prediction += coefficients[16] * pDecodedSamples[-17];
+-    case 16: prediction += coefficients[15] * pDecodedSamples[-16];
+-    case 15: prediction += coefficients[14] * pDecodedSamples[-15];
+-    case 14: prediction += coefficients[13] * pDecodedSamples[-14];
+-    case 13: prediction += coefficients[12] * pDecodedSamples[-13];
+-    case 12: prediction += coefficients[11] * pDecodedSamples[-12];
+-    case 11: prediction += coefficients[10] * pDecodedSamples[-11];
+-    case 10: prediction += coefficients[ 9] * pDecodedSamples[-10];
+-    case  9: prediction += coefficients[ 8] * pDecodedSamples[- 9];
+-    case  8: prediction += coefficients[ 7] * pDecodedSamples[- 8];
+-    case  7: prediction += coefficients[ 6] * pDecodedSamples[- 7];
+-    case  6: prediction += coefficients[ 5] * pDecodedSamples[- 6];
+-    case  5: prediction += coefficients[ 4] * pDecodedSamples[- 5];
+-    case  4: prediction += coefficients[ 3] * pDecodedSamples[- 4];
+-    case  3: prediction += coefficients[ 2] * pDecodedSamples[- 3];
+-    case  2: prediction += coefficients[ 1] * pDecodedSamples[- 2];
+-    case  1: prediction += coefficients[ 0] * pDecodedSamples[- 1];
++    case 32: prediction += (ma_uint32)coefficients[31] * (ma_uint32)pDecodedSamples[-32];
++    case 31: prediction += (ma_uint32)coefficients[30] * (ma_uint32)pDecodedSamples[-31];
++    case 30: prediction += (ma_uint32)coefficients[29] * (ma_uint32)pDecodedSamples[-30];
++    case 29: prediction += (ma_uint32)coefficients[28] * (ma_uint32)pDecodedSamples[-29];
++    case 28: prediction += (ma_uint32)coefficients[27] * (ma_uint32)pDecodedSamples[-28];
++    case 27: prediction += (ma_uint32)coefficients[26] * (ma_uint32)pDecodedSamples[-27];
++    case 26: prediction += (ma_uint32)coefficients[25] * (ma_uint32)pDecodedSamples[-26];
++    case 25: prediction += (ma_uint32)coefficients[24] * (ma_uint32)pDecodedSamples[-25];
++    case 24: prediction += (ma_uint32)coefficients[23] * (ma_uint32)pDecodedSamples[-24];
++    case 23: prediction += (ma_uint32)coefficients[22] * (ma_uint32)pDecodedSamples[-23];
++    case 22: prediction += (ma_uint32)coefficients[21] * (ma_uint32)pDecodedSamples[-22];
++    case 21: prediction += (ma_uint32)coefficients[20] * (ma_uint32)pDecodedSamples[-21];
++    case 20: prediction += (ma_uint32)coefficients[19] * (ma_uint32)pDecodedSamples[-20];
++    case 19: prediction += (ma_uint32)coefficients[18] * (ma_uint32)pDecodedSamples[-19];
++    case 18: prediction += (ma_uint32)coefficients[17] * (ma_uint32)pDecodedSamples[-18];
++    case 17: prediction += (ma_uint32)coefficients[16] * (ma_uint32)pDecodedSamples[-17];
++    case 16: prediction += (ma_uint32)coefficients[15] * (ma_uint32)pDecodedSamples[-16];
++    case 15: prediction += (ma_uint32)coefficients[14] * (ma_uint32)pDecodedSamples[-15];
++    case 14: prediction += (ma_uint32)coefficients[13] * (ma_uint32)pDecodedSamples[-14];
++    case 13: prediction += (ma_uint32)coefficients[12] * (ma_uint32)pDecodedSamples[-13];
++    case 12: prediction += (ma_uint32)coefficients[11] * (ma_uint32)pDecodedSamples[-12];
++    case 11: prediction += (ma_uint32)coefficients[10] * (ma_uint32)pDecodedSamples[-11];
++    case 10: prediction += (ma_uint32)coefficients[9] * (ma_uint32)pDecodedSamples[-10];
++    case  9: prediction += (ma_uint32)coefficients[8] * (ma_uint32)pDecodedSamples[-9];
++    case  8: prediction += (ma_uint32)coefficients[7] * (ma_uint32)pDecodedSamples[-8];
++    case  7: prediction += (ma_uint32)coefficients[6] * (ma_uint32)pDecodedSamples[-7];
++    case  6: prediction += (ma_uint32)coefficients[5] * (ma_uint32)pDecodedSamples[-6];
++    case  5: prediction += (ma_uint32)coefficients[4] * (ma_uint32)pDecodedSamples[-5];
++    case  4: prediction += (ma_uint32)coefficients[3] * (ma_uint32)pDecodedSamples[-4];
++    case  3: prediction += (ma_uint32)coefficients[2] * (ma_uint32)pDecodedSamples[-3];
++    case  2: prediction += (ma_uint32)coefficients[1] * (ma_uint32)pDecodedSamples[-2];
++    case  1: prediction += (ma_uint32)coefficients[0] * (ma_uint32)pDecodedSamples[-1];
+     }
+-    return (ma_int32)(prediction >> shift);
++    return (ma_int32)((ma_int32)prediction >> shift);
+ }
+ static MA_INLINE ma_int32 ma_dr_flac__calculate_prediction_64_s32(ma_uint32 order, ma_int32 shift, const ma_int32* coefficients, ma_int32* pDecodedSamples)
+ {
+@@ -86897,9 +86897,9 @@
+             decodedRice =  (decodedRice >> 1);
+         }
+         if (ma_dr_flac__use_64_bit_prediction(bitsPerSample, lpcOrder, lpcPrecision)) {
+-            pSamplesOut[i] = decodedRice + ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + i);
++            pSamplesOut[i] = (ma_int32)((ma_uint32)decodedRice + (ma_uint32)ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + i));
+         } else {
+-            pSamplesOut[i] = decodedRice + ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + i);
++            pSamplesOut[i] = (ma_int32)((ma_uint32)decodedRice + (ma_uint32)ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + i));
+         }
+     }
+     return MA_TRUE;
+@@ -87205,10 +87205,10 @@
+             riceParamPart1  = (riceParamPart1 >> 1) ^ t[riceParamPart1 & 0x01];
+             riceParamPart2  = (riceParamPart2 >> 1) ^ t[riceParamPart2 & 0x01];
+             riceParamPart3  = (riceParamPart3 >> 1) ^ t[riceParamPart3 & 0x01];
+-            pSamplesOut[0] = riceParamPart0 + ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0);
+-            pSamplesOut[1] = riceParamPart1 + ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 1);
+-            pSamplesOut[2] = riceParamPart2 + ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 2);
+-            pSamplesOut[3] = riceParamPart3 + ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 3);
++            pSamplesOut[0] = (ma_int32)((ma_uint32)riceParamPart0 + (ma_uint32)ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0));
++            pSamplesOut[1] = (ma_int32)((ma_uint32)riceParamPart1 + (ma_uint32)ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 1));
++            pSamplesOut[2] = (ma_int32)((ma_uint32)riceParamPart2 + (ma_uint32)ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 2));
++            pSamplesOut[3] = (ma_int32)((ma_uint32)riceParamPart3 + (ma_uint32)ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 3));
+             pSamplesOut += 4;
+         }
+     } else {
+@@ -87231,10 +87231,10 @@
+             riceParamPart1  = (riceParamPart1 >> 1) ^ t[riceParamPart1 & 0x01];
+             riceParamPart2  = (riceParamPart2 >> 1) ^ t[riceParamPart2 & 0x01];
+             riceParamPart3  = (riceParamPart3 >> 1) ^ t[riceParamPart3 & 0x01];
+-            pSamplesOut[0] = riceParamPart0 + ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0);
+-            pSamplesOut[1] = riceParamPart1 + ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 1);
+-            pSamplesOut[2] = riceParamPart2 + ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 2);
+-            pSamplesOut[3] = riceParamPart3 + ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 3);
++            pSamplesOut[0] = (ma_int32)((ma_uint32)riceParamPart0 + (ma_uint32)ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0));
++            pSamplesOut[1] = (ma_int32)((ma_uint32)riceParamPart1 + (ma_uint32)ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 1));
++            pSamplesOut[2] = (ma_int32)((ma_uint32)riceParamPart2 + (ma_uint32)ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 2));
++            pSamplesOut[3] = (ma_int32)((ma_uint32)riceParamPart3 + (ma_uint32)ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 3));
+             pSamplesOut += 4;
+         }
+     }
+@@ -87247,9 +87247,9 @@
+         riceParamPart0 |= (zeroCountPart0 << riceParam);
+         riceParamPart0  = (riceParamPart0 >> 1) ^ t[riceParamPart0 & 0x01];
+         if (ma_dr_flac__use_64_bit_prediction(bitsPerSample, lpcOrder, lpcPrecision)) {
+-            pSamplesOut[0] = riceParamPart0 + ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0);
++            pSamplesOut[0] = (ma_int32)((ma_uint32)riceParamPart0 + (ma_uint32)ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0));
+         } else {
+-            pSamplesOut[0] = riceParamPart0 + ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0);
++            pSamplesOut[0] = (ma_int32)((ma_uint32)riceParamPart0 + (ma_uint32)ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0));
+         }
+         i += 1;
+         pSamplesOut += 1;
+@@ -87439,7 +87439,7 @@
+         riceParamParts0 &= riceParamMask;
+         riceParamParts0 |= (zeroCountParts0 << riceParam);
+         riceParamParts0  = (riceParamParts0 >> 1) ^ t[riceParamParts0 & 0x01];
+-        pDecodedSamples[0] = riceParamParts0 + ma_dr_flac__calculate_prediction_32_s32(order, shift, coefficients, pDecodedSamples);
++        pDecodedSamples[0] = (ma_int32)((ma_uint32)riceParamParts0 + (ma_uint32)ma_dr_flac__calculate_prediction_32_s32(order, shift, coefficients, pDecodedSamples));
+         i += 1;
+         pDecodedSamples += 1;
+     }
+@@ -87588,7 +87588,7 @@
+         riceParamParts0 &= riceParamMask;
+         riceParamParts0 |= (zeroCountParts0 << riceParam);
+         riceParamParts0  = (riceParamParts0 >> 1) ^ t[riceParamParts0 & 0x01];
+-        pDecodedSamples[0] = riceParamParts0 + ma_dr_flac__calculate_prediction_64_s32(order, shift, coefficients, pDecodedSamples);
++        pDecodedSamples[0] = (ma_int32)((ma_uint32)riceParamParts0 + (ma_uint32)ma_dr_flac__calculate_prediction_64_s32(order, shift, coefficients, pDecodedSamples));
+         i += 1;
+         pDecodedSamples += 1;
+     }
+@@ -87806,7 +87806,7 @@
+         riceParamParts[0] &= riceParamMask;
+         riceParamParts[0] |= (zeroCountParts[0] << riceParam);
+         riceParamParts[0]  = (riceParamParts[0] >> 1) ^ t[riceParamParts[0] & 0x01];
+-        pDecodedSamples[0] = riceParamParts[0] + ma_dr_flac__calculate_prediction_32_s32(order, shift, coefficients, pDecodedSamples);
++        pDecodedSamples[0] = (ma_int32)((ma_uint32)riceParamParts[0] + (ma_uint32)ma_dr_flac__calculate_prediction_32_s32(order, shift, coefficients, pDecodedSamples));
+         i += 1;
+         pDecodedSamples += 1;
+     }
+@@ -87938,7 +87938,7 @@
+         riceParamParts[0] &= riceParamMask;
+         riceParamParts[0] |= (zeroCountParts[0] << riceParam);
+         riceParamParts[0]  = (riceParamParts[0] >> 1) ^ t[riceParamParts[0] & 0x01];
+-        pDecodedSamples[0] = riceParamParts[0] + ma_dr_flac__calculate_prediction_64_s32(order, shift, coefficients, pDecodedSamples);
++        pDecodedSamples[0] = (ma_int32)((ma_uint32)riceParamParts[0] + (ma_uint32)ma_dr_flac__calculate_prediction_64_s32(order, shift, coefficients, pDecodedSamples));
+         i += 1;
+         pDecodedSamples += 1;
+     }
+@@ -88007,9 +88007,9 @@
+             pSamplesOut[i] = 0;
+         }
+         if (ma_dr_flac__use_64_bit_prediction(bitsPerSample, lpcOrder, lpcPrecision)) {
+-            pSamplesOut[i] += ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + i);
++            pSamplesOut[i] = (ma_int32)((ma_uint32)pSamplesOut[i] + (ma_uint32)ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + i));
+         } else {
+-            pSamplesOut[i] += ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + i);
++            pSamplesOut[i] = (ma_int32)((ma_uint32)pSamplesOut[i] + (ma_uint32)ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + i));
+         }
+     }
+     return MA_TRUE;
