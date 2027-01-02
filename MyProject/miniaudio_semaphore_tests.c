@@ -15,8 +15,17 @@ static int gFailures;
 static void testNegativeInitialValueRejected(void)
 {
     ma_semaphore semaphore;
+#if defined(MA_POSIX)
+    semaphore.value = 77;
+#else
+    semaphore = NULL;
+#endif
     const ma_result result = ma_semaphore_init(-1, &semaphore);
     CHECK(result == MA_INVALID_ARGS);
+#if defined(MA_POSIX)
+    CHECK(semaphore.value == 77);
+#endif
+    CHECK(ma_semaphore_init(0, NULL) == MA_INVALID_ARGS);
     /* A failed initialization must not be followed by uninit/wait/release. */
 }
 
