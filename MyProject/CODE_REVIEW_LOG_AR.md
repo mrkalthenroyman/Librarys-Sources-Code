@@ -1,6 +1,6 @@
 # السجل الرئيسي الموحد والمعتمد للمشروع — MyProject
 
-> **حالة السجل:** هذا الملف هو المرجع الرئيسي الموحد والمعتمد للمشروع، والمصدر الوحيد لحالة الملاحظات والقرارات وخطة العمل. اكتملت مراجعة 46 عنصراً من أصل 148 (31.08%)؛ يوجد 8 عناصر قيد الفحص (5.41%) و94 لم تبدأ مراجعتها (63.51%). مجموع الملاحظات الفنية 206 (94 خارج miniaudio.h.orig و112 داخله)، ولا تُعد أي ملاحظة مغلقة دون دليل إصلاح وتحقق موثق هنا. الوثائق الأخرى محفوظة كمصادر تاريخية وأدلة، وليست مراجع مستقلة للحالة الحالية.
+> **حالة السجل:** هذا الملف هو المرجع الرئيسي الموحد والمعتمد للمشروع، والمصدر الوحيد لحالة الملاحظات والقرارات وخطة العمل. اكتملت مراجعة 72 عنصراً من أصل 148 (48.65%)؛ يوجد 8 عناصر قيد الفحص (5.41%) و68 لم تبدأ مراجعتها (45.95%). مجموع الملاحظات الفنية 206 (94 خارج miniaudio.h.orig و112 داخله)، ولا تُعد أي ملاحظة مغلقة دون دليل إصلاح وتحقق موثق هنا. الوثائق الأخرى محفوظة كمصادر تاريخية وأدلة، وليست مراجع مستقلة للحالة الحالية.
 
 ## 1. هدف السجل وقاعدة الاكتمال
 
@@ -59,11 +59,11 @@
 | أدوات التشغيل | 1 | 1 ملف مكتمل (100%) — راجع القسم 29 |
 | ملفات الإصلاح والبصمات والتاريخ | 5 | 5 ملفات مكتملة من ناحية المراجعة النصية والمنشأ الموثق؛ لم تُعد حساب كل بصمات الملفات الثنائية |
 | ملفات Object/Executable في جذر المشروع | 8 | 8 قيد الفحص؛ فحصنا النوع والمعمارية وبعض بيانات toolchain، وبقي ربط provenance/مصدر البناء |
-| نواتج البناء المولّدة داخل build/ | 45 | 19 ملفاً راجعناها (42.22%)؛ 26 لم تبدأ |
+| نواتج البناء المولّدة داخل build/ | 45 | 45 ملفاً تمت مراجعتها وفق نوعها (100%) |
 | الأصول المرجعية | 10 | ملفا README وSHA256SUMS مكتملان؛ 8 ملفات ثنائية لم تبدأ مراجعتها |
 | نتائج الاختبارات الموجودة على فرع V3 | 27 | 0% — غير مفحوص |
 | نتائج إضافية على main | 33 | 0% — غير مفحوص |
-| **الإجمالي الفريد عبر اللقطتين** | **148** | **46 مكتملاً (31.08%)؛ 8 قيد الفحص؛ 94 لم تبدأ مراجعتها** |
+| **الإجمالي الفريد عبر اللقطتين** | **148** | **72 مكتملاً (48.65%)؛ 8 قيد الفحص؛ 68 لم تبدأ مراجعتها** |
 
 > بعض العناصر ملفات ثنائية أو مولّدة؛ تُغلق مراجعتها وفق معيار مناسب لنوعها، ولا تُحتسب قراءة سطرية لها. الملفات الأربعة ذات المحتوى المختلف تمثل نسختين يجب مقارنتهما، لا مسارين منفصلين.
 
@@ -140,48 +140,48 @@
 - [x] `MyProject/build/windows-wasapi-diagnostic/CMakeCache.txt` — **مفحوص كبيانات إعداد مولّدة** — Blob: `c0264c564eba` — مسارات مطلقة مرتبطة بالنسخة المحلية؛ راجع القسم 32.
 - [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CMakeCCompiler.cmake` — **مفحوص كبيانات compiler مولّدة** — Blob: `f45ddeb6869b`.
 - [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CMakeCXXCompiler.cmake` — **مفحوص كبيانات compiler مولّدة** — Blob: `aca52a59b825`.
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CMakeDetermineCompilerABI_C.bin` — **غير مفحوص** (0%) — Blob: `87cffb74b27e`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CMakeDetermineCompilerABI_CXX.bin` — **غير مفحوص** (0%) — Blob: `78d33a143ecf`
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CMakeDetermineCompilerABI_C.bin` — **مفحوص كـ PE probe مولّد من CMake** — Blob: `87cffb74b27e` — PE32+ AMD64 Console؛ linker 2.47.
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CMakeDetermineCompilerABI_CXX.bin` — **مفحوص كـ PE probe مولّد من CMake** — Blob: `78d33a143ecf` — PE32+ AMD64 Console؛ linker 2.47.
 - [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CMakeRCCompiler.cmake` — **مفحوص كبيانات RC compiler مولّدة** — Blob: `f0b371e7e9bd`.
 - [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CMakeSystem.cmake` — **مفحوص كبيانات نظام مولّدة** — Blob: `4a4b1fe93e5e`.
 - [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CompilerIdC/CMakeCCompilerId.c` — **مفحوص كقالب CMake مولّد لتحديد المترجم** — Blob: `baf4c90096dd`.
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CompilerIdC/a.exe` — **غير مفحوص** (0%) — Blob: `f397d962e908`
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CompilerIdC/a.exe` — **مفحوص كـ CompilerId probe** — Blob: `f397d962e908` — PE32+ AMD64 Console.
 - [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CompilerIdCXX/CMakeCXXCompilerId.cpp` — **مفحوص كقالب CMake مولّد لتحديد المترجم** — Blob: `5f5d4357e092`.
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CompilerIdCXX/a.exe` — **غير مفحوص** (0%) — Blob: `574f54028264`
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/4.5.2/CompilerIdCXX/a.exe` — **مفحوص كـ CompilerId probe** — Blob: `574f54028264` — PE32+ AMD64 Console.
 - [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/CMakeConfigureLog.yaml` — **مفحوص** — Blob: `e46d87863733` — compiler identification وABI checks موثقة.
 - [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/CTestScript.cmake` — **مفحوص** — Blob: `1f6449560de3` — dashboard script مولّد ولم يثبت تشغيله.
 - [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/InstallScripts.json` — **مفحوص** — Blob: `54f1ddf880c3`.
 - [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/TargetDirectories.txt` — **مفحوص** — Blob: `f199a2c9e5f1` — targets الفعلية مميزة عن CTest dashboard targets.
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/audio_engine.dir/audio_dsp.cpp.obj` — **غير مفحوص** (0%) — Blob: `5e3ac568628a`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/audio_engine.dir/audio_engine.cpp.obj` — **غير مفحوص** (0%) — Blob: `7a20572dac7f`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/audio_engine.dir/audio_legacy.cpp.obj` — **غير مفحوص** (0%) — Blob: `216751cddb69`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/audio_engine.dir/audio_wasapi.cpp.obj` — **غير مفحوص** (0%) — Blob: `ca42e05d8c7d`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/audio_engine_headless.dir/audio_dsp.cpp.obj` — **غير مفحوص** (0%) — Blob: `5e3ac568628a`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/audio_engine_headless.dir/audio_engine.cpp.obj` — **غير مفحوص** (0%) — Blob: `7b09f67ab8f0`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/audio_engine_headless.dir/audio_legacy.cpp.obj` — **غير مفحوص** (0%) — Blob: `33066f4bca3f`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/audio_engine_headless.dir/audio_wasapi.cpp.obj` — **غير مفحوص** (0%) — Blob: `3a58ef39156e`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/audio_tests.dir/audio_tests.cpp.obj` — **غير مفحوص** (0%) — Blob: `aac3bd2b40a0`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/cmake.check_cache` — **غير مفحوص** (0%) — Blob: `56c437b9b7ac`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/miniaudio_fader_tests.dir/miniaudio_fader_tests.c.obj` — **غير مفحوص** (0%) — Blob: `cda70e7ed51f`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/rules.ninja` — **غير مفحوص** (0%) — Blob: `ecbf670d7b73`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/wasapi_auto_diagnostic_test.dir/wasapi_auto_diagnostic_test.cpp.obj` — **غير مفحوص** (0%) — Blob: `f613bca15dc1`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/wasapi_diagnostic_test.dir/wasapi_diagnostic_test.cpp.obj` — **غير مفحوص** (0%) — Blob: `7dd53b8d4431`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/wasapi_smoke_test.dir/wasapi_smoke_test.cpp.obj` — **غير مفحوص** (0%) — Blob: `2480d3dcb0fd`
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/audio_engine.dir/audio_dsp.cpp.obj` — **مفحوص كـ COFF object** — Blob: `5e3ac568628a` — AMD64، GNU C++17 16.2.0، DWARF debug sections.
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/audio_engine.dir/audio_engine.cpp.obj` — **مفحوص كـ COFF object** — Blob: `7a20572dac7f` — AMD64، GNU C++17 16.2.0، DWARF debug sections.
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/audio_engine.dir/audio_legacy.cpp.obj` — **مفحوص كـ COFF object** — Blob: `216751cddb69` — AMD64، GNU C++17 16.2.0.
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/audio_engine.dir/audio_wasapi.cpp.obj` — **مفحوص كـ COFF object** — Blob: `ca42e05d8c7d` — AMD64، GNU C++17 16.2.0؛ native WASAPI compilation.
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/audio_engine_headless.dir/audio_dsp.cpp.obj` — **مفحوص كـ COFF object** — Blob: `5e3ac568628a` — مطابق بايتياً لـ audio_engine/audio_dsp object.
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/audio_engine_headless.dir/audio_engine.cpp.obj` — **مفحوص كـ COFF object** — Blob: `7b09f67ab8f0` — AMD64، GNU C++17 16.2.0؛ يختلف عن native Engine object.
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/audio_engine_headless.dir/audio_legacy.cpp.obj` — **مفحوص كـ COFF object** — Blob: `33066f4bca3f` — AMD64، GNU C++17 16.2.0؛ يختلف Blob عن native object.
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/audio_engine_headless.dir/audio_wasapi.cpp.obj` — **مفحوص كـ COFF object** — Blob: `3a58ef39156e` — AMD64؛ 47 sections و137 symbols، أصغر بكثير من native WASAPI object.
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/audio_tests.dir/audio_tests.cpp.obj` — **مفحوص كـ COFF object** — Blob: `aac3bd2b40a0` — AMD64، GNU C++17 16.2.0؛ يُبنى مع AUDIO_EXTERNAL_BACKEND.
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/cmake.check_cache` — **مفحوص كملف تحقق cache مولّد** — Blob: `56c437b9b7ac` — لا يحمل سوى تعليق توليد CMake.
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/miniaudio_fader_tests.dir/miniaudio_fader_tests.c.obj` — **مفحوص كـ COFF object** — Blob: `cda70e7ed51f` — AMD64، GNU C11 16.2.0، `-O0` وDWARF.
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/rules.ninja` — **مفحوص** — Blob: `ecbf670d7b73` — أوامر compile/link مطلقة إلى UCRT64 GCC/G++.
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/wasapi_auto_diagnostic_test.dir/wasapi_auto_diagnostic_test.cpp.obj` — **مفحوص كـ COFF object** — Blob: `f613bca15dc1` — AMD64، GNU C++17 16.2.0.
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/wasapi_diagnostic_test.dir/wasapi_diagnostic_test.cpp.obj` — **مفحوص كـ COFF object** — Blob: `7dd53b8d4431` — AMD64، GNU C++17 16.2.0.
+- [x] `MyProject/build/windows-wasapi-diagnostic/CMakeFiles/wasapi_smoke_test.dir/wasapi_smoke_test.cpp.obj` — **مفحوص كـ COFF object** — Blob: `2480d3dcb0fd` — AMD64، GNU C++17 16.2.0.
 - [x] `MyProject/build/windows-wasapi-diagnostic/CTestTestfile.cmake` — **مفحوص** — Blob: `86af6d4feaba` — يسجل اختبارين فقط.
 - [x] `MyProject/build/windows-wasapi-diagnostic/DartConfiguration.tcl` — **مفحوص** — Blob: `cf79df38b176` — dashboard metadata محلي.
 - [x] `MyProject/build/windows-wasapi-diagnostic/Testing/Temporary/CTestCostData.txt` — **مفحوص** — Blob: `d4060b2261d1`.
 - [x] `MyProject/build/windows-wasapi-diagnostic/Testing/Temporary/LastTest.log` — **مفحوص** — Blob: `4a1181f0b9e5` — سجل CTest تاريخي؛ 10,690 فحص محرك وfader PASS.
 - [x] `MyProject/build/windows-wasapi-diagnostic/Testing/Temporary/LastTestRun/cdc50d26bb4b89118d998b5f5d843a21.stamp` — **مفحوص** — Blob الفارغ `e69de29bb2d1`.
 - [x] `MyProject/build/windows-wasapi-diagnostic/Testing/Temporary/LastTestRun/da37b6489af27208cf42a614be224afc.stamp` — **مفحوص** — Blob الفارغ `e69de29bb2d1`.
-- [ ] `MyProject/build/windows-wasapi-diagnostic/audio_tests.exe` — **غير مفحوص** (0%) — Blob: `97e4b3f0b6d3`
+- [x] `MyProject/build/windows-wasapi-diagnostic/audio_tests.exe` — **مفحوص كـ PE executable** — Blob: `97e4b3f0b6d3` — PE32+ AMD64 Console؛ links headless library.
 - [x] `MyProject/build/windows-wasapi-diagnostic/build.ninja` — **مفحوص** — Blob: `f7218829489e` — compile graph/flags/link targets موثقة.
 - [x] `MyProject/build/windows-wasapi-diagnostic/cmake_install.cmake` — **مفحوص** — Blob: `4274b39a8c41` — لا تظهر file(INSTALL) directives.
-- [ ] `MyProject/build/windows-wasapi-diagnostic/libaudio_engine.a` — **غير مفحوص** (0%) — Blob: `d19aaad90b31`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/libaudio_engine_headless.a` — **غير مفحوص** (0%) — Blob: `4de6c0e1d6d0`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/miniaudio_fader_tests.exe` — **غير مفحوص** (0%) — Blob: `4ab0ab791d1a`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/wasapi_auto_diagnostic_test.exe` — **غير مفحوص** (0%) — Blob: `53c0f9d4a070`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/wasapi_diagnostic_test.exe` — **غير مفحوص** (0%) — Blob: `1a9b15b45f72`
-- [ ] `MyProject/build/windows-wasapi-diagnostic/wasapi_smoke_test.exe` — **غير مفحوص** (0%) — Blob: `9a58e8776948`
+- [x] `MyProject/build/windows-wasapi-diagnostic/libaudio_engine.a` — **مفحوص كـ GNU COFF archive** — Blob: `d19aaad90b31` — يضم أربعة object members للمسار native.
+- [x] `MyProject/build/windows-wasapi-diagnostic/libaudio_engine_headless.a` — **مفحوص كـ GNU COFF archive** — Blob: `4de6c0e1d6d0` — يضم أربعة object members لمسار Headless.
+- [x] `MyProject/build/windows-wasapi-diagnostic/miniaudio_fader_tests.exe` — **مفحوص كـ PE executable** — Blob: `4ab0ab791d1a` — PE32+ AMD64 Console؛ C11 test binary.
+- [x] `MyProject/build/windows-wasapi-diagnostic/wasapi_auto_diagnostic_test.exe` — **مفحوص كـ PE executable** — Blob: `53c0f9d4a070` — PE32+ AMD64 Console؛ WASAPI/COM imports.
+- [x] `MyProject/build/windows-wasapi-diagnostic/wasapi_diagnostic_test.exe` — **مفحوص كـ PE executable** — Blob: `1a9b15b45f72` — PE32+ AMD64 Console؛ WASAPI/COM imports.
+- [x] `MyProject/build/windows-wasapi-diagnostic/wasapi_smoke_test.exe` — **مفحوص كـ PE executable** — Blob: `9a58e8776948` — PE32+ AMD64 Console؛ WASAPI/COM imports.
 
 ### H. الأصول المرجعية
 
@@ -1434,10 +1434,10 @@
 - مجموع الملاحظات الفنية المسجلة عبر الملفات: **206** (94 خارج `.orig` + 112 في `.orig`).
 
 - الملفات الفريدة المدرجة: **148 / 148**.
-- ملفات مفحوصة وفق معيار نوعها: **46 / 148 (31.08%)**.
+- ملفات مفحوصة وفق معيار نوعها: **72 / 148 (48.65%)**.
 - ملفات قيد الفحص: **8**.
-- ملفات لم تبدأ مراجعتها: **94**.
-- مراجعة مخرجات build/ المولّدة: **19 / 45 (42.22%)**؛ بقي 26.
+- ملفات لم تبدأ مراجعتها: **68**.
+- مراجعة مخرجات build/ المولّدة: **45 / 45 (100%)**؛ اكتملت المراجعة الساكنة لجميع العناصر المولّدة.
 - ملاحظات الجرد الأولية: **5**.
 - ملاحظات التدقيق الفني في CMakeLists.txt: **7**.
 - ملاحظات التدقيق الفني في audio.h: **20**.
@@ -1501,6 +1501,7 @@
 | 2027-01-02 | أدلة تشغيل WASAPI على main والفرع الحالي | مراجعة الملخصات المتاحة وملفات runtime الأساسية لجولات 184050 و190635 و195720 و200541 و203846 و203948 و204714 و205244. | خمس جولات لها summary مكتمل وثلاث محاولات غير مكتملة؛ النتائج والقيود مفصلة في القسم 30. بعض ملفات bundle والـ build artifacts الثنائية لم تُفحص سطراً بسطر ولا تُحتسب ضمن 27 ملفاً مكتملاً. |
 | 2027-01-02 | مخرجات CMake/Ninja المولّدة (الدفعة 1: 19 ملفاً) | مراجعة CMakeCache وcompiler/system metadata وCompilerId templates وConfigureLog وNinja graph وCTest/Dart/install metadata وسجل LastTest. | اكتملت مراجعة 19/45 ملفاً مولّداً؛ تأكدت إعدادات Windows x64 وGCC/G++ 16.2.0 وC11/C++17 الفعليين، ووجدت LastTest.log موثقاً 10,690 check دون فشل؛ لم تُشغّل اختبارات جديدة ولم تتغير ملفات المصدر. |
 | 2027-01-02 | Object/Executable في جذر MyProject (8 عناصر) | فحص COFF/PE headers وAMD64 architecture وsections/imports وبعض compiler/runtime strings؛ مقارنة Blob SHAs مع reference_artifacts وbuild outputs. | اكتمل الفحص الجنائي الأولي فقط؛ الثنائيات الثمانية قيد الفحص لغياب source commit/command line/verification SHA256. اكتُشف تكرار بايتياً مع reference_artifacts واختلاف عن بعض build outputs؛ لم يُشغّل أي ملف. |
+| 2027-01-02 | مخرجات CMake/Ninja المولّدة (الدفعة 2: 26 ملفاً) | تحليل بقية ABI/CompilerId PE probes، وجميع COFF objects، وملفات قواعد Ninja والـ cache marker، ومكتبات GNU archives، وملفات PE النهائية. | اكتملت مراجعة 45/45 من build/؛ ثبت فصل native/headless وربط اختبارات audio_tests بمكتبة Headless؛ لم يتم تشغيل أي ملف أو اختبار ولم تتغير المصادر. |
 
 ## 24. قواعد الحفاظ على السجل
 
@@ -1764,10 +1765,10 @@
 ### 31.3 الأعداد المعتمدة
 
 - الملفات والعناصر الفريدة في الجرد: 148.
-- ما اكتملت مراجعته وفق معيار نوعه: 46 (31.08%).
+- ما اكتملت مراجعته وفق معيار نوعه: 72 (48.65%).
 - ما هو قيد الفحص: 8.
-- ما لم تبدأ مراجعته: 94.
-- مخرجات البناء المولّدة التي تمت مراجعتها: 19 / 45 (42.22%).
+- ما لم تبدأ مراجعته: 68.
+- مخرجات البناء المولّدة التي تمت مراجعتها: 45 / 45 (100%).
 - الملاحظات الفنية: 206؛ منها 94 خارج miniaudio.h.orig و112 ضمن miniaudio.h.orig.
 - الملاحظات الجديدة في هذا التحديث: CR-V2CHANGE-0001 وCR-SCRIPT-0001..0003.
 - تم توسيع CR-AUTODIAG-0004 وINV-0002 وINV-0003 وINV-0001، وإضافة INV-0004 وINV-0005 من دون تكرار جذور موجودة.
@@ -1913,3 +1914,66 @@
 وتبيّن أن PROJECT_SHA256SUMS.txt يتضمن إدخالات `reference_artifacts/audio_*.o` و`reference_artifacts/*.exe`، لكنه لا يسجل مسارات الملفات المناظرة في جذر `MyProject/`. وبما أن Blob SHAs متطابقة بين كل زوج root/reference، فإن manifest يغطي محتوى النسخ الموجودة تحت reference_artifacts فقط من حيث المسار؛ ولا يثبت أن SHA256 المسجل أُعيد حسابه على النسخ الثنائية أو أنه صحيح حتى يتم التحقق الحسابي لاحقاً.
 
 **النتيجة:** يبقى INV-0005 قيداً على provenance وإدارة التكرار وليس finding برمجياً مؤكداً. لا حذف ولا إعادة تسمية ولا استبدال للثنائيات في هذه المرحلة. يظل المطلوب توفير command lines/build logs أو بيان استخراج موثوق يربط كل artifact بالمصدر والـ toolchain، ثم التحقق من manifest hashes.
+
+---
+
+## 34. مراجعة بقية مخرجات CMake/Ninja المولّدة — إغلاق مجموعة build/ (45/45)
+
+**النطاق:** تمت مراجعة العناصر الـ26 المتبقية من ملفات `build/windows-wasapi-diagnostic/` باستخدام قراءة metadata والـ COFF/PE/archive structure دون تشغيل أي executable أو library. بهذا اكتملت المراجعة الساكنة لكل ملفات هذه المجموعة وعددها 45/45.
+
+### 34.1 ملفات Compiler ABI وCompilerId
+
+- `CMakeDetermineCompilerABI_C.bin` و`CMakeDetermineCompilerABI_CXX.bin` ملفان PE32+ AMD64 Console، linker 2.47؛ لا يمثلان تطبيقات المشروع بل probes مولّدة أثناء اكتشاف ABI من CMake.
+- `CompilerIdC/a.exe` و`CompilerIdCXX/a.exe` كذلك PE32+ AMD64 Console، linker 2.47؛ نواتج مولّدة لتحديد هوية compiler/target/language mode. سجل `CMakeConfigureLog.yaml` يثبت نجاح compiler identification وABI checks، ولا نحتاج تشغيلها يدوياً.
+- `cmake.check_cache` ملف مولّد للتحقق من تبعية CMakeCache ولا يتضمن إعداداً مستقلاً أو منطق مشروع.
+- `rules.ninja` يحدد أوامر compile/link بصورة صريحة إلى `C:/msys64/ucrt64/bin/gcc.exe` و`g++.exe` وأدوات CMake/AR/Ranlib. هي قواعد مولّدة ومقيدة بالبيئة المحلية، وليست ملف toolchain قابل للنقل.
+
+### 34.2 COFF Object files للمحرك والاختبارات
+
+| المجموعة | الملف | الحجم | Sections / symbols | ما يثبته الفحص |
+|---|---|---:|---:|---|
+| audio_engine | audio_dsp.cpp.obj | 341,192 | 602 / 1,574 | COFF AMD64؛ GNU C++17 16.2.0؛ يحتوي DWARF debug sections ومسارات source/include مطلقة. |
+| audio_engine | audio_engine.cpp.obj | 1,057,322 | 1,500 / 3,926 | COFF AMD64؛ GNU C++17 16.2.0؛ Engine object مع debug info. |
+| audio_engine | audio_legacy.cpp.obj | 125,223 | 147 / 469 | COFF AMD64؛ GNU C++17 16.2.0. |
+| audio_engine | audio_wasapi.cpp.obj | 617,418 | 630 / 1,885 | COFF AMD64؛ native WASAPI object، GNU C++17 16.2.0. |
+| audio_engine_headless | audio_dsp.cpp.obj | 341,192 | 602 / 1,574 | Blob SHA مطابق تماماً للنسخة في audio_engine؛ لا يظهر تغير في هذا translation unit من macro. |
+| audio_engine_headless | audio_engine.cpp.obj | 1,057,430 | 1,500 / 3,926 | COFF AMD64؛ يختلف Blob SHA والحجم عن native engine object بمقدار 108 bytes. |
+| audio_engine_headless | audio_legacy.cpp.obj | 125,223 | 147 / 469 | COFF AMD64؛ يختلف Blob SHA عن native object رغم تساوي الحجم وعدد sections/symbols. |
+| audio_engine_headless | audio_wasapi.cpp.obj | 238,490 | 47 / 137 | COFF AMD64؛ أصغر كثيراً من native WASAPI object (617,418 bytes و1,885 symbols)، ومتسق مع compile define الخاص بـ Headless. |
+| audio_tests | audio_tests.cpp.obj | 674,555 | 971 / 2,541 | COFF AMD64؛ GNU C++17 16.2.0؛ build graph يمرر `AUDIO_EXTERNAL_BACKEND` لهذا target. |
+| miniaudio_fader_tests | miniaudio_fader_tests.c.obj | 2,029,478 | 15 / 3,506 | COFF AMD64؛ GNU C11 16.2.0 مع `-O0` وDWARF debug information. |
+| wasapi_auto_diagnostic_test | wasapi_auto_diagnostic_test.cpp.obj | 794,687 | 1,215 / 3,336 | COFF AMD64؛ GNU C++17 16.2.0، source path محفوظ في debug info. |
+| wasapi_diagnostic_test | wasapi_diagnostic_test.cpp.obj | 437,034 | 685 / 1,829 | COFF AMD64؛ GNU C++17 16.2.0. |
+| wasapi_smoke_test | wasapi_smoke_test.cpp.obj | 181,580 | 287 / 759 | COFF AMD64؛ GNU C++17 16.2.0. |
+
+### 34.3 مكتبتا المحرك الثابتتان
+
+- `libaudio_engine.a` هي GNU/COFF archive بحجم 2,200,668 bytes وتحتوي أربعة members: `audio_engine.cpp.obj` (1,057,322)، `audio_dsp.cpp.obj` (341,192)، `audio_legacy.cpp.obj` (125,223)، `audio_wasapi.cpp.obj` (617,418).
+- `libaudio_engine_headless.a` هي GNU/COFF archive بحجم 1,813,690 bytes وتحتوي أربعة members: `audio_engine.cpp.obj` (1,057,430)، `audio_dsp.cpp.obj` (341,192)، `audio_legacy.cpp.obj` (125,223)، `audio_wasapi.cpp.obj` (238,490).
+- `build.ninja` يبين أن `audio_engine_headless` و`audio_tests` يبنيان مع `-DAUDIO_EXTERNAL_BACKEND`، بينما `audio_engine` يبني backend الأصلي. `audio_tests.exe` يرتبط بـ `libaudio_engine_headless.a`؛ أما WASAPI auto/manual/smoke targets فترتبط بـ `libaudio_engine.a`.
+- كون `audio_dsp.cpp.obj` متطابقاً بين الأرشيفين، مع اختلاف engine/legacy/wasapi objects، لا يبدو خطأ بذاته؛ تختلف الوحدات فقط حيث تؤثر تعريفات البناء/المسار. الاختلاف الكبير في WASAPI object متوافق مع headless backend، ولا يثبت خللاً تنفيذياً.
+
+### 34.4 ملفات PE النهائية
+
+| الملف | الحجم | البنية والاعتماديات |
+|---|---:|---|
+| audio_tests.exe | 1,728,113 | PE32+ AMD64 Console، 17 sections، linker 2.47؛ يستورد libstdc++/libgcc/libwinpthread وWindows CRT؛ يرتبط بمسار Headless. |
+| miniaudio_fader_tests.exe | 1,779,422 | PE32+ AMD64 Console، 17 sections، linker 2.47؛ C11 test executable، لا يستورد libstdc++ أو libwinpthread. |
+| wasapi_auto_diagnostic_test.exe | 2,581,774 | PE32+ AMD64 Console، 17 sections؛ imports تشمل ole32 وMinGW runtimes. |
+| wasapi_diagnostic_test.exe | 1,827,821 | PE32+ AMD64 Console، 17 sections؛ imports تشمل ole32 وMinGW runtimes. |
+| wasapi_smoke_test.exe | 1,667,000 | PE32+ AMD64 Console، 17 sections؛ imports تشمل ole32 وMinGW runtimes. |
+
+**قيد النشر:** هذه الملفات التنفيذية ليست standalone في بيئة Windows نظيفة؛ بعضُها يعتمد على `libstdc++-6.dll` و`libgcc_s_seh-1.dll` و`libwinpthread-1.dll` إضافة إلى UCRT/Windows system DLLs. هذا متوقع في بناء MSYS2 ديناميكي ولا يعد عيباً إذا شُغّلت ضمن بيئة MSYS2 المناسبة؛ لكنه شرط توزيع/تشغيل يجب أخذه في الاعتبار إذا صارت هذه البرامج أدوات مستقلة خارج بيئة التطوير.
+
+### 34.5 التقييم والحدود
+
+1. فصل native/headless واضح في build graph، وارتباط `audio_tests.exe` بمكتبة Headless يمنع الحاجة إلى جهاز صوت لاختبارات المحرك offline؛ أما اختبارات WASAPI فتستخدم المكتبة الأصلية. لا يظهر خلل في بنية الربط من هذه الملفات وحدها.
+2. جميع COFF objects في build/ تحمل machine AMD64 وtimestamp=0، وتحتوي معظم C++ objects على DWARF info. لا نستخدم timestamp=0 لإثبات زمن البناء؛ هذا شائع مع deterministic/reproducible COFF outputs.
+3. جميع PE executables في هذه المجموعة PE32+ AMD64 Console. Compiler ABI/CompilerId binaries هي probes مولّدة، وليست اختبارات مشروع أو أدلة على تشغيل WASAPI.
+4. Import tables تكشف اعتماد برامج C++ على MinGW runtime DLLs وWASAPI tools على ole32. لا يوجد هنا packaging/deployment manifest يضمن توفير هذه DLLs خارج MSYS2.
+5. لم تُشغّل أي binaries أو اختبارات؛ هذه مراجعة بنيوية للملفات/metadata فقط. نجاح LastTest.log يبقى نتيجة تاريخية منفصلة موثقة في القسم 32.
+6. لا تُغلق ملاحظات الكود أو مشاكل WASAPI بسبب اكتمال فحص مخرجات build؛ هذا إغلاق لجرد artifacts فقط.
+
+### 34.6 إغلاق مجموعة build/
+
+**اكتملت مراجعة 45/45 ملفاً مولّداً تحت `MyProject/build/windows-wasapi-diagnostic/` وفق معيار نوع كل ملف.** بقيت الملفات الثمانية في جذر المشروع `[~]` لأن provenance/command lines الخاصة بها لم تُحسم، وبقيت 68 عنصراً آخر خارج هذه المجموعة لم تبدأ مراجعتها. لا توجد ملاحظة فنية جديدة نتيجة فحص هذه الدفعة؛ إجمالي الملاحظات يبقى 206.
