@@ -3951,3 +3951,72 @@ std::atomic<uint64_t> الحالي يكتب من render وقد لا يكون loc
 لم يتم CMake configure أو Build أو CTest أو تشغيل executable أو sanitizer. لم تتغير حزم RP-02 إلى RP-08 في هذا الـCommit.
 
 الحالة: **اكتمل توحيد حدود D-06 على مستوى المصدر والاختبارات المعدة؛ RP-01 ما زالت مفتوحة بسبب D-10 ومراجعة الإغلاق الساكنة التكاملية.**
+
+
+## 52. RP-01 — استكمال D-08، وقياس Impl، وتصحيح توافق MAX_* مع preprocessor
+
+**تاريخ التنفيذ:** 2027-01-02  
+**الفرع:** `comprehensive-code-review`
+
+### 52.1 استكمال دلالة EngineStats (D-08)
+
+**Commits المصدرية:**
+- إضافة العدادات التجميعية: `6dc043bc9c3ae37377781679ae2325e32f60a053`
+- تقوية حالات الاختبار regular/ambient/tails: `93ea07e767254542a29bfd1b74dbda89b05d9159`
+- ضمان وجود tail حي عند الاختبار: `5cb931962fc741941dee2a1749e58d065946a699`
+
+أضيف إلى `EngineStats`:
+- `activeAmbientVoices`: مجموع ambient 2D و3D.
+- `activeTotalVoices`: مجموع الأصوات العادية وambient.
+
+مع الإبقاء على الحقول التفصيلية `activeAmbient2D` و`activeAmbient3D`، ومعنى `activeVoices` القديم: regular voices بما فيها tails، دون احتساب ambient slots.
+
+تُحسب المجاميع في نهاية render block وتُنشر في ذرات `uint32_t`؛ ويقرأها `getStats()` كعدادات telemetry تقريبية متزامنة بشكل مستقل، ولا يدعي API أن جميع حقول EngineStats لقطة transactionally consistent واحدة.
+
+### 52.2 استكمال اختبارات حالات EngineStats
+
+وُسّع `testAmbientStatsSeparateFromRegularVoices()` ليغطي:
+1. ambient-only: `activeVoices == 0`، وambient counts ومجموعها و`activeTotalVoices`.
+2. regular-only ضمن `testEngineLifecycleAndPlayback()`: لا ambient، و`activeTotalVoices == activeVoices`.
+3. mixed: regular + ambient، والتحقق من `activeTotalVoices == activeVoices + activeAmbientVoices`.
+4. fading stolen tail: يشغل الاختبار الصوت الأول ويمنحه render block لرفع envelope قبل سرقته؛ ثم يتحقق من وجود regular main voice وtail حي مع ambient channels.
+5. stop/fade ثم immediate stop: التحقق من بقاء علاقة المجموع صحيحة أثناء fade، ثم رجوع جميع العدادات إلى الصفر بعد الإيقاف الفوري.
+
+لم تُشغّل هذه الاختبارات.
+
+### 52.3 مقياس حجم Engine::Impl — CR-INTERNAL-0007
+
+أضيف `testEngineImplFootprintMetric()` إلى `audio_tests.cpp`:
+- يحسب `sizeof(EngineTestAccess::Impl)` عبر test-access الداخلي.
+- يطبع الحجم بالبايت أثناء تشغيل الاختبار.
+- لا يغير سعات commands أو updates أو owners، ولا يقللها قبل توفر قياسات واقعية.
+
+هذه إضافة أداة قياس، وليست قياساً مكتملًا. لا توجد قيمة فعلية موثوقة حتى الآن لأن الاختبارات لم تُترجم أو تُشغّل على أي ABI. يجب جمع النتائج لاحقاً على Windows x64 و32-bit وARM المستهدف، ثم اتخاذ قرار مستقل حول عدد مثيلات المحرك والضغط على الذاكرة. لا نستخدم حجم ABI واحداً لاستنتاج الأحجام على بقية المنصات.
+
+### 52.4 تصحيح MAX_CHANNEL ليكون preprocessor-safe — استكمال D-09
+
+**Commit:** `29199e1d2e365eb93b1317e19388a6a2af1c7932`
+
+- بقيت الماكروز `MAX_CHANNEL` و`MAX_RADIUS` و`MIN_RADIUS` محمية بـ `#ifndef`.
+- تغير default `MAX_CHANNEL` من تعبير C++ `static_cast<int>(audio::kMaxVoices)` إلى integer literal `64`.
+- أصبح default macro قابلاً للاستخدام في `#if`، كما يطلب D-09، مع الإبقاء على قيمة التوافق الافتراضية الحالية.
+- أضيفت شروط `#if` في اختبار المستهلك للتأكد من أن القيم التي عرّفها التطبيق مسبقاً لا تستبدلها `audio.h`، وأنها قابلة للاستخدام في preprocessor expressions.
+- بقي `MAX_RADIUS=6000` و`MIN_RADIUS=512` كقيم integer literals وحواجزها موجودة.
+
+### 52.5 بصمات الملفات بعد آخر دفعة
+
+| الملف | Blob SHA |
+|---|---|
+| `audio.h` | `38f6623f83d2374fc1855191906034a5c1bd6399` |
+| `audio_internal.h` | `9e9b9b5fbefeeac2459b9bfce9ced4e6a9501c17` |
+| `audio_engine.cpp` | `c22174611b7d54119adf25266de8019350970a7d` |
+| `audio_tests.cpp` | `87ef076d78a7d54dde256dd9c78dd067cf6c5e17` |
+
+### 52.6 الحالة
+
+- أُكمل تنفيذ D-08 وفق العقد الأصلي مع الحفاظ على توافق `activeVoices`.
+- أضيف مقياس `sizeof(Engine::Impl)`، لكن القياسات متعددة الـABI ما زالت pending إلى حين بوابة الاختبارات.
+- أُصلح default `MAX_CHANNEL` ليكون literal صحيحاً للـpreprocessor.
+- لم يتم Build أو CTest أو تشغيل أي executable أو sanitizer.
+- ما زال D-10 الخاص بتخزين POSIX semaphore في `MyProject/miniaudio.h` غير مطبق؛ لم تتغير بصمة الملف الكبيرة.
+- الحالة: **D-08 ووسيلة قياس CR-INTERNAL-0007 وتصحيح preprocessor ضمن D-09 مطبقة مصدرّياً؛ RP-01 لا تزال مفتوحة بسبب D-10 والمراجعة الساكنة التكاملية النهائية.**
