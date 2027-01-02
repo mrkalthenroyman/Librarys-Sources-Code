@@ -32,7 +32,6 @@ static_assert(MIN_RADIUS == 170, "audio.h must not override an application MIN_R
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <cstdio>
 #include <cstdlib>
 #include <limits>
 #include <mutex>

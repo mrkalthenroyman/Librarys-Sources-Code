@@ -134,6 +134,8 @@ struct AudioConfig {
     float attenuationRef = kAttenuationRef;
 };
 struct EngineStats {
+    // Relaxed telemetry snapshot; independently updated counters may reflect adjacent render blocks.
+    // Activity counts are sampled after a render block and include slots still fading out.
     // activeVoices counts regular voices and their tails, but excludes ambient channels.
     // activeAmbientVoices is the combined ambient count; activeTotalVoices is their sum with activeVoices.
     std::size_t activeVoices = 0, stolenVoices = 0, pendingReclaims = 0;
