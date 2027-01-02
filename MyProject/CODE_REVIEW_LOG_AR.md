@@ -61,9 +61,9 @@
 | ملفات Object/Executable في جذر المشروع | 8 | 8 قيد الفحص؛ فحصنا النوع والمعمارية وبعض بيانات toolchain، وبقي ربط provenance/مصدر البناء |
 | نواتج البناء المولّدة داخل build/ | 45 | 45 ملفاً تمت مراجعتها وفق نوعها (100%) |
 | الأصول المرجعية | 10 | 10 ملفات مكتملة (100%)؛ تم التحقق الحسابي من SHA-256 لجميع العناصر التسعة في reference SHA256SUMS ومن بصمة ملف القائمة في PROJECT_SHA256SUMS |
-| نتائج الاختبارات الموجودة على فرع V3 | 27 | 0% — غير مفحوص |
+| نتائج الاختبارات الموجودة على فرع V3 | 27 | 27 ملفاً مكتمل المراجعة (100%) — راجع القسم 36 |
 | نتائج إضافية على main | 33 | 0% — غير مفحوص |
-| **الإجمالي الفريد عبر اللقطتين** | **148** | **80 مكتملاً (54.05%)؛ 8 قيد الفحص؛ 60 لم تبدأ مراجعتها** |
+| **الإجمالي الفريد عبر اللقطتين** | **148** | **107 مكتملة (72.30%)؛ 8 قيد الفحص؛ 33 لم تبدأ مراجعتها** |
 
 > بعض العناصر ملفات ثنائية أو مولّدة؛ تُغلق مراجعتها وفق معيار مناسب لنوعها، ولا تُحتسب قراءة سطرية لها. الملفات الأربعة ذات المحتوى المختلف تمثل نسختين يجب مقارنتهما، لا مسارين منفصلين.
 
@@ -202,33 +202,33 @@
 
 سجلات البيئة والبناء والتشغيل والملخصات المرفوعة على فرع V3.
 
-- [ ] `MyProject/test-results/windows-wasapi-20270101-184050/00_environment.txt` — **غير مفحوص** (0%) — Blob: `a673e17a67a6`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-184050/01_audio_devices_before.txt` — **غير مفحوص** (0%) — Blob: `1c8144cc4fae`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-184050/01_build.txt` — **غير مفحوص** (0%) — Blob: `94efe730fdc4`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-184050/01_cmake_configure.txt` — **غير مفحوص** (0%) — Blob: `1d87c4fe9142`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-184050/02_offline_tests.txt` — **غير مفحوص** (0%) — Blob: `27f4f68087bb`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-184050/03_wasapi_runtime.txt` — **غير مفحوص** (0%) — Blob: `729fd721c802`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-184050/04_console_transcript.txt` — **غير مفحوص** (0%) — Blob: `560dc3495768`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-184050/05_audio_devices_after.txt` — **غير مفحوص** (0%) — Blob: `8f09d5fc6d14`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-184050/06_summary.txt` — **غير مفحوص** (0%) — Blob: `6743d3771014`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-190635/00_environment.txt` — **غير مفحوص** (0%) — Blob: `93883251b192`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-190635/01_audio_devices_before.txt` — **غير مفحوص** (0%) — Blob: `76267aa8a3f4`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-190635/01_build.txt` — **غير مفحوص** (0%) — Blob: `17da7c3a154d`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-190635/01_cmake_configure.txt` — **غير مفحوص** (0%) — Blob: `c7fc79d7a823`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-195720/00_environment.txt` — **غير مفحوص** (0%) — Blob: `51785b765e68`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-195720/01_audio_devices_before.txt` — **غير مفحوص** (0%) — Blob: `761272414982`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-195720/01_build.txt` — **غير مفحوص** (0%) — Blob: `29982bf03445`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-195720/01_cmake_configure.txt` — **غير مفحوص** (0%) — Blob: `1db9d6709d5f`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-200541/00_environment.txt` — **غير مفحوص** (0%) — Blob: `454efa08933e`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-200541/01_audio_devices_before.txt` — **غير مفحوص** (0%) — Blob: `67e48e6be615`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-200541/01_build.txt` — **غير مفحوص** (0%) — Blob: `ac1e57f74d72`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-200541/01_cmake_configure.txt` — **غير مفحوص** (0%) — Blob: `c7fc79d7a823`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-200541/02_offline_tests.txt` — **غير مفحوص** (0%) — Blob: `72faff781c66`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-200541/03_wasapi_auto_runtime.txt` — **غير مفحوص** (0%) — Blob: `8f2acdcacca6`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-200541/04_console_transcript.txt` — **غير مفحوص** (0%) — Blob: `8f2acdcacca6`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-200541/05_audio_devices_after.txt` — **غير مفحوص** (0%) — Blob: `486793f2188e`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-200541/06_summary.txt` — **غير مفحوص** (0%) — Blob: `1ad384b82537`
-- [ ] `MyProject/test-results/windows-wasapi-20270101-200541/07_upload_this.txt` — **غير مفحوص** (0%) — Blob: `7ec5eb90fda2`
+- [x] `MyProject/test-results/windows-wasapi-20270101-184050/00_environment.txt` — **مفحوص** — Blob: `a673e17a67a6` — MSYS2 UCRT64 / GCC-G++ 16.2.0 / Windows x64.
+- [x] `MyProject/test-results/windows-wasapi-20270101-184050/01_audio_devices_before.txt` — **مفحوص** — Blob: `1c8144cc4fae` — لقطة أجهزة قبل V1.
+- [x] `MyProject/test-results/windows-wasapi-20270101-184050/01_build.txt` — **مفحوص** — Blob: `94efe730fdc4` — 18 خطوة build اكتملت.
+- [x] `MyProject/test-results/windows-wasapi-20270101-184050/01_cmake_configure.txt` — **مفحوص** — Blob: `1d87c4fe9142` — Configure ناجح / Threads found.
+- [x] `MyProject/test-results/windows-wasapi-20270101-184050/02_offline_tests.txt` — **مفحوص** — Blob: `27f4f68087bb` — CTest 2/2.
+- [x] `MyProject/test-results/windows-wasapi-20270101-184050/03_wasapi_runtime.txt` — **مفحوص** — Blob: `729fd721c802` — WASAPI_DIAGNOSTIC_V1; Phase2 disconnect skipped; recovery=0; INCONCLUSIVE.
+- [x] `MyProject/test-results/windows-wasapi-20270101-184050/04_console_transcript.txt` — **مفحوص** — Blob: `560dc3495768` — يتضمن إدخالات المستخدم وتخطي Phase2 وقبول D في Phase3.
+- [x] `MyProject/test-results/windows-wasapi-20270101-184050/05_audio_devices_after.txt` — **مفحوص** — Blob: `8f09d5fc6d14` — لقطة أجهزة بعد V1؛ لا تثبت التبديل السابق أو حدوث recovery.
+- [x] `MyProject/test-results/windows-wasapi-20270101-184050/06_summary.txt` — **مفحوص** — Blob: `6743d3771014` — BASIC_TESTS_PASS / HOTSWAP_RESULT=INCONCLUSIVE_NO_RECOVERY_COUNTER.
+- [x] `MyProject/test-results/windows-wasapi-20270101-190635/00_environment.txt` — **مفحوص** — Blob: `93883251b192` — MSYS2 UCRT64 / GCC-G++ 16.2.0.
+- [x] `MyProject/test-results/windows-wasapi-20270101-190635/01_audio_devices_before.txt` — **مفحوص** — Blob: `76267aa8a3f4` — لقطة PnP قبل محاولة البناء.
+- [x] `MyProject/test-results/windows-wasapi-20270101-190635/01_build.txt` — **مفحوص** — Blob: `17da7c3a154d` — compile fail: incomplete IAudioMeterInformation + enum warnings.
+- [x] `MyProject/test-results/windows-wasapi-20270101-190635/01_cmake_configure.txt` — **مفحوص** — Blob: `c7fc79d7a823` — configure مختصر؛ build هو الذي فشل.
+- [x] `MyProject/test-results/windows-wasapi-20270101-195720/00_environment.txt` — **مفحوص** — Blob: `51785b765e68` — MSYS2 UCRT64 / GCC-G++ 16.2.0.
+- [x] `MyProject/test-results/windows-wasapi-20270101-195720/01_audio_devices_before.txt` — **مفحوص** — Blob: `761272414982` — لقطة PnP قبل محاولة البناء.
+- [x] `MyProject/test-results/windows-wasapi-20270101-195720/01_build.txt` — **مفحوص** — Blob: `29982bf03445` — 20 خطوة بدأت؛ فشل compile على IAudioMeterInformation incomplete.
+- [x] `MyProject/test-results/windows-wasapi-20270101-195720/01_cmake_configure.txt` — **مفحوص** — Blob: `1db9d6709d5f` — Configure وABI checks ناجحة؛ الفشل لاحق في build.
+- [x] `MyProject/test-results/windows-wasapi-20270101-200541/00_environment.txt` — **مفحوص** — Blob: `454efa08933e` — MSYS2 UCRT64 / GCC-G++ 16.2.0 / Windows x64.
+- [x] `MyProject/test-results/windows-wasapi-20270101-200541/01_audio_devices_before.txt` — **مفحوص** — Blob: `67e48e6be615` — لقطة قبل التشغيل؛ Realtek default endpoint.
+- [x] `MyProject/test-results/windows-wasapi-20270101-200541/01_build.txt` — **مفحوص** — Blob: `ac1e57f74d72` — سجل incremental يبين ربط fader وinteractive targets فقط؛ لا يثبت وحده إعادة بناء V2 auto executable.
+- [x] `MyProject/test-results/windows-wasapi-20270101-200541/01_cmake_configure.txt` — **مفحوص** — Blob: `c7fc79d7a823` — configure output مقتضب؛ source runtime banner هو V2.
+- [x] `MyProject/test-results/windows-wasapi-20270101-200541/02_offline_tests.txt` — **مفحوص** — Blob: `72faff781c66` — CTest 2/2 فقط.
+- [x] `MyProject/test-results/windows-wasapi-20270101-200541/03_wasapi_auto_runtime.txt` — **مفحوص** — Blob: `8f2acdcacca6` — V2; no transition; recovery=0; BASIC_RESULT=PASS فقط.
+- [x] `MyProject/test-results/windows-wasapi-20270101-200541/04_console_transcript.txt` — **مفحوص** — Blob: `8f2acdcacca6` — مطابق بايتياً لسجل runtime؛ ليس تأكيداً مستقلاً.
+- [x] `MyProject/test-results/windows-wasapi-20270101-200541/05_audio_devices_after.txt` — **مفحوص** — Blob: `486793f2188e` — مطابق لقطة البداية عدا CapturedAt؛ endpoint وحالة الأجهزة نفسها.
+- [x] `MyProject/test-results/windows-wasapi-20270101-200541/06_summary.txt` — **مفحوص** — Blob: `1ad384b82537` — V2 INCONCLUSIVE; backend basic health passed.
+- [x] `MyProject/test-results/windows-wasapi-20270101-200541/07_upload_this.txt` — **مفحوص** — Blob: `7ec5eb90fda2` — bundle يجمع 9 ملفات فردية؛ runtime/transcript مكرران؛ لا يعد دليلاً جديداً مستقلاً.
 
 ### J. ملفات نتائج الاختبار الموجودة فقط على main (33 ملفاً)
 
@@ -808,6 +808,7 @@
 | CR-DIAG-0002 | 278–307 | one-shot قد ينتهي قبل تنفيذ إجراء الفصل / متوسطة | يُنشأ one-shot بطول 60 ثانية ويُدرج قبل استدعاء `waitForAction()` الذي ينتظر إدخال المستخدم دون مهلة. إذا احتاج المستخدم أكثر من 60 ثانية لفصل/تعطيل الجهاز، تنتهي النغمة قبل وقوع الحدث؛ ثم يبدأ `monitor()` بعد أن يعلن المستخدم أن الإجراء اكتمل. بذلك قد لا توجد أي one-shot نشطة أثناء إعادة فتح الجهاز، رغم أن التقرير يسجل `ONE_SHOT_PROBE_STARTED` و`AFTER_DISCONNECT_ONE_SHOT_CHECK`. لا يتم فحص حالة `oneShotHandle` بعد التعافي ولا وجود output للصوت تحديداً. | لا تبدأ مؤقت probe قبل انتظار المستخدم. اطلب الجاهزية أولاً، ثم ابدأ probe بفترة كافية/looped controlled source مباشرةً قبل طلب التنفيذ الفوري، أو استخدم probe loopable ويوقفه البرنامج بعد انتهاء نافذة المراقبة. سجّل/تحقق من أن الصوت كان نشطاً عند لحظة الانقطاع وعند أول render بعد recovery، ولا تكتف بنجاح enqueue. اختبر تأخير المستخدم أكثر من مدة probe الحالية. | مفتوحة — نافذة الإجراء البشري غير محدودة مقابل probe محدودة. |
 | CR-DIAG-0003 | 262–271، 292–307، 309–319، 327–347 | نسبة recovery إلى مرحلة المستخدم غير محكمة / متوسطة | `beforeSwitchRecoveries` و`beforeDisconnectRecoveries` و`beforeReconnectRecoveries` تُلتقط قبل عرض prompt وانتظار المستخدم. الزمن بين baseline وقيام المستخدم بالإجراء غير محدد؛ لذلك أي recovery يقع أثناء الانتظار قبل أن يبدل المستخدم الجهاز/يفصله/يعيده سيظهر ضمن phase delta وكأنه مرتبط بالإجراء. ثم يحسب `HOTSWAP_RESULT` من `finalStats.deviceRecoveries > 0` بصورة كلية ولا يستخدم deltas المسجلة في القرار؛ كما أن exit code النهائي يعيد 0 متى نجح `basicPass` حتى إن لم تحدث recovery في أي مرحلة. التقرير إذن يجمع deltas للمراجعة اليدوية لكنه لا يثبت causality ولا يجعل حالة hot-swap قابلة للتمييز آلياً عن basic health. | خذ baseline الخاص بكل مرحلة بعد تأكيد المستخدم أنه أكمل الإجراء مباشرةً وقبل نافذة monitor، أو أضف علامة زمنية واضحة قبل وبعد الإجراء. اجعل النتيجة التفصيلية مستقلة عن `BASIC_RESULT`، وقرر صراحةً هل exit code يمثل صحة backend فقط أم نجاح سيناريو hot-swap. إذا كان المطلوب automation قابل للفرز، استخدم exit code منفصلاً أو ملف نتيجة فيه basic/recovery status لكل مرحلة. اختبر recovery أثناء prompt وقبل الإجراء، وrecovery أثناء monitor، وعدم recovery مطلقاً. | مفتوحة — phase attribution وexit contract لا يمثلان تحققاً من التعافي لكل إجراء. |
 | CR-DIAG-0004 | 166–178، 211–347 في `wasapi_diagnostic_test.cpp`؛ و16–46، 51–153 في `wasapi_smoke_test.cpp` | لا توجد exception boundary للبرنامج / منخفضة إلى متوسطة | `makeTone()` ينشئ `std::vector`، وبناء السجلات يستخدم `std::string`/`std::ostringstream`، والـ Logger ينشئ نص timestamp ويكتب عبر streams. هذه العمليات يمكن أن ترمي `std::bad_alloc` أو `std::length_error` أو استثناءات stream إذا فُعّلت exceptions. لا يوجد `try/catch` حول `main` أو مراحل التجربة؛ لذلك قد يخرج البرنامج دون سجل منظم أو تنفيذ مسار توقف/إغلاق المحرك عند فشل تخصيص بعد `initialize()`. بعض الموارد لها destructors، لكن لا توجد guard مخصصة تربط shutdown/النتيجة/ملف السجل بكل مسارات الاستثناء. | أضف top-level exception boundary مع RAII لإغلاق المحرك وتسجيل النتيجة، مع ضمان أن معالجة OOM نفسها لا تعتمد على تخصيصات جديدة. يمكن أيضاً حصر catch حول بناء الصوت/الرسائل وإرجاع status واضح. اختبر fault injection بعد initialize وقبل/أثناء makeTone وlogging. | مفتوحة — استثناءات التخصيص لا تتحول إلى فشل تشخيصي مضبوط. |
+| CR-DIAG-0005 | 293–319 في `wasapi_diagnostic_test.cpp`؛ تشغيل V1 `184050` | مرحلة إعادة التوصيل قد تُسجّل مكتملة دون مرحلة فصل سابقة / منخفضة | إذا اختار المستخدم `S` في PHASE_2، يوقف الاختبار one-shot ويكتب `PHASE_2_DISCONNECT_SKIPPED`، لكنه يستمر إلى PHASE_3 ويقبل `D` كـ `USER_ACTION_COMPLETED phase=PHASE_3_ENDPOINT_RECONNECT` ثم يسجل snapshots باسم `AFTER_ENDPOINT_RECONNECT` ويحسُب recovery delta. التعليمات تقول للمستخدم أن يختار `S` إذا تخطى الفصل، لكن الكود لا يفرض ذلك ولا يمنع حالة انتقال غير صالحة. سجل 184050 يثبت وقوعها: Phase2 skipped، one-shot cancelled، ثم Phase3 completed، بينما لم يحدث فصل سابق في هذا التشغيل؛ recovery ظل صفراً والنتيجة النهائية INCONCLUSIVE، لذا لا نعد هذه الجولة نجاحاً كاذباً، لكن سجل المرحلة الثالثة يصف إجراءً لم تسبقه مرحلة فصل موثقة وقد يضلل التحليل اللاحق. | نمذج مراحل الاختبار كآلة حالات. عند تخطي PHASE_2، اجعل PHASE_3 skipped تلقائياً أو ارفض `D` برسالة تشرح أن إعادة التوصيل غير صالحة دون فصل سابق. سجل `PHASE_3_NOT_APPLICABLE` منفصلاً عن `PHASE_3_RECONNECT_SKIPPED`، ولا تسجل AFTER_ENDPOINT_RECONNECT في هذه الحالة. أضف تحققاً ثابتاً لترتيب phase transitions، واختبر completed/skip/error combinations. | مفتوحة — نزاهة تسلسل المراحل والسجل. |
 
 ### 18.2 ملاحظات سابقة تمتد إلى هذا الملف — لا نكرر جذورها
 
@@ -1362,7 +1363,7 @@
 | `REVIEW_REPORT_AR.md` | `CR-REPORT-0001` إلى `CR-REPORT-0005` | 5 |
 | `miniaudio_fader_tests.c` | `CR-FADETEST-0001` إلى `CR-FADETEST-0003` | 3 |
 | `wasapi_auto_diagnostic_test.cpp` | `CR-AUTODIAG-0001` إلى `CR-AUTODIAG-0010` | 10 |
-| `wasapi_diagnostic_test.cpp` | `CR-DIAG-0001` إلى `CR-DIAG-0004` | 4 |
+| `wasapi_diagnostic_test.cpp` | `CR-DIAG-0001` إلى `CR-DIAG-0005` | 5 |
 | `wasapi_smoke_test.cpp` | `CR-SMOKE-0001` إلى `CR-SMOKE-0003` | 3 |
 | `WASAPI_AUTO_V2_CHANGELOG_AR.md` | `CR-V2CHANGE-0001` | 1 |
 | `tools/run-windows-wasapi-diagnostic.sh` | `CR-SCRIPT-0001` إلى `CR-SCRIPT-0003` | 3 |
@@ -1372,7 +1373,7 @@
 ### الملاحظات الأولية الناتجة عن الجرد فقط
 
 - **INV-0001 — ملفات بناء مولّدة متتبعة داخل المستودع:** يوجد 45 ملفاً تحت `MyProject/build/windows-wasapi-diagnostic/` في لقطة V3، إضافة إلى ملفات object/executable في جذر المشروع وأصول مرجعية ثنائية. تمت مراجعة 19 من ملفات build/، وأظهرت ملفات CMake/Ninja أنها تحتوي مسارات Windows مطلقة إلى `C:/Users/.../Desktop/MyProject` وأدوات MSYS2 UCRT64، ولذلك لا تصلح كبيئة بناء قابلة للنقل بين checkout أو أجهزة مختلفة؛ كما فسرت CMakeCache القديم فشل 203846 بعد نقل المجلد. بقيت 26 من ملفات build/ والملفات الثنائية في الجذر/الأصول دون مراجعة. نحتاج لاحقاً قراراً موثقاً بشأن .gitignore وحفظ manifests/سجلات النتائج فقط، ولا نحذف شيئاً الآن.
-- **INV-0002 — انقسام V2/V3 بين الفروع وربط نتائج التشغيل بمصدرها:** مصدر V2 في main Blob SHA=03221f7893a8، ومصدر V3 في comprehensive-code-review Blob SHA=162355022b35. سجلات 200541 و203948 و204714 تحمل WASAPI_AUTO_DIAGNOSTIC_V2؛ وسجل 205244 يحمل WASAPI_AUTO_DIAGNOSTIC_V3 ومسار تشغيله يشير إلى نسخة مشروع V3 منفصلة. لا يُنسب أي سجل إلى إصدار آخر اعتماداً على branch الرفع وحده. نتيجة 205244 دليل V3 على مستوى banner ومخرجات البرنامج، لكن commit المصدر الدقيق وhash الملف التنفيذي غير مضمنين في الملخص. ينبغي مستقبلاً تسجيل source commit وsource Blob SHA وexecutable SHA256 مع كل تشغيل.
+- **INV-0002 — انقسام V2/V3 بين الفروع وربط نتائج التشغيل بمصدرها:** مصدر V2 في main Blob SHA=03221f7893a8، ومصدر V3 في comprehensive-code-review Blob SHA=162355022b35. سجلات 200541 و203948 و204714 تحمل WASAPI_AUTO_DIAGNOSTIC_V2؛ وسجل 205244 يحمل WASAPI_AUTO_DIAGNOSTIC_V3 ومسار تشغيله يشير إلى نسخة مشروع V3 منفصلة. لا يُنسب أي سجل إلى إصدار آخر اعتماداً على branch الرفع وحده. نتيجة 205244 دليل V3 على مستوى banner ومخرجات البرنامج، لكن commit المصدر الدقيق وhash الملف التنفيذي غير مضمنين في الملخص. كذلك سجل build الخاص بـ 200541 يحتوي خطوتي linking فقط لـ miniaudio_fader_tests وwasapi_diagnostic_test ولا يعرض compile/link صريحاً لـ wasapi_auto_diagnostic_test.exe؛ قد يكون الهدف up-to-date في Ninja، لذا لا يثبت هذا أن الملف لم يُبنَ في invocation، لكنه لا يوفر provenance كافياً لربط runtime V2 ببناء محدد. يلزم حفظ مسار executable وSHA-256 وsource commit/Blob SHA مع كل تشغيل. ينبغي مستقبلاً تسجيل source commit وsource Blob SHA وexecutable SHA256 مع كل تشغيل.
 - **INV-0003 — محاولة 203846 توقفت عند CMake configure بسبب cache من مجلد مشروع مختلف:** تحتوي الجولة على ملفات البيئة ولقطة الأجهزة قبل التشغيل وملف configure فقط. يذكر configure أن CMakeCache سبق إنشاؤه تحت Desktop/MyProject بينما أُعيد تشغيل المشروع من Desktop/MyProjects، وأن مسار source لا يطابق CMakeLists الحالي. لذلك لم تصل الجولة إلى build أو CTest أو WASAPI، ولم تُنشأ لقطة بعد التشغيل أو summary أو upload bundle. هذا فشل تهيئة بسبب cache/نقل مجلد البناء، وليس فشلاً في compile أو WASAPI.
 - **INV-0004 — لا يتوفر تاريخ كافٍ لإثبات ما قبل إصلاح DeviceNotifier:** المصدر الحالي في audio_wasapi.cpp يحتوي OnDeviceStateChanged وOnDeviceRemoved لاستدعاء signalIfCurrent، ويعالج OnDefaultDeviceChanged حالة eRender/eConsole. هذا يثبت وجود السلوك في النسخة الحالية، لكنه لا يثبت وحده متى أُضيف أو شكل التنفيذ السابق؛ تاريخ Git المتاح للملف لا يعرض سوى commit رفع أولي. يلزم patch تاريخي أو نسخة مصدر سابقة أو commit تفصيلي لحسم provenance.
 - **INV-0005 — ثنائيات الجذر مكررة بايتياً في reference_artifacts مع provenance غير مكتمل:** ملفات الجذر الثمانية (`audio_dsp.o` و`audio_engine.o` و`audio_legacy.o` و`audio_tests.exe` و`audio_tests_audit.exe` و`audio_tests_san.exe` و`audio_wasapi.o` و`wasapi_smoke_test.exe`) تحمل Git Blob SHA مطابقاً تماماً للملف المناظر داخل reference_artifacts/. تم التحقق حسابياً من SHA-256 للنسخ الثماني، وطابقت كل القيم manifest الخاص بـ reference_artifacts كما طابقت إدخالات PROJECT_SHA256SUMS؛ وبما أن ملفات الجذر مطابقة بايتياً لنسخ reference، فإن محتواها يطابق نفس البصمات المحسوبة. لكن جميع ملفات المصدر والثنائيات وسجلات المشروع الأولى أُضيفت في commit واحد `422217b3c031df362df2be298ec43f3cda5b2241` بتاريخ 2027-01-01 18:24:41Z برسالة عامة `Add files via upload`؛ فلا يوجد تاريخ منفصل يثبت مصدر البناء أو command line أو source revision لكل binary. كما أن PROJECT_SHA256SUMS.txt يسجل مسارات reference_artifacts/* ولا يسجل مسارات الثنائيات الثمانية في جذر MyProject مباشرةً. ملفات build/ المقابلة لها Blob SHA مختلف. النتيجة: تحققنا من سلامة البايتات نسبةً إلى manifests، لكن provenance/الارتباط بالمصدر وتبرير التكرار ما زالا غير محسومين؛ لا يثبت ذلك أن الملفات غير صحيحة أو أنها لا تطابق المصدر. نحتفظ بها حتى نحسم سياسة الأرشفة والمنشأ ولا نحذفها تلقائياً.
@@ -1431,12 +1432,12 @@
 
 ## 22. عدادات التقدم
 
-- مجموع الملاحظات الفنية المسجلة عبر الملفات: **206** (94 خارج `.orig` + 112 في `.orig`).
+- مجموع الملاحظات الفنية المسجلة عبر الملفات: **207** (95 خارج `.orig` + 112 في `.orig`).
 
 - الملفات الفريدة المدرجة: **148 / 148**.
-- ملفات مفحوصة وفق معيار نوعها: **80 / 148 (54.05%)**.
+- ملفات مفحوصة وفق معيار نوعها: **107 / 148 (72.30%)**.
 - ملفات قيد الفحص: **8**.
-- ملفات لم تبدأ مراجعتها: **60**.
+- ملفات لم تبدأ مراجعتها: **33**.
 - مراجعة مخرجات build/ المولّدة: **45 / 45 (100%)**؛ اكتملت المراجعة الساكنة لجميع العناصر المولّدة.
 - ملاحظات الجرد الأولية: **5**.
 - ملاحظات التدقيق الفني في CMakeLists.txt: **7**.
@@ -1451,7 +1452,7 @@
 - ملاحظات التدقيق الأولية في miniaudio.h.orig: **112** (اكتملت المراجعة الساكنة؛ جميع الملاحظات مفتوحة حتى الإصلاح والتحقق).
 - ملاحظات التدقيق الفني في miniaudio_fader_tests.c: **3**.
 - ملاحظات التدقيق الفني في wasapi_auto_diagnostic_test.cpp: **10**.
-- ملاحظات التدقيق الفني في wasapi_diagnostic_test.cpp: **4**.
+- ملاحظات التدقيق الفني في wasapi_diagnostic_test.cpp: **5**.
 - ملاحظات التدقيق الفني في wasapi_smoke_test.cpp: **3**.
 - ملاحظات مراجعة README_AR.md: **5**.
 - ملاحظات مراجعة REVIEW_REPORT_AR.md: **5**.
@@ -1502,6 +1503,7 @@
 | 2027-01-02 | مخرجات CMake/Ninja المولّدة (الدفعة 1: 19 ملفاً) | مراجعة CMakeCache وcompiler/system metadata وCompilerId templates وConfigureLog وNinja graph وCTest/Dart/install metadata وسجل LastTest. | اكتملت مراجعة 19/45 ملفاً مولّداً؛ تأكدت إعدادات Windows x64 وGCC/G++ 16.2.0 وC11/C++17 الفعليين، ووجدت LastTest.log موثقاً 10,690 check دون فشل؛ لم تُشغّل اختبارات جديدة ولم تتغير ملفات المصدر. |
 | 2027-01-02 | Object/Executable في جذر MyProject (8 عناصر) | فحص COFF/PE headers وAMD64 architecture وsections/imports وبعض compiler/runtime strings؛ مقارنة Blob SHAs مع reference_artifacts وbuild outputs. | اكتمل الفحص الجنائي الأولي فقط؛ الثنائيات الثمانية قيد الفحص لغياب source commit/command line/verification SHA256. اكتُشف تكرار بايتياً مع reference_artifacts واختلاف عن بعض build outputs؛ لم يُشغّل أي ملف. |
 | 2027-01-02 | reference_artifacts/ (10 ملفات) | قراءة README وmanifest وسحب الثنائيات الثمانية والتحقق الحسابي من SHA-256 لكل العناصر التسعة في القائمة، ومطابقة قيم README/manifest في PROJECT_SHA256SUMS. | اكتملت المجموعة 10/10؛ 9/9 إدخالات المرجع و10/10 إدخالات المشروع الخاصة بالمجموعة تطابقت؛ بقي provenance من MyProject.rar غير محسوم؛ لم تُشغّل أي ملفات. |
+| 2027-01-02 | نتائج اختبارات branch V3 — الجولات 184050/190635/195720/200541 (27 ملفاً) | مراجعة البيئة وPnP وconfigure/build وCTest وV1 interactive runtime وV2 auto runtime وsummary/upload bundle؛ مطابقة المصادر ذات الصلة وتدفق مراحل D/S. | أُغلقت 27/27 ملفاً؛ أضيفت CR-DIAG-0005 حول السماح بتسجيل reconnect بعد skip disconnect؛ تم توثيق 2 build failures ونتيجتي V1/V2 غير حاسمتين للـ hotplug؛ لا اختبارات جديدة ولا تغييرات source. |
 | 2027-01-02 | مخرجات CMake/Ninja المولّدة (الدفعة 2: 26 ملفاً) | تحليل بقية ABI/CompilerId PE probes، وجميع COFF objects، وملفات قواعد Ninja والـ cache marker، ومكتبات GNU archives، وملفات PE النهائية. | اكتملت مراجعة 45/45 من build/؛ ثبت فصل native/headless وربط اختبارات audio_tests بمكتبة Headless؛ لم يتم تشغيل أي ملف أو اختبار ولم تتغير المصادر. |
 
 ## 24. قواعد الحفاظ على السجل
@@ -1766,12 +1768,12 @@
 ### 31.3 الأعداد المعتمدة
 
 - الملفات والعناصر الفريدة في الجرد: 148.
-- ما اكتملت مراجعته وفق معيار نوعه: 80 (54.05%).
+- ما اكتملت مراجعته وفق معيار نوعه: 107 (72.30%).
 - ما هو قيد الفحص: 8.
-- ما لم تبدأ مراجعته: 60.
+- ما لم تبدأ مراجعته: 33.
 - مخرجات البناء المولّدة التي تمت مراجعتها: 45 / 45 (100%).
-- الملاحظات الفنية: 206؛ منها 94 خارج miniaudio.h.orig و112 ضمن miniaudio.h.orig.
-- الملاحظات الجديدة في هذا التحديث: CR-V2CHANGE-0001 وCR-SCRIPT-0001..0003.
+- الملاحظات الفنية: 207؛ منها 95 خارج miniaudio.h.orig و112 ضمن miniaudio.h.orig.
+- الملاحظات الجديدة في هذا التحديث: CR-V2CHANGE-0001 وCR-SCRIPT-0001..0003 وCR-DIAG-0005.
 - تم توسيع CR-AUTODIAG-0004 وINV-0002 وINV-0003 وINV-0001، وإضافة INV-0004 وINV-0005 من دون تكرار جذور موجودة.
 - لم يُصلح أو يُعدّل أي ملف مصدر في هذا التحديث. لا تُغلق الملاحظة لمجرد وجود patch أو نجاح اختبار عام؛ يجب تسجيل الإصلاح في المصدر ثم ربطه باختبار محدد ونتيجة محفوظة.
 
@@ -1795,7 +1797,7 @@
 2. معالجة قابلية تكرار البناء وسكربت Windows: CR-SCRIPT-0001..0003 وCR-README-0001؛ التحقق من compiler الفعلي، تصحيح ملخص الحقول، ووضع تعامل واضح مع CMakeCache المنقول.
 3. معالجة cleanup والموارد والسجلات: CR-AUTODIAG-0007 و0008 و0009، ثم CR-AUTODIAG-0010 لمدخل المدة.
 4. ضبط التوثيق وحدود الاستدلال: CR-V2CHANGE-0001 وCR-README-0003..0005 وCR-REPORT-0001 و0003 و0004.
-5. متابعة بقية الملاحظات المفتوحة في المحرك وminiaudio بحسب الأولوية والخطورة، مع عدم إهمال الملاحظات الـ112 في miniaudio.h.orig.
+5. معالجة تدفق الاختبار التفاعلي وCR-DIAG-0005 لضمان أن phase 3 لا يمكن تسجيلها كإعادة توصيل إذا تم تخطي phase 2؛ ثم متابعة بقية الملاحظات المفتوحة في المحرك وminiaudio بحسب الأولوية والخطورة، مع عدم إهمال الملاحظات الـ112 في miniaudio.h.orig.
 6. بعد الإصلاح، نفّذ unit tests ثم CTest ثم Windows build ثم اختبارات WASAPI موجهة على جهاز فعلي. لا تُعلن recovery أو physical jack detection مثبتاً إلا عندما ينتج الاختبار حدثاً محدداً ويربطه بمؤشر recovery أو capability مدعوم.
 
 ### 31.6 شروط تحديث المرجع وإغلاق الملاحظة
@@ -2016,3 +2018,66 @@
 - تم التحقق من 10/10 عناصر في مجموعة reference_artifacts، وبذلك أُغلقت مراجعتها وفق معيار النوع؛ وتظل أصول الجذر الثمانية قيد الفحص من ناحية provenance لا من ناحية checksum.
 
 **النتيجة:** المجموعة H مكتملة 10/10. لا توجد ملاحظة فنية جديدة؛ إجمالي الملاحظات يبقى 206.
+
+---
+
+## 36. مراجعة نتائج الاختبارات المحفوظة على فرع V3 — المجموعة I (27/27)
+
+**النطاق:** 27 ملفاً موزعة على جولات 184050 و190635 و195720 و200541. تمت قراءة سجلات البيئة ولقطات الأجهزة وCMake configure/build وCTest وWASAPI runtime وconsole transcript والملخصات وupload bundle. لا تمثل هذه المراجعة تشغيل اختبارات جديدة؛ إنها تحليل أدلة تاريخية محفوظة.
+
+### 36.1 الجولة 20270101-184050 — WASAPI Diagnostic V1 التفاعلي
+
+- البيئة: MSYS2 UCRT64، GCC/G++ Rev8 16.2.0، CMake 4.5.2، target `x86_64-w64-mingw32`، Windows 10 Pro 19045 x64.
+- CMake configure اكتمل، وbuild سجل 18 خطوة ناجحة شملت `audio_engine` و`audio_engine_headless` و`audio_tests.exe` و`wasapi_smoke_test.exe` و`wasapi_diagnostic_test.exe` و`miniaudio_fader_tests.exe`.
+- CTest سجل نجاح الاختبارين offline فقط: `audio_engine_tests` و`miniaudio_fader_tests` (2/2). لم يشغل CTest أي اختبار WASAPI.
+- runtime وconsole transcript يحملان `TEST_FORMAT=WASAPI_DIAGNOSTIC_V1`. تم تهيئة backend على 48kHz وظل backendRunning=1، renderedFrames يتزايد، droppedCommands=0 وأخطاء backend صفر.
+- Phase 1 وُسمت USER_ACTION_COMPLETED بعد تبديل default endpoint بحسب إدخال المستخدم، لكن recovery delta=0. قبل/بعد snapshots النهائية تعرضان نفس أجهزة الصوت النشطة/الأسماء؛ هذا لا ينفي احتمال تبديل مؤقت ثم الرجوع، لكنه لا يقدم دليلاً مستقلاً على الجهاز الذي كان default أثناء المرحلة.
+- في PHASE_2 اختار المستخدم S؛ فسجل الاختبار `USER_ACTION_SKIPPED` وألغى one-shot probe. لم يحدث disconnect ولا recovery في هذه المرحلة.
+- بعد تخطي disconnect، أكمل المستخدم PHASE_3 بإدخال D؛ فسجل البرنامج `USER_ACTION_COMPLETED phase=PHASE_3_ENDPOINT_RECONNECT` وشغّل monitor باسم `AFTER_ENDPOINT_RECONNECT`. لا يوجد disconnect سابق في هذه الجولة ليُعاد توصيله. هذه الحالة تثبت gap في آلة المراحل، وسُجلت في CR-DIAG-0005.
+- phase recovery deltas كلها صفر؛ `RECOVERY_COUNT=0`؛ `BASIC_RESULT=PASS`؛ `HOTSWAP_RESULT=INCONCLUSIVE_NO_RECOVERY_COUNTER`؛ final backend running=1 وأخطاء صفر. لذلك الجولة لا تثبت hot-swap أو recovery.
+
+### 36.2 الجولة 20270101-190635 — فشل بناء مبكر
+
+- البيئة Windows/MSYS2 UCRT64 نفسها، GCC/G++ 16.2.0 وCMake 4.5.2؛ snapshot قبل build أُخذ.
+- configure مرّ في السجل المختصر ثم فشل build عند `wasapi_auto_diagnostic_test.cpp.obj`.
+- ظهرت تحذيرات switch لعدم معالجة `ERole_enum_count` و`EDataFlow_enum_count`، ثم أخطاء `invalid use of incomplete type 'struct IAudioMeterInformation'` عند السطرين 319 و79 من نسخة المصدر التي بُنيت.
+- Ninja أنهى البناء بعد فشل الهدف؛ لا توجد سجلات CTest أو WASAPI runtime أو snapshot بعد التشغيل أو summary/bundle في هذه الجولة. هذا ليس فشلاً في تشغيل backend؛ البرنامج لم يصل إلى مرحلة التشغيل.
+
+### 36.3 الجولة 20270101-195720 — تكرار فشل IAudioMeterInformation
+
+- البيئة نفسها؛ configure اكتمل في 19 سطراً وأظهر GNU 16.2.0 ونجاح compiler ABI checks.
+- بدأ Ninja 20 خطوة، وتم تجميع عدد من objects والمكتبات والأهداف قبل أن يفشل `wasapi_auto_diagnostic_test.cpp.obj` بالتحذيرات والأخطاء نفسها المتعلقة بـ `IAudioMeterInformation` غير المكتملة.
+- لا توجد سجلات CTest أو WASAPI runtime أو summary في هذه الجولة. تكرار الخطأ يتسق مع مشكلة MinGW header/shim التي استهدفتها لاحقاً `MyProject_WASAPI_V2_MinGW_Build_Fix_v2.patch`، لكن لا نعزو نجاح جولة لاحقة إلى patch وحده دون command-line/source linkage كافٍ.
+
+### 36.4 الجولة 20270101-200541 — WASAPI Auto V2
+
+- البيئة: MSYS2 UCRT64، GCC/G++ Rev8 16.2.0، CMake 4.5.2، Windows 10 x64، target `x86_64-w64-mingw32`.
+- build log المحفوظ ثلاث أسطر فقط ويعرض linking لـ `miniaudio_fader_tests.exe` و`wasapi_diagnostic_test.exe`. سكربت التشغيل يطلب بناء auto diagnostic أيضاً، لكن عدم ظهور target في هذا incremental log قد يعني أنه up-to-date؛ لا يثبت أن الملف لم يُبنَ في invocation، ولا يثبت بصمة executable التي أنتجت runtime. هذه فجوة traceability مرتبطة بـ INV-0002.
+- CTest: `audio_engine_tests` و`miniaudio_fader_tests` فقط، 2/2 passed.
+- runtime 565 سطراً يحمل `TEST_FORMAT=WASAPI_AUTO_DIAGNOSTIC_V2` و`DURATION_SECONDS=120`. تم تعداد أربعة Render Endpoints؛ endpoint واحد فقط نشط وهو Speakers (Realtek High Definition Audio)، وجميع الأدوار الثلاثة تشير إليه.
+- التشغيل: Engine initialized؛ 440-Hz loop tone؛ one-shot 523.25Hz مدته 60 ثانية تم queue له عند الثانية 20. الملخص يسجل peak observed=0.092804، backendRunning=1، أخطاء backend صفر، droppedCommands صفر.
+- نهاية الرصد: `stateChanged=0 added=0 removed=0 defaultChanged=0 propertyChanged=0`؛ activeBefore=1 وactiveAfter=1؛ default Console ID لم يتغير؛ FINAL_DEVICE_RECOVERIES=0؛ `AUTOMATIC_RESULT=PASS_NO_OS_TRANSITION_OBSERVED_DURING_WINDOW`؛ `BASIC_RESULT=PASS`.
+- لقطة الأجهزة قبل/بعد لها 98 سطراً؛ بعد حذف سطر CapturedAt تطابقتا بالكامل (97 سطراً متطابقة). بقي endpoint Realtek النشط وخدمات Audiosrv/AudioEndpointBuilder بحالة Running. لا يثبت ذلك أن صوتاً مسموعاً فيزيائياً أو hotplug جرى اختباره.
+- `04_console_transcript.txt` يحمل Git Blob SHA نفسها لسجل runtime `03_wasapi_auto_runtime.txt`؛ إذن هما نسخة واحدة بالبايتات وليسا دليلاً مستقلاً مزدوجاً.
+- `07_upload_this.txt` يجمع 9 ملفات فردية من البيئة حتى summary، ولا يضم نفسه. هو حزمة نقل مريحة لا مصدر اختبار جديد. وجود runtime وtranscript في الحزمة يكرر المحتوى نفسه كما في الملفات الفردية.
+
+### 36.5 ملاحظات على المقارنة بين الجولات
+
+1. `184050` دليل V1 التفاعلي؛ `200541` دليل V2 الآلي؛ لا يجوز دمجهما أو استخدام أحدهما لإثبات سلوك الآخر أو V3.
+2. `190635` و`195720` مرحلتا build failure على MinGW بسبب IAudioMeterInformation incomplete؛ لم تنفذا tests أو backend.
+3. نتائج CTest 2/2 لا تتضمن WASAPI integration أو smoke test؛ تلك أهداف بنيت/قد تبنى خارج CTest.
+4. `OVERALL_RESULT=BASIC_TESTS_PASS` و`BASIC_RESULT=PASS` تعنيان سلامة التشغيل الأساسية المحددة في harness فقط، ولا تثبتان transition أو recovery أو السماع الفيزيائي.
+5. في 200541، `TEST_FORMAT=V2` هو المرجع لتحديد إصدار الاختبار، بصرف النظر عن أن هذه السجلات محفوظة داخل فرع يحمل مصدر V3.
+6. لم تُجر أي عمليات بناء أو تشغيل أثناء مراجعة هذه الملفات؛ كل النتائج أعلاه هي قراءة سجلات تاريخية.
+
+### 36.6 حالة ملفات المجموعة
+
+تم إغلاق مراجعة 27/27 ملفاً في inventory group I وفق نوع كل ملف. جميع ملفات البيئة والـ configure/build والـ runtime والـ transcript والـ snapshots والـ summary والـ upload bundle أصبحت `[x]`. لم يطرأ تغيير على ملفات النتائج الأصلية.
+
+### 36.7 ملاحظة جديدة على آلة اختبار V1
+
+| المعرّف | الموقع | التصنيف / الأولوية | الدليل والأثر | المعالجة المقترحة | الحالة |
+|---|---|---|---|---|---|
+| CR-DIAG-0005 | 293–319 في `wasapi_diagnostic_test.cpp`؛ تشغيل V1 `184050` | مرحلة إعادة التوصيل قد تُسجّل مكتملة دون مرحلة فصل سابقة / منخفضة | إذا اختار المستخدم `S` في PHASE_2، يوقف الاختبار one-shot ويكتب `PHASE_2_DISCONNECT_SKIPPED`، لكنه يستمر إلى PHASE_3 ويقبل `D` كـ `USER_ACTION_COMPLETED phase=PHASE_3_ENDPOINT_RECONNECT` ثم يسجل snapshots باسم `AFTER_ENDPOINT_RECONNECT` ويحسُب recovery delta. التعليمات تقول للمستخدم أن يختار `S` إذا تخطى الفصل، لكن الكود لا يفرض ذلك ولا يمنع حالة انتقال غير صالحة. سجل 184050 يثبت وقوعها: Phase2 skipped، one-shot cancelled، ثم Phase3 completed، بينما لم يحدث فصل سابق في هذا التشغيل؛ recovery ظل صفراً والنتيجة النهائية INCONCLUSIVE، لذا لا نعد هذه الجولة نجاحاً كاذباً، لكن سجل المرحلة الثالثة يصف إجراءً لم تسبقه مرحلة فصل موثقة وقد يضلل التحليل اللاحق. | نمذج مراحل الاختبار كآلة حالات. عند تخطي PHASE_2، اجعل PHASE_3 skipped تلقائياً أو ارفض `D` برسالة تشرح أن إعادة التوصيل غير صالحة دون فصل سابق. سجل `PHASE_3_NOT_APPLICABLE` منفصلاً عن `PHASE_3_RECONNECT_SKIPPED`، ولا تسجل AFTER_ENDPOINT_RECONNECT في هذه الحالة. أضف تحققاً ثابتاً لترتيب phase transitions، واختبر completed/skip/error combinations. | مفتوحة — نزاهة تسلسل المراحل والسجل. |
+
+**الخلاصة:** أضيفت ملاحظة فنية واحدة جديدة `CR-DIAG-0005`؛ لم يُغلق أي finding سابق، ولم تُشغّل اختبارات جديدة. العدد الفني أصبح 207 (95 خارج `.orig` + 112 داخلها).
