@@ -13,6 +13,15 @@
 #ifndef MIN_RADIUS
 #define MIN_RADIUS 170
 #endif
+#if MAX_CHANNEL != 17
+    #error "audio.h must not override an application MAX_CHANNEL macro"
+#endif
+#if MAX_RADIUS != 1700
+    #error "audio.h must not override an application MAX_RADIUS macro"
+#endif
+#if MIN_RADIUS != 170
+    #error "audio.h must not override an application MIN_RADIUS macro"
+#endif
 #include "audio_internal.h"
 
 static_assert(MAX_CHANNEL == 17, "audio.h must not override an application MAX_CHANNEL macro");

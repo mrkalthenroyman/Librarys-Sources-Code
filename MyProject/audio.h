@@ -234,7 +234,7 @@ float softLimitSample(float) noexcept;
 } // namespace audio
 
 #ifndef MAX_CHANNEL
-#define MAX_CHANNEL static_cast<int>(audio::kMaxVoices)
+#define MAX_CHANNEL 64
 #endif
 #ifndef MAX_RADIUS
 #define MAX_RADIUS 6000
