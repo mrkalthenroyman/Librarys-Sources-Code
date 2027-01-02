@@ -711,9 +711,14 @@ void testInvalidAmbientDoesNotClearExistingVoice() {
     engine.renderFramesFloat(output.data(), output.size() / 2);
     CHECK(engine.getStats().activeAmbient2D == 1);
 
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float infinity = std::numeric_limits<float>::infinity();
+    const auto validView = buffer->view();
     SoundBufferView invalid{};
     CHECK(!engine.trySetAmbient2D(invalid, 1.0f));
     CHECK(!engine.trySetAmbient2D(SoundBufferPtr{}, 1.0f));
+    CHECK(!engine.trySetAmbient2D(validView, nan));
+    CHECK(!engine.trySetAmbient2D(validView, infinity));
     CHECK(!engine.trySetAmbient3D(buffer,
         {std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f}, 1.0f));
 
@@ -737,6 +742,8 @@ void testInvalidAmbientDoesNotClearExistingVoice() {
     engine.renderFramesFloat(output.data(), output.size() / 2);
     CHECK(engine.getStats().activeAmbient3D == 1);
     CHECK(!engine.trySetAmbient3D(SoundBufferPtr{}, {10.0f, 0.0f, 0.0f}, 1.0f));
+    CHECK(!engine.trySetAmbient3D(validView, {10.0f, 0.0f, 0.0f}, nan));
+    CHECK(!engine.trySetAmbient3D(validView, {10.0f, 0.0f, 0.0f}, infinity));
     engine.renderFramesFloat(output.data(), output.size() / 2);
     CHECK(engine.getStats().activeAmbient3D == 1);
 
