@@ -88,7 +88,7 @@ void computeSpatialInternal(const ListenerState& l, const ListenerBasis& basis,
                             float& left, float& right, float& outDistance, const AudioConfig& cfg) noexcept {
     left = right = 0;
     outDistance = 0;
-    const float v = bounded(volume, 0, 4);
+    const float v = bounded(volume, 0.0f, kMaxAudioGain);
     if (!spatial) { left = right = v * kLegacy2DGainScale; return; }
     if (!finite(p) || !finite(l.position) || !std::isfinite(basis.cosYaw) ||
         !std::isfinite(basis.sinYaw) || !std::isfinite(basis.cosPitch) ||

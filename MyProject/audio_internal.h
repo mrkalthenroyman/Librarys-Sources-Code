@@ -23,6 +23,9 @@ constexpr std::size_t kAmbientSlots = kMaxAmbientFadeOuts + 1;
 constexpr float kPi = 3.14159265358979323846f;
 constexpr int kSincBands = 41, kSincPhases = 256, kSincTaps = 32;
 constexpr std::size_t kSincSize = std::size_t(kSincBands) * (kSincPhases + 1) * kSincTaps;
+/* Native WASAPI accepts the endpoint mix format independently of AudioConfig's requested/offline ceiling. */
+constexpr std::uint32_t kMaxWasapiMixSampleRate = 384000;
+static_assert(kMaxWasapiMixSampleRate >= kMaxOutputSampleRate, "WASAPI mix ceiling must cover requested output rates");
 
 inline float bounded(float x, float lo, float hi) noexcept {
     return std::isfinite(x) ? std::clamp(x, lo, hi) : 0.0f;

@@ -115,11 +115,12 @@ private:
     std::uint8_t channels_ = 1;
 };
 struct AudioConfig {
-    // Valid range is [kMinOutputSampleRate, kMaxOutputSampleRate].
+    // Requested/offline range is [kMinOutputSampleRate, kMaxOutputSampleRate].
+    // Native WASAPI may adopt the endpoint mix rate (up to 384000 Hz); getStats() reports the effective rate.
     std::uint32_t outputSampleRate = kDefaultOutputSampleRate;
     // Defaults to kMaxVoices; configurable range is [kMinConfiguredVoices, kMaxConfiguredVoices].
     std::size_t maxVoices = kMaxVoices;
-    // Must be finite; values above kMaxAudioGain are clamped during initialization.
+    // Must be finite; values are clamped to [0, kMaxAudioGain] during initialization.
     float masterVolume = 1;
     bool softLimiter = true;
     ResampleQuality resampleQuality = ResampleQuality::CubicHermite;

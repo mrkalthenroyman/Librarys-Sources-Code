@@ -149,7 +149,8 @@ struct AudioScheduling {
 };
 
 bool parseFormat(const WAVEFORMATEX* f, OutputFormat& o) {
-    if (!f || !f->nChannels || f->nSamplesPerSec < 8000 || f->nSamplesPerSec > 384000) return false;
+    if (!f || !f->nChannels || f->nSamplesPerSec < kMinOutputSampleRate ||
+        f->nSamplesPerSec > kMaxWasapiMixSampleRate) return false;
     unsigned tag = f->wFormatTag, mask = 0;
     o.bits = f->wBitsPerSample; o.valid = o.bits; o.channels = f->nChannels;
     if (tag == WAVE_FORMAT_EXTENSIBLE) {

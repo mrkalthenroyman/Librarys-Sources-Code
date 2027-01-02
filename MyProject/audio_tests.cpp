@@ -869,6 +869,53 @@ void testAudioConfigTargetDefaultsAndLimits() {
     CHECK(!engine.initialize(config));
 
     config.spatialMode = SpatialMode::LegacySymmetric;
+
+    /* Each geometry parameter must reject non-finite or out-of-domain values. */
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float infinity = std::numeric_limits<float>::infinity();
+    config.minRadius = nan;
+    CHECK(!engine.initialize(config));
+    config.minRadius = -1.0f;
+    CHECK(!engine.initialize(config));
+    config.minRadius = kMinRadius;
+
+    config.fadeStartDistance = nan;
+    CHECK(!engine.initialize(config));
+    config.fadeStartDistance = -1.0f;
+    CHECK(!engine.initialize(config));
+    config.fadeStartDistance = kFadeStartDistance;
+
+    config.fadeRange = 0.0f;
+    CHECK(!engine.initialize(config));
+    config.fadeRange = nan;
+    CHECK(!engine.initialize(config));
+    config.fadeRange = kFadeRange;
+
+    config.attenuationRef = 0.0f;
+    CHECK(!engine.initialize(config));
+    config.attenuationRef = -1.0f;
+    CHECK(!engine.initialize(config));
+    config.attenuationRef = infinity;
+    CHECK(!engine.initialize(config));
+    config.attenuationRef = kAttenuationRef;
+
+    config.masterVolume = infinity;
+    CHECK(!engine.initialize(config));
+    config.masterVolume = kMaxAudioGain + 1.0f;
+    CHECK(engine.initialize(config));
+    CHECK(engine.getMasterVolume() == kMaxAudioGain);
+    engine.shutdown();
+    config.masterVolume = -1.0f;
+    CHECK(engine.initialize(config));
+    CHECK(engine.getMasterVolume() == 0.0f);
+    engine.shutdown();
+
+#if !defined(_WIN32) || defined(AUDIO_EXTERNAL_BACKEND)
+    config.useOsBackend = true;
+    CHECK(!engine.initialize(config));
+    config.useOsBackend = false;
+#endif
+
     config.outputSampleRate = kMinOutputSampleRate;
     config.maxVoices = kMinConfiguredVoices;
     CHECK(engine.initialize(config));
