@@ -495,6 +495,8 @@ void testHandleGenerationReuse() {
     CHECK(second.slot == stale.slot);
     CHECK(second.generation == stale.generation + 1);
     CHECK(!impl.requestStop(stale, true));
+    CHECK(impl.requestStop(second, false));
+    CHECK(impl.handleStatus(second) == static_cast<std::uint32_t>(HandleSlotStatus::StopRequested));
     CHECK(impl.requestStop(second, true));
     CHECK(impl.handleStatus(second) == static_cast<std::uint32_t>(HandleSlotStatus::ImmediateStop));
 
@@ -519,6 +521,36 @@ void testRealtimeCounterPrimitives() {
 
     const float original = 0.375f;
     CHECK(floatFromBits(floatToBits(original)) == original);
+}
+
+
+void testDroppedCommandCounterSaturates() {
+    EngineTestAccess::Impl impl;
+    impl.initialized.store(1u, std::memory_order_release);
+
+    for (std::size_t i = 0; i < kCommands; ++i) {
+        Command command;
+        command.type = Type::Spatial;
+        command.mode = SpatialMode::LegacySymmetric;
+        CHECK(impl.submit(std::move(command)));
+    }
+    CHECK(impl.commandCount == kCommands);
+
+    impl.dropped.store(std::numeric_limits<std::uint32_t>::max() - 1u,
+                       std::memory_order_relaxed);
+    Command rejected;
+    rejected.type = Type::Spatial;
+    rejected.mode = SpatialMode::TrueForwardBack;
+    CHECK(!impl.submit(std::move(rejected)));
+    CHECK(impl.dropped.load(std::memory_order_relaxed) ==
+          std::numeric_limits<std::uint32_t>::max());
+
+    Command rejectedAgain;
+    rejectedAgain.type = Type::Spatial;
+    rejectedAgain.mode = SpatialMode::LegacySymmetric;
+    CHECK(!impl.submit(std::move(rejectedAgain)));
+    CHECK(impl.dropped.load(std::memory_order_relaxed) ==
+          std::numeric_limits<std::uint32_t>::max());
 }
 
 void testBackendErrorSnapshot() {
@@ -1207,6 +1239,7 @@ int main() {
     testOwnerGenerationReuse();
     testHandleGenerationReuse();
     testRealtimeCounterPrimitives();
+    testDroppedCommandCounterSaturates();
     testBackendErrorSnapshot();
     testOwnerInvariantCounterSaturates();
     testOwnerPoolFullAndRetiredScan();
