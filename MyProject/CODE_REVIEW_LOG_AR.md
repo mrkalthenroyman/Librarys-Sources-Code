@@ -3525,3 +3525,90 @@ std::atomic<uint64_t> الحالي يكتب من render وقد لا يكون loc
 - لم تتغير حزم RP-02 إلى RP-08 في هذا الـCommit.
 - حالة التنفيذ: **الدفعة الأولى من RP-01 مطبقة على ملفات المصدر وموجودة في الفرع؛ مراجعتها الساكنة الأولية موثقة؛ لم تُختبر تنفيذياً؛ RP-01 ما زالت مفتوحة.**
 
+
+
+## 46. تنفيذ RP-01 — الدفعة الثانية: RT Atomics وFrameCounter وBackendErrorState
+
+**تاريخ التنفيذ:** 2027-01-02  
+**الفرع:** `comprehensive-code-review`  
+**Commit التنفيذ:** `8e3983c4f803bc5de7867fe5fdc7e83bf8629116`  
+**الرابط:** https://github.com/mrkalthenroyman/Librarys-Sources-Code/commit/8e3983c4f803bc5de7867fe5fdc7e83bf8629116
+
+تستكمل هذه الدفعة جزءاً من قرارات نموذج الذاكرة في القسم 44. وهي لا تغلق RP-01؛ ما زالت هناك أجزاء واجهات/تزامن ومراجعة callsites لم تُحسم بعد.
+
+### 46.1 الملفات المعدلة
+
+| الملف | Blob SHA بعد التعديل |
+|---|---|
+| `audio.h` | `4c6d01c9a1a9ec6f89402640d9d7551404541b17` |
+| `audio_internal.h` | `452c62847c5444b45dac2834fc40c78997e49e05` |
+| `audio_engine.cpp` | `d4645ccd6321336dafeca4aa32a89b35087f0a36` |
+| `audio_tests.cpp` | `3bf9dae0cc1eb9ae76bd3781dc3cf75de2e5ed71` |
+
+لم تتغير ملفات `audio_dsp.cpp` أو `audio_legacy.cpp` أو `audio_wasapi.cpp` أو `CMakeLists.txt` في هذا الـCommit.
+
+### 46.2 تحويل الذرات في Engine::Impl
+
+استُبدلت أنواع الذرات ذات العرض/الخصائص غير المطلوبة لمسار المزج:
+
+- `initialized` و`running` و`flushOneShotsPending`: من `atomic<bool>` إلى `atomic<uint32_t>` بقيم 0/1.
+- `master` و`envCutoffHz`: من `atomic<float>` إلى `masterBits` و`envCutoffBits` من نوع `atomic<uint32_t>`.
+- `active` و`stolen`: من `atomic<size_t>` إلى `atomic<uint32_t>`. حد `maxVoices` الحالي يجعل عدد الأصوات النشطة ضمن المجال؛ عدادات telemetry أصبحت bounded.
+- `dropped` و`recoveries`: أصبحت 32-bit مع زيادة saturating لا تلتف بعد `UINT32_MAX`.
+- بقي `rate` وعدادات حالات الملكية/المقابض 32-bit.
+- أزيل `errorInfo/errorCount` القديمان من تمثيل `Impl`.
+
+تُحوّل قيم float إلى/من تمثيل binary32 عبر `memcpy` داخل `floatToBits/floatFromBits`، مع فحص compile-time بأن `float` حجمه 32-bit ويدعم IEEE-754. لم تعد قراءة master أو cutoff تعتمد على atomic float.
+
+### 46.3 FrameCounter
+
+أضيفت بنية `FrameCounter`:
+- `writerValue` قيمة 64-bit عادية يكتبها خيط المزج الوحيد.
+- `version` و`low` و`high` ذرات 32-bit.
+- ينشر الكاتب نسخة odd، ثم الجزأين low/high، ثم نسخة even؛ وتقرأ الجهة الأخرى فقط إذا كانت النسختان متطابقتين وeven.
+- جميع حقول payload ذرية، لذلك لا توجد data race مخفية خلف seqlock.
+- تستخدم عمليات النشر والقراءة `memory_order_seq_cst` كما حُسم في القسم 44.
+- أضيف تشبع آمن عند الحد الأعلى لـ `uint64_t`.
+- إعادة الضبط لا تحدث إلا بعد إيقاف backend/خيط المزج وفق تسلسل lifecycle؛ و`getStats()` يقرأ حقول snapshot الذرية فقط.
+
+يظل بروتوكول version معتمداً على عدم حدوث \(2^{31}\) عملية نشر كاملة أثناء محاولة قراءة واحدة؛ هذا القيد محفوظ في تعليق الكود.
+
+### 46.4 BackendErrorState
+
+استُبدل التخزين المنفصل لـ `errorInfo/errorCount` ببنية `BackendErrorState`:
+- تحمي `atomic_flag` الحقول العادية `stage/nativeCode/occurrences`.
+- `record()` و`reset()` و`snapshot()` تستخدم acquire/release على الحارس.
+- عداد occurrences يتشبع عند `UINT64_MAX`.
+- تعيد `getBackendError()` لقطة متماسكة للحقول الثلاثة بدلاً من قراءة مرحلتين ذريتين مستقلتين قد تنتميان إلى تحديثين مختلفين.
+- تقتصر استدعاءات تسجيل الأخطاء على التهيئة وخيط backend ومسارات التشخيص؛ لا يُستدعى الحارس من `mix()` أو `mixVoice()` أو callback صوتي. يجب الحفاظ على هذا القيد عند إضافة callsites جديدة.
+
+### 46.5 تغييرات API والاختبارات المصدرية
+
+- حدث تعليق `setEnvironmentLowPass()` ليتوافق مع شرط bypass الفعلي: عند `0.45 × outputSampleRate` أو أعلى، بدلاً من الرقم الثابت القديم.
+- أضيف `testRealtimeCounterPrimitives()` لتغطية عبور حد low32، وتشبع عداد الإطارات وعداد 32-bit، والتحويل ذهاباً وإياباً لقيمة float.
+- أضيف `testBackendErrorSnapshot()` لتغطية تماسك stage/code/occurrences وتشبع occurrences.
+- حدث اختبار recovery flush ليتعامل مع تمثيل العلم 32-bit.
+
+**هذه الاختبارات لم تُشغّل.** هي تعديلات مصدرية فقط، وسيجري تنفيذها عند بوابة الاختبارات المتكاملة بعد إغلاق كل حزم الإصلاح.
+
+### 46.6 مراجعة ساكنة والتحقق
+
+بعد إنشاء Commit، أُعيد جلب الملفات الأربعة من الفرع وتأكدنا من:
+- عدم وجود `atomic<bool>` أو `atomic<float>` أو `atomic<size_t>` أو `atomic<uint64_t>` ضمن حقول `Engine::Impl`/internal state.
+- بقاء الذرات المشتركة في الحالة الداخلية من نوع 32-bit، مع `atomic_flag` لحماية تشخيصات الخطأ خارج مسار المزج.
+- اختفاء `errorInfo/errorCount` و`envCutoffHz/master` وعمليات `fetch_add` القديمة للعدادات التي جرى تحويلها.
+- أن `FrameCounter` يستعمل payload ذرياً كاملاً ويعيد القراءة عند اختلاف version أو كونها odd.
+- أن `BackendErrorState` يصدر snapshot تحت الحارس.
+- عدم وجود استخدام لـ `BackendErrorState` داخل جسم `mix()`؛ وتبقى استدعاءات تسجيل أخطاء WASAPI على خيط backend.
+
+**استثناء مقصود:** `gNextEngineCookie` ما زال يستخدم `atomic<uint64_t>` عالمياً عند إنشاء `Engine::Impl` فقط؛ ليس حقلاً داخل حالة المزج، ولا يُقرأ أو يُكتب من render path، كما تقرر في القسم 44.
+
+هذه مراجعة ساكنة/نصية وليست إثباتاً لترجمة المشروع أو خلوه من سباقات البيانات تنفيذياً.
+
+### 46.7 حالة RP-01 وبوابة الاختبارات
+
+- لم يتم تشغيل CMake configure أو Build أو CTest أو executable أو sanitizer.
+- لم تُعدّل ملفات نتائج الاختبارات السابقة.
+- لم تُغيّر هذه الدفعة ملفات RP-02 إلى RP-08.
+- الحالة: **دفعة RT atomics مطبقة وموثقة على الفرع؛ الاختبارات مضافة ولم تُشغّل؛ RP-01 ما زالت مفتوحة.**
+
