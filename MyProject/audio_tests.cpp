@@ -142,6 +142,15 @@ void testSoundBufferValidation() {
     CHECK((!SoundBufferView{nullptr, 1, 22050, 1}.valid()));
     CHECK((!SoundBufferView{&sample, 1, 22050, 2}.valid()));
     CHECK((SoundBufferView{&sample, 1, 22050, 1}.valid()));
+
+    const std::size_t vectorMax = std::vector<std::int16_t>{}.max_size();
+    const std::size_t ptrdiffMax = static_cast<std::size_t>(
+        std::numeric_limits<std::ptrdiff_t>::max() - 32);
+    if (vectorMax < ptrdiffMax) {
+        const std::size_t tooMany = vectorMax + 1u;
+        CHECK((!SoundBufferView{&sample, tooMany, 22050, 1}.valid()));
+        CHECK(!SoundBuffer::create(&sample, tooMany, 22050, 1));
+    }
 }
 
 void testSincTable() {

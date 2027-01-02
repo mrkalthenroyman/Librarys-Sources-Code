@@ -78,7 +78,8 @@ struct SoundBufferView {
         return samples && sampleCount && (channels == 1 || channels == 2) &&
                (sampleCount % channels == 0) && sampleRate && sampleRate <= kMaxSourceSampleRate &&
                sampleCount <= static_cast<std::size_t>(
-                   std::numeric_limits<std::ptrdiff_t>::max() - 32);
+                   std::numeric_limits<std::ptrdiff_t>::max() - 32) &&
+               sampleCount <= std::vector<std::int16_t>().max_size();
     }
 };
 
